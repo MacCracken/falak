@@ -35,6 +35,7 @@ Implements the follow-ups deferred from the 1.0.1 audit because they needed new 
   - JPL's nominal accuracy is 15″–600″ in longitude. Meeus Example 32.a (Venus, VSOP87) is matched to 21″ in longitude, 1″ in latitude and 1100 km in distance.
   - `Planet::Earth` is documented as the Earth–Moon barycentre.
 - CI: macOS jobs (tests and the release build) pinned to `macos-15` (arm64). `macos-latest` is migrating to macOS 26 and its jobs sat unassigned long enough to block the 1.0.1 release's CI gate.
+- Tests: the regression tests pinning `osculating_to_mean` and `encke` to their 1.0.1 output (renamed `osculating_to_mean_matches_1_0`, `encke_matches_1_0`) now compare to 1e-12 / 1e-11 relative instead of exact bits. Both paths go through `sin`/`cos`/`atan2`, whose last bit varies between libm builds and CPUs: on a GitHub `ubuntu-latest` runner the mean eccentricity came out one ulp from the recorded value and failed CI. The nbody golden-value tests stay bit-exact because they use only IEEE-exact operations (`+ − × ÷ sqrt`).
 - Version 1.1.0. The roadmap's planned "Precision & Interoperability" milestone becomes v1.2.0 and "Mission Design & Operations" becomes v1.3.0. SECURITY.md lists 1.1.x.
 - Docs: module and `MeanElements` / `propagate_mean_elements` / `encke` docs cross-reference the Brouwer and rectified variants. `drag_acceleration` points to `atmosphere_relative_velocity`, which the integration test now uses.
 

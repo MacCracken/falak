@@ -2793,13 +2793,35 @@ mod tests {
             Err(FalakError::InvalidParameter(_))
         ));
     }
-    // ── 1.1: bit-identity of the 1.0.x functions after the refactor ─────
+    // ── 1.1: the 1.0.x functions are unchanged by the refactor ──────────
 
-    /// `osculating_to_mean` must return exactly what it returned in 1.0.1:
-    /// the short-period map was refactored to share code with the
-    /// long-period one. Values recorded before the refactor.
+    /// Assert that `got` matches golden values (stored as f64 bit patterns,
+    /// recorded on x86_64 Linux) to `rel` relative accuracy, with a floor
+    /// of `rel` × 1 for elements near zero (angles are O(1) radians).
+    ///
+    /// Not bit-exact on purpose: these paths call `sin`/`cos`/`atan2`, whose
+    /// last bit differs between libm builds and even between CPUs with the
+    /// same glibc (glibc picks code paths per CPU) — a GitHub runner returned
+    /// a mean eccentricity one ulp away from the recorded value. Any real
+    /// change to the formulas moves results by far more than `rel`.
+    fn assert_matches_golden(got: [f64; 6], golden: [u64; 6], rel: f64, context: &str) {
+        for (k, (g, bits)) in got.iter().zip(golden).enumerate() {
+            let want = f64::from_bits(bits);
+            let tol = rel * want.abs().max(1.0);
+            assert!(
+                (g - want).abs() <= tol,
+                "{context}: element {k} = {g:e}, recorded {want:e} (diff {:e} > {tol:e})",
+                g - want
+            );
+        }
+    }
+
+    /// `osculating_to_mean` must return what it returned in 1.0.1: the
+    /// short-period map was refactored to share code with the long-period
+    /// one. Values recorded before the refactor; compared to 1e-12 relative
+    /// so libm last-bit differences between platforms are tolerated.
     #[test]
-    fn osculating_to_mean_bit_identical_to_1_0() {
+    fn osculating_to_mean_matches_1_0() {
         let cases: [([f64; 6], [u64; 6]); 5] = [
             (
                 [
@@ -2888,17 +2910,18 @@ mod tests {
                 m.raan,
                 m.argument_of_periapsis,
                 m.mean_anomaly,
-            ]
-            .map(f64::to_bits);
-            assert_eq!(got, bits, "osculating_to_mean changed for {x:?}");
+            ];
+            assert_matches_golden(got, bits, 1e-12, &format!("osculating_to_mean {x:?}"));
         }
     }
 
-    /// `encke` must return exactly what it returned in 1.0.1 (its RK4 step
-    /// now lives in a helper shared with `encke_rectified`). Values recorded
-    /// before the refactor.
+    /// `encke` must return what it returned in 1.0.1 (its RK4 step now lives
+    /// in a helper shared with `encke_rectified`). Values recorded before the
+    /// refactor; compared to 1e-11 relative (70 µm in position over these
+    /// arcs) so libm differences accumulated over thousands of Kepler solves
+    /// are tolerated.
     #[test]
-    fn encke_bit_identical_to_1_0() {
+    fn encke_matches_1_0() {
         let cases: [(f64, f64, [u64; 6]); 3] = [
             (
                 6.0 * 3600.0,
@@ -2939,12 +2962,13 @@ mod tests {
         ];
         for (t, dt, bits) in cases {
             let s = encke(&leo_elements(), MU_EARTH, t, dt, &j2_only).unwrap();
-            let p = s.position.map(f64::to_bits);
-            let v = s.velocity.map(f64::to_bits);
-            assert_eq!(
-                [p[0], p[1], p[2], v[0], v[1], v[2]],
+            let [px, py, pz] = s.position;
+            let [vx, vy, vz] = s.velocity;
+            assert_matches_golden(
+                [px, py, pz, vx, vy, vz],
                 bits,
-                "encke changed (t={t})"
+                1e-11,
+                &format!("encke t={t}"),
             );
         }
     }
