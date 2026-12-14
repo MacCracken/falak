@@ -245,8 +245,9 @@ impl AtmosphereParams {
 ///   The atmosphere co-rotates with the body, so from an ECI state pass
 ///   v_rel = v − ω × r, with ω = (0, 0,
 ///   [`EARTH_ROTATION_RATE`](crate::ephemeris::EARTH_ROTATION_RATE)) for
-///   Earth. Passing the inertial velocity overestimates drag by up to ~14%
-///   in LEO (Vallado eq. 8-29; Montenbruck & Gill eq. 3.97).
+///   Earth — see [`atmosphere_relative_velocity`]. Passing the inertial
+///   velocity overestimates drag by up to ~14% in LEO (Vallado eq. 8-29;
+///   Montenbruck & Gill eq. 3.97).
 /// * `params` — Atmosphere model and spacecraft ballistic parameters
 ///
 /// # Returns
@@ -283,6 +284,37 @@ pub fn drag_acceleration(
         factor * velocity[0],
         factor * velocity[1],
         factor * velocity[2],
+    ]
+}
+
+/// Velocity relative to an atmosphere co-rotating with the central body.
+///
+/// v_rel = v − ω × r with ω = (0, 0, `rotation_rate`), i.e.
+/// `[vx + ω·y, vy − ω·x, vz]`. This is the velocity [`drag_acceleration`]
+/// expects (Vallado eq. 8-29; Montenbruck & Gill eq. 3.97).
+///
+/// # Arguments
+///
+/// * `position` — Position `[x, y, z]` in the inertial frame whose z axis is
+///   the body's spin axis (ECI, metres)
+/// * `velocity` — Inertial velocity `[vx, vy, vz]` (m/s)
+/// * `rotation_rate` — Body rotation rate (rad/s); for Earth use
+///   [`EARTH_ROTATION_RATE`](crate::ephemeris::EARTH_ROTATION_RATE)
+///
+/// # Returns
+///
+/// Atmosphere-relative velocity `[vx, vy, vz]` in m/s.
+#[must_use]
+#[inline]
+pub fn atmosphere_relative_velocity(
+    position: [f64; 3],
+    velocity: [f64; 3],
+    rotation_rate: f64,
+) -> [f64; 3] {
+    [
+        velocity[0] + rotation_rate * position[1],
+        velocity[1] - rotation_rate * position[0],
+        velocity[2],
     ]
 }
 
@@ -576,5 +608,29 @@ mod tests {
         assert!(j2_secular_rates(7e6, f64::NAN, 0.9, 3.986e14, J2_EARTH, R_EARTH).is_err());
         assert!(j2_secular_rates(7e6, 1.0, 0.9, 3.986e14, J2_EARTH, R_EARTH).is_err());
         assert!(j2_secular_rates(f64::INFINITY, 0.1, 0.9, 3.986e14, J2_EARTH, R_EARTH).is_err());
+    }
+
+    /// The co-rotating atmosphere removes ω⊕·r from a prograde equatorial
+    /// orbit's speed: at 400 km, |v_rel|² / |v|² = (1 − ω r/v)² ≈ 0.875, so
+    /// inertial velocity overestimates drag by ≈ 14% (drag ∝ |v|²).
+    #[test]
+    fn atmosphere_relative_velocity_equatorial_leo() {
+        let w = crate::ephemeris::EARTH_ROTATION_RATE;
+        let r = R_EARTH + 400e3;
+        let v = (3.986_004_418e14 / r).sqrt();
+        let (pos, vel) = ([r, 0.0, 0.0], [0.0, v, 0.0]);
+        let rel = atmosphere_relative_velocity(pos, vel, w);
+        assert_eq!(rel, [0.0, v - w * r, 0.0]);
+
+        let atmo = AtmosphereParams::new(2.2, 0.01, 1e-11, 400e3, 60e3, R_EARTH);
+        let inertial = drag_acceleration(pos, vel, &atmo);
+        let relative = drag_acceleration(pos, rel, &atmo);
+        let ratio = inertial[1] / relative[1];
+        let expected = (v / (v - w * r)).powi(2);
+        assert!((ratio - expected).abs() < 1e-12);
+        assert!((ratio - 1.14).abs() < 0.01, "overestimate ×{ratio}");
+
+        // A polar position on the spin axis is unaffected.
+        assert_eq!(atmosphere_relative_velocity([0.0, 0.0, r], vel, w), vel);
     }
 }

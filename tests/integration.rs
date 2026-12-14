@@ -65,10 +65,12 @@ fn cowell_j2_drag_third_body_combined() {
             perturbation::J3_EARTH,
             perturbation::R_EARTH,
         );
-        // Drag acts on the velocity relative to the co-rotating atmosphere:
-        // v_rel = v − ω × r with ω = (0, 0, ω⊕).
-        let w = falak::ephemeris::EARTH_ROTATION_RATE;
-        let vel_rel = [vel[0] + w * pos[1], vel[1] - w * pos[0], vel[2]];
+        // Drag acts on the velocity relative to the co-rotating atmosphere.
+        let vel_rel = perturbation::atmosphere_relative_velocity(
+            pos,
+            vel,
+            falak::ephemeris::EARTH_ROTATION_RATE,
+        );
         let drag = perturbation::drag_acceleration(pos, vel_rel, &atmo);
         let lunar = perturbation::third_body_acceleration(pos, moon_pos, mu_moon);
         [

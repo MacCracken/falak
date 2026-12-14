@@ -216,9 +216,10 @@ pub fn day_of_year(year: i32, month: u32, day: u32) -> Result<u32> {
     Ok(doy)
 }
 
-// ── Simplified planetary positions (Keplerian mean elements) ──────────────
+// ── Simplified planetary positions (JPL Keplerian elements) ───────────────
 
-/// Ecliptic longitude and latitude of a planet (radians) plus distance (AU).
+/// Heliocentric ecliptic longitude and latitude of a planet (radians, mean
+/// ecliptic and equinox of J2000.0) plus distance from the Sun (AU).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct PlanetaryPosition {
@@ -250,15 +251,18 @@ pub enum Planet {
 
 /// Compute a simplified heliocentric planetary position.
 ///
-/// Two-body Keplerian motion with the mean longitude, longitude of
-/// perihelion and eccentricity of Meeus, *Astronomical Algorithms* Table 31.B
-/// (referred to the ecliptic and equinox of J2000.0). The orbital inclination
-/// is neglected, so `latitude` is always 0 (the true latitude reaches 7° for
-/// Mercury and 3.4° for Venus).
+/// Two-body Keplerian motion with the mean elements and linear rates of
+/// Standish, "Keplerian Elements for Approximate Positions of the Major
+/// Planets" (JPL), Table 1: referred to the mean ecliptic and equinox of
+/// J2000.0 and fitted to 1800–2050 AD. All six elements are used, including
+/// the inclination and node, so `latitude` is the true heliocentric ecliptic
+/// latitude (up to 7° for Mercury). [`Planet::Earth`] is the Earth–Moon
+/// barycentre (≈ 4700 km from Earth's centre).
 ///
-/// Accuracy: ~1° in longitude for dates within ±50 years of J2000.
-/// This is a low-order approximation suitable for visualization and
-/// third-body perturbation estimates, not precision navigation.
+/// Nominal accuracy over 1800–2050 AD (JPL): longitude 15″ (Mercury) to 600″
+/// (Saturn), latitude 1″–25″, distance 1000–1.5e6 km. The elements are not
+/// valid far outside that interval. Suitable for visualization, mission
+/// geometry and third-body perturbation estimates, not precision navigation.
 ///
 /// # Arguments
 ///
@@ -268,70 +272,73 @@ pub enum Planet {
 pub fn planetary_position(planet: Planet, jd: f64) -> PlanetaryPosition {
     let t = julian_centuries_since_j2000(jd);
 
-    // Orbital elements at epoch + secular rates (Meeus Table 31.B, J2000)
-    // Format: (L0, L_rate, lon_peri0, lon_peri_rate, a_AU, e0, e_rate)
-    // L = mean longitude (deg), ϖ = longitude of perihelion (deg); rates per
-    // Julian century.
-    let (l0, l_rate, wp0, wp_rate, a, e0, e_rate) = match planet {
-        Planet::Mercury => (
-            252.251,
-            149_472.675,
-            77.456,
-            0.158_864,
-            0.387_098,
-            0.205_630,
-            0.000_02,
-        ),
-        Planet::Venus => (
-            181.980, 58_517.816, 131.564, 0.004_865, 0.723_332, 0.006_773, -0.000_05,
-        ),
-        Planet::Earth => (
-            100.464, 35_999.373, 102.937, 0.322_556, 1.000_000, 0.016_709, -0.000_04,
-        ),
-        Planet::Mars => (
-            355.433, 19_140.299, 336.060, 0.443_890, 1.523_688, 0.093_405, 0.000_09,
-        ),
-        Planet::Jupiter => (
-            34.351, 3_034.906, 14.331, 0.215_553, 5.202_561, 0.048_498, 0.000_16,
-        ),
-        Planet::Saturn => (
-            50.077, 1_222.114, 93.057, 0.566_550, 9.554_909, 0.055_509, -0.000_35,
-        ),
+    // JPL Table 1 (Standish): element at J2000 and rate per Julian century.
+    // a (AU), e, I (deg), L (deg), ϖ = long. of perihelion (deg),
+    // Ω = long. of ascending node (deg).
+    #[rustfmt::skip]
+    let el: [[f64; 2]; 6] = match planet {
+        Planet::Mercury => [
+            [0.387_099_27, 0.000_000_37], [0.205_635_93, 0.000_019_06],
+            [7.004_979_02, -0.005_947_49], [252.250_323_50, 149_472.674_111_75],
+            [77.457_796_28, 0.160_476_89], [48.330_765_93, -0.125_340_81],
+        ],
+        Planet::Venus => [
+            [0.723_335_66, 0.000_003_90], [0.006_776_72, -0.000_041_07],
+            [3.394_676_05, -0.000_788_90], [181.979_099_50, 58_517.815_387_29],
+            [131.602_467_18, 0.002_683_29], [76.679_842_55, -0.277_694_18],
+        ],
+        Planet::Earth => [
+            [1.000_002_61, 0.000_005_62], [0.016_711_23, -0.000_043_92],
+            [-0.000_015_31, -0.012_946_68], [100.464_571_66, 35_999.372_449_81],
+            [102.937_681_93, 0.323_273_64], [0.0, 0.0],
+        ],
+        Planet::Mars => [
+            [1.523_710_34, 0.000_018_47], [0.093_394_10, 0.000_078_82],
+            [1.849_691_42, -0.008_131_31], [-4.553_432_05, 19_140.302_684_99],
+            [-23.943_629_59, 0.444_410_88], [49.559_538_91, -0.292_573_43],
+        ],
+        Planet::Jupiter => [
+            [5.202_887_00, -0.000_116_07], [0.048_386_24, -0.000_132_53],
+            [1.304_396_95, -0.001_837_14], [34.396_440_51, 3_034.746_127_75],
+            [14.728_479_83, 0.212_526_68], [100.473_909_09, 0.204_691_06],
+        ],
+        Planet::Saturn => [
+            [9.536_675_94, -0.001_250_60], [0.053_861_79, -0.000_509_91],
+            [2.485_991_87, 0.001_936_09], [49.954_244_23, 1_222.493_622_01],
+            [92.598_878_31, -0.418_972_16], [113.662_424_48, -0.288_677_94],
+        ],
     };
+    let at = |k: usize| el[k][0] + el[k][1] * t;
+    let a = at(0);
+    let ecc = at(1);
+    let incl = at(2).to_radians();
+    let mean_lon = at(3);
+    let lon_peri = at(4);
+    let node = at(5).to_radians();
+    let arg_peri = lon_peri.to_radians() - node;
 
-    let mean_lon_deg = l0 + l_rate * t;
-    let lon_peri_deg = wp0 + wp_rate * t;
-    let ecc = e0 + e_rate * t;
+    // Mean anomaly M = L − ϖ, eccentric anomaly from Kepler's equation
+    // (e < 0.21, so the solver cannot fail; fall back to M if it ever did).
+    let m = (mean_lon - lon_peri).to_radians();
+    let ea = crate::kepler::solve_kepler_elliptic(m, ecc).unwrap_or(m);
 
-    // Mean anomaly M = L - ϖ
-    let m = (mean_lon_deg - lon_peri_deg)
-        .to_radians()
-        .rem_euclid(std::f64::consts::TAU);
+    // Position in the orbital plane (x' towards perihelion), AU
+    let (sin_e, cos_e) = ea.sin_cos();
+    let xp = a * (cos_e - ecc);
+    let yp = a * (1.0 - ecc * ecc).sqrt() * sin_e;
 
-    // Solve Kepler's equation
-    let mut ea = m + ecc * m.sin();
-    for _ in 0..10 {
-        let f = ea - ecc * ea.sin() - m;
-        let fp = 1.0 - ecc * ea.cos();
-        if fp.abs() < 1e-30 || f.abs() < 1e-12 {
-            break;
-        }
-        ea -= f / fp;
-    }
+    // Rotate to the J2000 ecliptic: R₃(−Ω) R₁(−I) R₃(−ω)
+    let (sw, cw) = arg_peri.sin_cos();
+    let (so, co) = node.sin_cos();
+    let (si, ci) = incl.sin_cos();
+    let x = (cw * co - sw * so * ci) * xp + (-sw * co - cw * so * ci) * yp;
+    let y = (cw * so + sw * co * ci) * xp + (-sw * so + cw * co * ci) * yp;
+    let z = sw * si * xp + cw * si * yp;
 
-    // True anomaly
-    let factor = ((1.0 + ecc) / (1.0 - ecc)).sqrt();
-    let nu = 2.0 * (factor * (ea / 2.0).tan()).atan();
-
-    // Heliocentric distance
-    let distance = a * (1.0 - ecc * ea.cos());
-
-    // Ecliptic longitude = longitude of perihelion + true anomaly
-    let longitude = (lon_peri_deg.to_radians() + nu).rem_euclid(std::f64::consts::TAU);
-
+    let distance = (x * x + y * y + z * z).sqrt();
     PlanetaryPosition {
-        longitude,
-        latitude: 0.0, // simplified: ecliptic plane
+        longitude: y.atan2(x).rem_euclid(std::f64::consts::TAU),
+        latitude: (z / distance).clamp(-1.0, 1.0).asin(),
         distance,
     }
 }
@@ -1027,6 +1034,41 @@ mod tests {
                 pos.longitude
             );
         }
+    }
+
+    /// 1.1.0: inclination and node are now used (latitude was always 0).
+    /// Meeus, *Astronomical Algorithms* Example 32.a (VSOP87): Venus at
+    /// JDE 2448976.5 (1992 Dec 20.0 TD) has L = 26.11428°, B = −2.62070°,
+    /// R = 0.724603 AU referred to the equinox of date. Referred to J2000
+    /// the longitude is larger by the general precession p_A
+    /// (5028.796″/cy × T = −0.09823°).
+    #[test]
+    fn planetary_position_venus_meeus_32a() {
+        let jd = 2_448_976.5;
+        let t = julian_centuries_since_j2000(jd);
+        let p_a = 5_028.796_195 * t / 3600.0; // degrees
+        let pos = planetary_position(Planet::Venus, jd);
+        let lon = pos.longitude.to_degrees();
+        let lat = pos.latitude.to_degrees();
+        assert!((lon - (26.114_28 - p_a)).abs() < 0.01, "L = {lon}°");
+        assert!((lat - -2.620_70).abs() < 0.002, "B = {lat}°");
+        assert!(
+            (pos.distance - 0.724_603).abs() < 5e-5,
+            "R = {}",
+            pos.distance
+        );
+    }
+
+    /// Mercury's latitude stays within its 7° inclination and reaches it.
+    #[test]
+    fn planetary_latitude_bounded_by_inclination() {
+        let mut max_lat: f64 = 0.0;
+        for k in 0..88 {
+            let pos = planetary_position(Planet::Mercury, J2000_JD + f64::from(k));
+            max_lat = max_lat.max(pos.latitude.abs());
+        }
+        let max_deg = max_lat.to_degrees();
+        assert!(max_deg > 6.9 && max_deg < 7.01, "max |B| = {max_deg}°");
     }
 
     #[test]

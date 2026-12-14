@@ -343,6 +343,151 @@ fn hardened_paths(c: &mut Criterion) {
     });
 }
 
+/// APIs added in 1.1.0.
+fn new_in_1_1(c: &mut Criterion) {
+    c.bench_function("nutation_iau1980(106_terms)", |b| {
+        b.iter(|| {
+            let _ = std::hint::black_box(falak::frame::nutation_iau1980(std::hint::black_box(
+                2_446_895.5,
+            )));
+        });
+    });
+
+    const MU: f64 = 3.986_004_418e14;
+    let osc = falak::orbit::OrbitalElements::new(8_000e3, 0.1, 0.785, 0.5, 0.52, 1.0).unwrap();
+    c.bench_function("osculating_to_mean_brouwer", |b| {
+        b.iter(|| {
+            let _ = std::hint::black_box(falak::propagate::osculating_to_mean_brouwer(
+                std::hint::black_box(&osc),
+                MU,
+                falak::perturbation::J2_EARTH,
+                falak::perturbation::R_EARTH,
+            ));
+        });
+    });
+    let mean = falak::propagate::osculating_to_mean_brouwer(
+        &osc,
+        MU,
+        falak::perturbation::J2_EARTH,
+        falak::perturbation::R_EARTH,
+    )
+    .unwrap();
+    c.bench_function("mean_to_osculating", |b| {
+        b.iter(|| {
+            let _ = std::hint::black_box(falak::propagate::mean_to_osculating(
+                std::hint::black_box(&mean),
+                MU,
+                falak::perturbation::J2_EARTH,
+                falak::perturbation::R_EARTH,
+            ));
+        });
+    });
+
+    let leo = falak::orbit::OrbitalElements::new(7_000e3, 0.01, 0.9, 1.0, 0.5, 0.0).unwrap();
+    let j2 = |p: [f64; 3], _v: [f64; 3], _t: f64| {
+        falak::perturbation::j2_acceleration(
+            p,
+            MU,
+            falak::perturbation::J2_EARTH,
+            falak::perturbation::R_EARTH,
+        )
+    };
+    c.bench_function("propagate::encke_rectified(1d;dt=60;J2;1e-3)", |b| {
+        b.iter(|| {
+            let _ = std::hint::black_box(falak::propagate::encke_rectified(
+                std::hint::black_box(&leo),
+                MU,
+                86_400.0,
+                60.0,
+                &j2,
+                1e-3,
+            ));
+        });
+    });
+
+    c.bench_function("lambert_multi_rev(N=1;100deg)", |b| {
+        let r2 = [
+            9_000e3 * 100_f64.to_radians().cos(),
+            9_000e3 * 100_f64.to_radians().sin(),
+            0.0,
+        ];
+        b.iter(|| {
+            let _ = std::hint::black_box(falak::transfer::lambert_multi_rev(
+                [7_000e3, 0.0, 0.0],
+                r2,
+                std::hint::black_box(12_837.94),
+                MU,
+                true,
+                1,
+            ));
+        });
+    });
+
+    c.bench_function("combined_maneuver_optimal(LEO->GEO;28.5deg)", |b| {
+        b.iter(|| {
+            let _ = std::hint::black_box(falak::transfer::combined_maneuver_optimal(
+                std::hint::black_box(6_671e3),
+                42_164e3,
+                28.5_f64.to_radians(),
+                MU,
+            ));
+        });
+    });
+
+    c.bench_function("planetary_position(Mars)", |b| {
+        b.iter(|| {
+            let _ = std::hint::black_box(falak::ephemeris::planetary_position(
+                falak::ephemeris::Planet::Mars,
+                std::hint::black_box(2_460_000.5),
+            ));
+        });
+    });
+
+    let sun_earth = || {
+        falak::nbody::System::new(
+            vec![
+                falak::nbody::Body::new([0.0; 3], [0.0; 3], 1.989e30),
+                falak::nbody::Body::new([1.496e11, 0.0, 0.0], [0.0, 29_780.0, 0.0], 5.972e24),
+            ],
+            0.0,
+        )
+        .unwrap()
+    };
+    let opts = falak::nbody::AdaptiveOptions::new(1e-3, 1e-12).with_extrapolation(true);
+    let mut sys = sun_earth();
+    c.bench_function("nbody_step_adaptive_with(2;extrapolated)", |b| {
+        b.iter(|| {
+            let _ = std::hint::black_box(falak::nbody::step_adaptive_with(
+                &mut sys,
+                std::hint::black_box(3600.0),
+                &opts,
+            ));
+        });
+    });
+
+    // Same 200-body cluster as `barnes_hut(200;theta=0.5)`
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0e11 - 1.0e11
+    };
+    let bodies: Vec<falak::nbody::Body> = (0..200)
+        .map(|_| falak::nbody::Body::new([next(), next(), next()], [0.0; 3], 1e24))
+        .collect();
+    let cluster = falak::nbody::System::new(bodies, 1e6).unwrap();
+    c.bench_function("barnes_hut_with(200;theta=0.5;Barnes)", |b| {
+        b.iter(|| {
+            let _ = std::hint::black_box(falak::nbody::compute_accelerations_barnes_hut_with(
+                std::hint::black_box(&cluster),
+                0.5,
+                falak::nbody::OpeningCriterion::Barnes,
+            ));
+        });
+    });
+}
+
 criterion_group!(
     benches,
     orbit_creation,
@@ -359,5 +504,6 @@ criterion_group!(
     nbody_functions,
     bridge_functions,
     hardened_paths,
+    new_in_1_1,
 );
 criterion_main!(benches);

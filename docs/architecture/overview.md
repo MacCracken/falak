@@ -88,7 +88,9 @@ Orbital transfer maneuvers -- Hohmann, bi-elliptic, plane change, Lambert.
 | | `BiEllipticTransfer` | Three-impulse transfer via intermediate apoapsis |
 | | `PlaneChange` | Simple inclination change maneuver |
 | | `LambertSolution` | Two-point boundary value problem solver |
-| | `CombinedManeuver` | Plane change + orbit raise in single burn |
+| | `lambert_multi_rev()`, `lambert_min_time_of_flight()` | N-revolution Lambert (both branches) and its minimum time of flight |
+| | `CombinedManeuver` | Hohmann with plane change merged into the burns (per-burn Δv/Δi) |
+| | `combined_maneuver_optimal()` | Optimal split of Δi between the two burns |
 
 ### `perturbation` (always available)
 
@@ -97,7 +99,8 @@ Perturbation accelerations for orbit propagation.
 | File | Key Types | Purpose |
 |------|-----------|---------|
 | `perturbation.rs` | `j2_acceleration()`, `j3_acceleration()` | Oblateness perturbation (zonal harmonics) |
-| | `drag_acceleration()` | Atmospheric drag with `AtmosphereParams` |
+| | `drag_acceleration()` | Atmospheric drag with `AtmosphereParams` (atmosphere-relative velocity) |
+| | `atmosphere_relative_velocity()` | v − ω × r for a co-rotating atmosphere |
 | | `srp_acceleration()` | Solar radiation pressure at arbitrary AU |
 | | `third_body_acceleration()` | Third-body gravitational perturbation |
 | | `j2_secular_rates()` | Secular RAAN/omega drift rates |
@@ -113,7 +116,9 @@ N-body gravitational simulation with multiple integrators.
 | | `Integrator` | Enum: `Leapfrog`, `Rk4` |
 | | `step_leapfrog()`, `step_rk4()` | Symplectic and explicit integrators |
 | | `step_adaptive()` | Adaptive-step RK4 with error control |
+| | `step_adaptive_with()`, `AdaptiveOptions` | Mixed abs/rel tolerance, optional 5th-order local extrapolation |
 | | `compute_accelerations_barnes_hut()` | O(N log N) tree-based gravity |
+| | `compute_accelerations_barnes_hut_with()`, `OpeningCriterion` | Geometric or Barnes (1994) cell-opening criterion |
 
 ### `ephemeris` (always available)
 
@@ -138,7 +143,8 @@ Reference frame transformations.
 | | `eci_to_ecef()`, `ecef_to_eci()` | Inertial <-> rotating Earth |
 | | `ecef_to_geodetic()`, `geodetic_to_ecef()` | Cartesian <-> WGS84 geodetic |
 | | `inertial_to_rotating()`, `rotating_to_inertial()` | Generic rotating frame transform |
-| | `precession_angles()`, `nutation()` | IAU precession/nutation models |
+| | `precession_angles()`, `nutation()` | IAU 2006 precession, 9-term IAU 1980 nutation |
+| | `nutation_iau1980()` | Full 106-term IAU 1980 nutation |
 
 ### `maneuver` (always available)
 
@@ -162,9 +168,11 @@ Orbit propagation -- analytic two-body, numerical Cowell/Encke, Brouwer mean ele
 | `propagate.rs` | `kepler()` | Analytic two-body propagation via mean anomaly |
 | | `cowell()` | Numerical propagation with arbitrary perturbation forces |
 | | `encke()` | Encke's method -- propagate deviation from reference orbit |
+| | `encke_rectified()` | Encke with re-osculation when the deviation grows |
 | | `two_body()` | Multi-step two-body numerical propagation |
 | | `MeanElements` | Brouwer mean orbital elements |
 | | `osculating_to_mean()`, `propagate_mean_elements()` | Brouwer–Lyddane short-period removal (J2), secular J2 propagation |
+| | `osculating_to_mean_brouwer()`, `mean_to_osculating()` | Full Brouwer–Lyddane map (short + long period) for analytic J2 propagation |
 | | `PerturbationFn` | Trait alias for perturbation acceleration callbacks |
 
 ### `cr3bp` (always available)

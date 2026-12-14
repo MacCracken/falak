@@ -12,13 +12,13 @@ Keplerian orbits, transfer maneuvers, perturbation models, N-body simulation, ep
 |--------|-------------|
 | `orbit` | Classical orbital elements, state vectors, periapsis/apoapsis, Keplerian parameters |
 | `kepler` | Kepler's equation solver, anomaly conversions (mean, eccentric, true), period, velocity, state vectors |
-| `transfer` | Hohmann transfers, bi-elliptic transfers, plane changes, phasing orbits, Lambert problem |
-| `perturbation` | J2/J3 oblateness, atmospheric drag, solar radiation pressure, third-body effects |
-| `nbody` | N-body gravitational simulation, direct summation, leapfrog and RK4 integrators |
-| `ephemeris` | Julian date conversions, sidereal time, planetary and lunar positions |
-| `frame` | Reference frames (ECI, ECEF, perifocal, rotating, geodetic), coordinate transforms |
+| `transfer` | Hohmann, bi-elliptic, plane change, phasing, combined (incl. optimal Δi split), Lambert (single and multi-revolution) |
+| `perturbation` | J2/J3 oblateness, atmospheric drag (with co-rotating atmosphere helper), solar radiation pressure, third-body effects |
+| `nbody` | N-body simulation: direct and Barnes-Hut gravity (geometric or Barnes opening criterion), leapfrog, RK4 and adaptive RK4 (mixed tolerance, optional 5th-order extrapolation) |
+| `ephemeris` | Julian dates, sidereal time, planetary (JPL Keplerian elements) and lunar positions, eclipses, rise/set |
+| `frame` | Reference frames (ECI, ECEF, perifocal, rotating, geodetic), IAU 2006 precession, IAU 1980 nutation (9-term and full 106-term) |
 | `maneuver` | Delta-v budgets, impulsive burns, rocket equation, escape/capture maneuvers |
-| `propagate` | Orbit propagation: analytic two-body (Kepler) and perturbed Cowell's method |
+| `propagate` | Kepler, Cowell and Encke (optionally rectified) propagation; Brouwer–Lyddane mean elements and analytic J2 propagation |
 | `cr3bp` | Circular Restricted Three-Body Problem: Lagrange points, Jacobi constant, zero-velocity curves |
 | `bridge` | Cross-crate conversions — primitive-value bridges to other AGNOS science crates |
 | `integration::soorat` | Downstream consumer API for soorat rendering integration |

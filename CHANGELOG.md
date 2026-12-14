@@ -1,5 +1,47 @@
 # Changelog
 
+## [1.1.0] - 2026-12-14
+
+Implements the follow-ups deferred from the 1.0.1 audit because they needed new API. Additive release: every pre-existing function returns bit-identical results (pinned by golden-value tests) except `planetary_position`, which moves to better elements (see **Changed**). Each feature is validated against an independent reference: published examples, the SOFA/ERFA unit tests, brute-force scans, or long numerical integrations.
+
+### Added
+- **transfer** — Multi-revolution Lambert: `lambert_multi_rev(r1, r2, tof, mu, prograde, revolutions) -> LambertMultiRev` returns both N-revolution solutions (`short_period` / `long_period`, by transfer-orbit semi-major axis). `lambert_min_time_of_flight` gives the minimum time of flight t_min(N); below it the solver returns `InvalidParameter` stating t_min. The universal-variable solver finds the minimum of TOF(z) on (4π²N², 4π²(N+1)²) by safeguarded Newton on dT/dz (analytic second derivative), then solves each branch with the bracketed Newton shared with `lambert`.
+  - Validated against G. J. Der, "The Superior Lambert Algorithm" (AMOS 2011), Example 1: 15 of 16 published velocity components agree to < 5e-6 m/s. The 16th differs by 5e-4 m/s, and Kepler-propagating Der's own v₁ reproduces our value.
+  - t_min agrees with an independent p-iteration scan to 2e-15 relative.
+  - Every solution reaches r₂ (Kepler arrival miss ≤ 3e-11 relative) after N complete revolutions.
+- **transfer** — `combined_maneuver_optimal`: splits Δi between the two burns to minimise the total. The cost is not convex in general (two local minima for near-equal radii or large Δi), so the solver uses one bracketed Newton solve when the split is provably convex and otherwise a derivative scan plus refinement. LEO 6671 km → GEO, 28.5°: 2.198° at perigee, 4233.83 m/s, against 4258.44 m/s with everything at apogee. It agrees with brute force on 99 cases and is never worse than `combined_maneuver`.
+- **transfer** — `CombinedManeuver` gains per-burn fields `delta_v1`, `delta_v2`, `inclination_change_1`, `inclination_change_2` (in burn order; `delta_v = delta_v1 + delta_v2`). They are `#[serde(default)]`, so 1.0.x JSON still deserializes (with these fields 0).
+- **propagate** — `osculating_to_mean_brouwer` and `mean_to_osculating`: the full first-order Brouwer–Lyddane J2 map, with long-period terms (Schaub & Junkins App. F; transcription cross-checked against a port of Basilisk's `clMeanOscMap`). Together with `propagate_mean_elements` they give analytic J2 propagation.
+  - Over a full 104-day apsidal cycle (8000 km, e = 0.1, i = 45°, RK4 J2 truth), the orbit-averaged Brouwer elements vary 50–190× less than the short-period-only `osculating_to_mean` ones. The removed long-period amplitude matches first-order theory to 2%.
+  - Analytic propagation stays within 0.5 km of Cowell over one day in LEO, against 100–490 km for two-body.
+  - Inside a band around the critical inclination, |1 − 5cos²i| < 10√γ₂′ (≈ 60.5°–66.6° at 7000 km, narrower higher up), the terms are singular and the functions return `InvalidParameter`.
+- **propagate** — `encke_rectified`: Encke with re-osculation whenever |δr|/|ρ| exceeds `max_deviation`. The new reference is propagated by f and g from the actual state, which avoids the element-conversion singularities. On a 3-day 400 km LEO arc with J2 and drag at dt = 60 s, the error vs a 2 s Cowell truth is 30.3 km for `encke`, against 160 m / 51 m / 7.4 m at `max_deviation` 1e-2 / 1e-3 / 1e-4. With no rectification triggered it is bit-identical to `encke`. If re-osculation finds a non-elliptic orbit it returns `MathError`.
+- **nbody** — `AdaptiveOptions` and `step_adaptive_with`: mixed absolute + relative position tolerance (|x₂ − x₁| ≤ abs_tol + rel_tol·|x|) and optional local Richardson extrapolation (x₂ + (x₂ − x₁)/15), which makes accepted steps 5th order.
+  - Measured global error ratio per halving of h: 16.2–16.8 plain, 30.7–31.7 extrapolated.
+  - At 1 AU, `abs_tol = 1e-9 m` collapses to the step floor. `rel_tol = 1e-12` takes 20 s steps or more, and mixed with extrapolation it holds 4.6e-4 m over 30 days in 154 steps.
+  - `step_adaptive(s, dt, tol)` is now exactly `step_adaptive_with(s, dt, &AdaptiveOptions::new(tol, 0.0))`.
+- **nbody** — `OpeningCriterion { Geometric, Barnes }` and `compute_accelerations_barnes_hut_with`. Barnes (1994) accepts a cell only if d > s/θ + δ (δ = offset of the μ-weighted centre from the cell centre), which removes the lopsided-cell failure: in a constructed case, 60% error with `Geometric` becomes exact.
+  - On random 300-body clusters it lowers RMS error by 20–65% at θ = 0.5–1, and p99 is lower in every case measured. The single worst body is usually, but not always, better.
+  - It costs 15–40% more time on 1000–5000 bodies.
+  - `Geometric` is bit-identical to `compute_accelerations_barnes_hut`, which now delegates to it.
+- **perturbation** — `atmosphere_relative_velocity(position, velocity, rotation_rate)`: v − ω × r for `drag_acceleration`. At 400 km equatorial, using inertial velocity would overestimate drag by 14%.
+- **frame** — `nutation_iau1980`: the complete 106-term IAU 1980 series (coefficients as in SOFA/ERFA `nut80`). It matches ERFA's own `t_nut80` unit test to 1e-13 rad and Meeus Example 22.a to 0.002″. A test also bounds the 9-term `nutation` within its documented 0.2″ / 0.1″ of the full series over 1950–2050.
+- Benchmarks for every new API (see Performance).
+
+### Changed
+- **ephemeris** — `planetary_position` now uses JPL's Table 1 elements (Standish, "Keplerian Elements for Approximate Positions of the Major Planets": all six elements with rates, J2000 ecliptic, fitted to 1800–2050) and the full 3-D orbit orientation.
+  - `latitude` is now the true heliocentric latitude; it was always 0, which is up to 7.0° wrong for Mercury and 3.4° for Venus.
+  - Longitudes change by up to 0.22° (Mercury), 0.14° (Jupiter) and 0.53° (Saturn) over 1950–2050, distances by up to 0.039 AU (Saturn).
+  - JPL's nominal accuracy is 15″–600″ in longitude. Meeus Example 32.a (Venus, VSOP87) is matched to 21″ in longitude, 1″ in latitude and 1100 km in distance.
+  - `Planet::Earth` is documented as the Earth–Moon barycentre.
+- Version 1.1.0. The roadmap's planned "Precision & Interoperability" milestone becomes v1.2.0 and "Mission Design & Operations" becomes v1.3.0. SECURITY.md lists 1.1.x.
+- Docs: module and `MeanElements` / `propagate_mean_elements` / `encke` docs cross-reference the Brouwer and rectified variants. `drag_acceleration` points to `atmosphere_relative_velocity`, which the integration test now uses.
+
+### Performance
+Criterion, 100 samples, same machine as 1.0.1 (run marked `71a7a77-dirty` in `bench-history.csv`).
+- Existing benchmarks: unchanged within noise (−4% … +3%), except osculating_to_mean 218.5 → 197.7 ns (−9.5%, shared Brouwer–Lyddane refactor) and lambert(300d;heliocentric) 421.8 → 399.7 ns (−5.2%).
+- New: lambert_multi_rev(N=1;100deg) 1.12 µs; combined_maneuver_optimal(LEO->GEO;28.5deg) 383 ns; osculating_to_mean_brouwer 226 ns; mean_to_osculating 413 ns; propagate::encke_rectified(1d;dt=60;J2;1e-3) 403 µs (plain `encke` took ≈ 0.72 ms on the same arc in a separate release-build timing; re-osculated references are propagated by f and g); nutation_iau1980(106_terms) 1.46 µs (9-term `nutation` 147 ns); planetary_position(Mars) 157 ns; nbody_step_adaptive_with(2;extrapolated) 548 ns; barnes_hut_with(200;theta=0.5;Barnes) 209.9 µs (+12% vs Geometric's 186.7 µs).
+
 ## [1.0.1] - 2026-12-14
 
 P(-1) scaffold-hardening release: toolchain and dependency refresh, and a full

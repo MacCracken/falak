@@ -23,9 +23,9 @@ Falak does NOT own:
 
 ---
 
-## v1.1.0 — Precision & Interoperability
+## v1.2.0 — Precision & Interoperability
 
-> **Theme**: Production-ready precision. Complete time systems, high-fidelity models, industry-standard formats. After 1.1.0, falak can match real-world tracking data.
+> **Theme**: Production-ready precision. Complete time systems, high-fidelity models, industry-standard formats. After 1.2.0, falak can match real-world tracking data.
 
 ### Time Systems & Precision
 - [ ] Full time scale conversions: UTC ↔ TAI ↔ TT ↔ TDB (leap second table)
@@ -61,15 +61,8 @@ Falak does NOT own:
 - [ ] Event detection framework (apoapsis, periapsis, eclipse entry/exit, altitude crossing)
 - [ ] Bulirsch-Stoer integrator (high-order variable-step)
 
-### Follow-ups from the 1.0.1 audit (demand-gated, API additions)
-- [ ] Multi-revolution Lambert (the solver is single-revolution by construction)
-- [ ] `CombinedManeuver` per-burn Δv fields and the optimal Δi split between the two burns
-- [ ] Brouwer long-period J2 terms (away from the critical inclination) in `osculating_to_mean`
-- [ ] Encke rectification for long arcs
-- [ ] `step_adaptive` local extrapolation (5th order) and a mixed abs/rel tolerance, behind a new API
-- [ ] Barnes' δ opening criterion as an option (cuts worst-case BH error at θ = 1 from ~82% to ~29%)
-- [ ] Atmosphere-relative velocity helper for `drag_acceleration` (today the caller subtracts ω × r)
-- [ ] Planetary inclination/latitude in `planetary_position`; full 106-term IAU 1980 nutation
+### Analytic Propagation
+- [ ] Second-order (J2²) secular rates for `propagate_mean_elements` (first-order Brouwer propagation drifts ~0.5 km/day in LEO)
 
 ### Testing & Validation
 - [ ] Vallado appendix test cases (regression suite, ≥50 cases)
@@ -79,9 +72,9 @@ Falak does NOT own:
 
 ---
 
-## v1.2.0 — Mission Design & Operations
+## v1.3.0 — Mission Design & Operations
 
-> **Theme**: World-class mission design. Interplanetary trajectories, constellation planning, real-time operations. After 1.2.0, falak is the definitive Rust astrodynamics library.
+> **Theme**: World-class mission design. Interplanetary trajectories, constellation planning, real-time operations. After 1.3.0, falak is the definitive Rust astrodynamics library.
 
 ### Interplanetary Trajectory Design
 - [ ] Patched conics (sphere of influence transitions)
@@ -167,3 +160,14 @@ Falak does NOT own:
 - NaN/∞ rejected (`NonFinite`) at every fallible entry point; `StateVector::new` and `MeanElements::new` constructors for downstream crates
 - README examples compiled as doctests
 - 349 tests (337 unit + 5 integration + 7 doc-tests, all features)
+
+### v1.1.0 (2026-12-14) — 1.0.1 audit follow-ups
+- Multi-revolution Lambert (`lambert_multi_rev`, `lambert_min_time_of_flight`), validated against Der (2011)
+- `CombinedManeuver` per-burn Δv / Δi fields and `combined_maneuver_optimal` (optimal Δi split)
+- Full Brouwer–Lyddane J2 map with long-period terms (`osculating_to_mean_brouwer`, `mean_to_osculating`) for analytic J2 propagation
+- Encke with rectification (`encke_rectified`)
+- Adaptive step options: mixed abs/rel tolerance and 5th-order local extrapolation (`step_adaptive_with`)
+- Barnes (1994) opening criterion option (`compute_accelerations_barnes_hut_with`)
+- `atmosphere_relative_velocity` helper for drag
+- Planetary positions from JPL Table 1 with inclination and latitude; full 106-term IAU 1980 nutation (`nutation_iau1980`)
+- 403 tests (389 unit + 5 integration + 9 doc-tests, all features)
