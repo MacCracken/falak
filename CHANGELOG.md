@@ -1,5 +1,101 @@
 # Changelog
 
+## [1.0.1] - 2026-12-14
+
+P(-1) scaffold-hardening release: toolchain and dependency refresh, and a full
+correctness sweep. Four independent module reviews reproduced every finding
+(Python transcriptions checked against textbook examples, ERFA/SOFA source,
+brute-force root finding or numerical integration) before it was fixed, and
+every fix has a regression test pinned to an independent value. No public item
+was removed or changed in signature, but many results change because they were
+wrong — read **Behaviour changes** and **Fixed** before upgrading.
+
+### Behaviour changes callers will notice
+- **frame** — `precess_j2000_to_date` and `precess_date_to_j2000` were swapped in effect (each applied the other's rotation); positions move by ~0.7° for a 62-year span.
+- **ephemeris** — `rise_transit_set` times for fixed RA/Dec are up to ~4 min earlier (now correct). For the Sun and other moving bodies, refine once with the RA/Dec at the returned time (documented; the `celestial_events` example does this).
+- **ephemeris** — `calendar_to_jd` uses the Julian calendar before 1582-10-15, matching `jd_to_calendar` (Meeus ch. 7); pre-reform JDs change by up to 10 days.
+- **propagate** — `encke`, `osculating_to_mean` and the mean-anomaly rate of `propagate_mean_elements` give different (correct) results; `kepler` returns ν in [0, 2π) (was (−π, π]); `cowell`, `two_body` and `encke` propagate backward for negative `total_time` (they used to return the initial or an unperturbed state).
+- **transfer** — `combined_maneuver` now models a Hohmann transfer with the plane change merged into the apoapsis burn (its 1.0.0 Δv was not physically achievable), so all its fields change; see Fixed. `lambert` succeeds for many inputs that used to fail and returns the single-revolution solution where it used to converge on a multi-revolution one.
+- **orbit** — `is_parabolic` is `e == 1.0` exactly, matching `OrbitalElements::new` (was |e − 1| < 1e-10); `OrbitalElements` deserialization validates through `new`.
+- **nbody** — `System::new` rejects negative softening (it was squared silently) and non-finite masses, positions, velocities and μ; `System` deserialization validates the same way.
+- **NaN/∞ inputs** to fallible functions return `FalakError::NonFinite` instead of `Ok(NaN)` (see Changed).
+
+### Added
+- **kepler** — `StateVector::new(position, velocity)`. `StateVector` is `#[non_exhaustive]`, so downstream crates could not construct one to call `state_to_elements`, `cowell` or `two_body`.
+- **propagate** — `MeanElements::new`, for the same reason (needed to call `propagate_mean_elements` with your own mean elements).
+- README code blocks are compiled and run as doctests (`#[cfg(doctest)]` include in `lib.rs`).
+- Regression tests for every fix below, each checked against an independent value (Meeus worked examples, analytic solutions, direct summation, RK4 integration, bisection references). Tests: 259 → 349 (337 unit + 5 integration + 7 doc, all features).
+- Benchmarks for the reworked paths: `solve_kepler_elliptic(e=0.999;M=0.03)`, `solve_kepler_hyperbolic(e=2;M=100)`, `lambert(300d;heliocentric)`, `precess_j2000_to_date`, `nutation`, `rise_transit_set`, `osculating_to_mean`, `propagate::encke(600s;dt=10;J2)`, `barnes_hut(200;theta=0.5)`. See Performance for the 1.0.0 comparison where 1.0.0 produced a result.
+
+### Changed
+- **MSRV raised to 1.100** (edition 2024 remains the latest edition). The toolchain is stable 1.100.1; CI's MSRV job runs on 1.100.
+- Dependencies set to their latest releases: serde 1.0.230, thiserror 2.0.21, tracing 0.1.44, tracing-subscriber 0.3.23. Dev-dependencies: criterion 0.8.2, serde_json 1.0.157.
+- Removed the unused `hisab` dependency and the never-imported optional `impetus` dependency (cargo 1.100 flags it as unused). The `physics` feature remains as a reserved no-op, so existing feature lists still build. See ADR-002.
+- Removed the redundant `package.homepage`, which cargo 1.100 lints because it equals `repository`.
+- **NaN/∞ validation.** The `error::require_finite` helpers existed but nothing called them, and `x <= 0.0`-style checks let NaN (often +∞ too) through, so many fallible functions returned `Ok(NaN)` or hung. Every fallible public entry point now returns `FalakError::NonFinite` for non-finite input. Infallible functions are documented as propagating NaN.
+- **orbit** — `OrbitalElements::new` also rejects open-orbit true anomalies on or beyond the asymptotes (1 + e cos ν ≤ 0). `periapsis` and `semi_latus_rectum` use the same parabolic test as `new`.
+- **kepler** — `vis_viva` rejects a zero semi-major axis and radii the orbit cannot reach (r > 2a), which returned `Ok(NaN)`.
+- **transfer** — `plane_change` and `combined_maneuver` require Δi ∈ [0, π] (Δi = 3π gave a negative Δv). `phasing` rejects phase angles whose phasing orbit would pass through the central body or have a non-positive period (valid range φ < 2πn(1 − 2^(−3/2)) ≈ n × 232.7°). `lambert` returns `InvalidParameter` for 0° as well as 180° transfers and `MathError` (not `Ok` with zero velocities) for a degenerate Lagrange coefficient. The `lambert` docs now say the solver is single-revolution and that `prograde` selects the direction of motion (sign of h_z, Curtis convention), not short/long way.
+- **maneuver** — `edelbaum_delta_v` rejects Δi > 2 rad (114.6°), where the formula is invalid. `ManeuverPlan::add_burn` orders with `f64::total_cmp` and keeps insertion order for equal times.
+- **perturbation** — `j2_secular_rates` requires e ∈ [0, 1). `drag_acceleration` documents that the velocity must be relative to the co-rotating atmosphere (v − ω × r); passing the inertial velocity overestimates LEO drag by up to ~14%. The integration test now does this.
+- **integration::soorat** — `OrbitPath::from_elements[_eci]` reject open orbits up front (they failed with misleading errors before).
+- **bridge** — `orbital_distance_extremes_au` returns `(|a|(e − 1), ∞)` for e ≥ 1 and `(NaN, NaN)` for e < 0 (was a negative perihelion and a finite aphelion).
+- **nbody** — `step_adaptive` is documented as RK4 step doubling (it was called RK45 / Richardson extrapolation, which it never applied); tolerance is an absolute position error with a 1e-6 s step floor.
+- Docs: units, domains and `# Errors` sections across all modules; `planetary_position` (Keplerian mean elements, J2000, latitude 0) and `lunar_position` (equinox of date) frames; `eci_to_ecef` needs of-date coordinates; `bi_elliptic` efficiency threshold; architecture overview validation section; README Quick Start rewritten — every example used API that does not exist (`kepler::MU_EARTH`, `hohmann::hohmann_transfer`, `lambert::solve`, `NBodySimulation`) — and hisab/impetus removed from the dependency stack.
+- CI: actions updated to `checkout` v7, `codecov-action` v7, `upload-artifact` v7, `download-artifact` v8, `action-gh-release` v3; `Swatinem/rust-cache`; `llvm-tools-preview` for coverage; `fail-fast: false`; the feature matrix tests `soorat-compat` instead of the now-empty `physics`; the release workflow checks the tag against both `VERSION` and `Cargo.toml`.
+- cargo-deny: config `version = 2`, `unused-allowed-license = "allow"`. SECURITY.md lists supported versions.
+- `bench-history.sh` uses awk instead of `bc` (often missing; without it µs/ms results were stored unscaled) and maps commas in benchmark names to `;` so CSV rows stay well-formed. The `propagate::cowell(100s,dt=10)` benchmark is renamed `propagate::cowell(100s;dt=10)`.
+
+### Fixed
+- **frame** — Precession direction: `rotate_z`/`rotate_y` are active rotations (IERS R(−α)), so `precess_j2000_to_date` built ≈ Pᵀ. Now P = R₃(−z_A)·R₂(θ_A)·R₃(−ζ_A) with the full P03 polynomials (IERS 2010 eq. 5.40); Meeus Example 21.b matches to < 0.3″ (was 0.7° off).
+- **frame** — Nutation: three of the nine terms carried other terms' amplitudes and the series mixed IAU 1980 and 2000 values. Now the nine largest IAU 1980 terms with their T-rates and ERFA `nut80` fundamental arguments; Meeus Example 22.a matches to < 0.05″ (was 0.11″ off). Accuracy is now ~0.2″ (doc said 0.5″).
+- **ephemeris** — `rise_transit_set` treated one sidereal turn as one solar day (missing the 1.00273791 factor). At the pole it compared the constant altitude with 0 instead of the requested horizon. It never returned the documented `EphemerisError`; the docs now describe the `None` cases.
+- **ephemeris** — `eclipse_conical` used the Sun's distance from the body centre, not the satellite, for its angular radius (L2: 0.836 → 0.853 shadow fraction), and returned `Penumbra` with a NaN fraction for points inside the body radius.
+- **ephemeris** — Planetary perihelion-longitude rates: Earth's was 0.032 °/cy instead of 0.3225557 (typo), Venus's and Saturn's did not match Meeus Table 31.B either; all six now use Table 31.B (effect ≤ 0.07° over ±50 yr).
+- **kepler** — `solve_kepler_elliptic` diverged (ConvergenceError) for e ≳ 0.998 with M near 0, e.g. M = 0.0318, e = 0.999. The starter was not Danby's. Now Danby's starter with a bracketed Newton/bisection on M ∈ [0, π] and a residual evaluated without cancellation; 300k random cases with e up to 1 − 1e-14 converge.
+- **kepler** — `solve_kepler_hyperbolic` used an absolute 1e-15 residual test that rounding cannot meet for |M| ≳ 2 (e.g. M = 100, e = 2 failed). Now the test is relative to the rounding of its own terms, with a well-conditioned residual for e → 1.
+- **kepler** — Parabolic orbits: `elements_to_state` returned a zero position and NaN velocity, and `radius_at_true_anomaly` and `OrbitalElements::semi_latus_rectum` returned 0, because they computed p = a(1 − e²) instead of using the stored p.
+- **kepler** — `state_to_elements`: equatorial eccentric orbits lost the longitude of periapsis (6100 km round-trip error) and retrograde circular equatorial orbits had the wrong sense; near-parabolic states returned `Err` or a ≈ 5e22 m with e = 1; rectilinear states produced NaN elements. Singular cases now follow Vallado's RV2COE conventions.
+- **orbit** — `periapsis` treated |e − 1| < 1e-10 as parabolic, so near-parabolic orbits (which store a real semi-major axis) got a/2, negative for hyperbolas.
+- **transfer** — `lambert` rewritten as a bracketed, safeguarded Newton solve of the single-revolution universal-variable equation (ADR-004 update). The 1.0.0 solver:
+  - returned `ConvergenceError` whenever the time of flight was at least the circular period at the mean radius (initial guess exactly 4π², giving NaN) — including the README's own example at 280–400 days;
+  - cycled forever on short-way hyperbolic transfers (its y < 0 recovery mirrored z; 47% of a random sample failed) and its bracketing loop was a no-op;
+  - let Newton jump past 4π² on long-way transfers, failing or silently returning a 1.28-revolution solution as `Ok`;
+  - took the transfer angle from `acos`, missing r₂ by 37.6 km at 180° − 1e-6 rad (now < 1 m);
+  - could not meet its tolerance near z = 0 because of cancellation in the closed-form Stumpff functions.
+
+  Validated against Curtis Ex. 5.2 and Vallado Ex. 7-5 and by propagating every solution to r₂.
+- **transfer** — `combined_maneuver` used Δv = √(v₁² + v₂² − 2v₁v₂cos Δi) with the two circular speeds, a vector difference of velocities that never coexist (it could not reach r₂, and for Δi = 0 cost more than Hohmann). Now Δv₁ = Hohmann departure burn and Δv₂ = √(v_a² + v_c2² − 2v_a·v_c2·cos Δi) at the transfer apoapsis; the baseline is Hohmann plus a separate plane change at the transfer apoapsis. LEO 6671 km → GEO with 28.5°: 4258.4 m/s (2427.8 + 1830.7), saving 428.1 m/s.
+- **transfer** — `phasing` returned `Ok((NaN, …))` or a negative time for phase angles whose phasing ellipse is impossible.
+- **transfer** — `bi_elliptic` docs said bi-elliptic beats Hohmann above r₂/r₁ = 11.94; that holds only for some r_b up to 15.58, and for every r_b above it.
+- **propagate** — `encke` multiplied Battin's f(q) by the reference position instead of the actual position: 90 km error after 6 h in LEO with J2 (now 2 cm vs Cowell). A failed reference propagation silently reused a stale state; it now returns the error.
+- **propagate** — `propagate_mean_elements` divided the J2 secular Ṁ term by η = √(1 − e²) instead of multiplying (54% too large at e = 0.6).
+- **propagate** — `osculating_to_mean` short-period terms were not Brouwer's (wrong a scaling, wrong i sign, wrong argument forms); it made a, i and ω worse than the osculating values and returned NaN for e = 0. Now the first-order Brouwer–Lyddane map (Schaub & Junkins App. F with the published F.11 erratum): J2 short-period oscillations in a, e, i, Ω and ω + M drop ~900× for an 8000 km orbit and ≥ 100× for Molniya and retrograde cases.
+- **propagate** — `cowell`/`encke` time loops: `total_time = ∞` (or > 2^53 steps) hung, NaN `dt` took one giant step, and a rounding sliver step was added (e.g. 1000 s at dt 0.1).
+- **nbody** — Barnes-Hut recursed until stack overflow (process abort) for two bodies at exactly the same position; coincident bodies now share a leaf and are summed directly, and the tree depth is capped at 64.
+- **nbody** — Barnes-Hut folded a body's own mass into a cell's monopole when θ > 1/√3 (+37% force in a two-body case at θ = 1); cells containing the body are now always opened. Pseudo-particles are centred by μ, not mass.
+- **nbody** — `step_adaptive` reported a step it had not taken after exhausting its halvings, panicked (`clamp`) for negative or NaN `dt`, accepted NaN states (NaN error estimate ignored by `f64::max`) and let the step collapse geometrically below round-off. Negative `dt` now integrates backward; `actual_dt == 0.0` always means nothing changed.
+- **nbody** — `evolve` hung for `total_time = ∞` or `dt` below the resolution of `total_time`, and returned Ok without stepping for NaN.
+- **maneuver** — `low_thrust_spiral` revolutions were transfer time / period at the mean radius (2.8× too few); now (v₁⁴ − v₂⁴)/(8πμa), which matches direct integration of a tangential-thrust spiral to < 2%.
+- **bridge** — `precession_period_years` subtracted the apsidal and axial rates; climatic precession adds them (Earth: 20,950 yr as documented, was 33,471 yr).
+- **integration::soorat** — `TransferTrajectory::from_lambert` assumed equatorial prograde circular orbits for the departure/arrival Δv (an inclined 51.6° transfer cost 9333 instead of 3346 m/s); the circular velocity is now taken in the transfer plane and sense. `GroundTrack` orbit numbers rounded down at orbit boundaries (15% of boundary points mislabelled).
+- **cr3bp** — `lagrange_points(NaN)` returned `Ok(NaN)`; the L3 starter had the wrong sign (Newton still converged).
+- **examples** — `celestial_events` uses the refined Sun rise/set.
+- **tests** — `encke_vs_cowell_combined_perturbations` ran only 500 s (4 mm discrepancy, so it could not catch the Encke bug); it now runs 6 h with a 1 cm tolerance.
+
+### Performance
+Criterion, 100 samples, same machine; 1.0.0 baseline recorded in `bench-history.csv` (commit `225dd38`), 1.0.1 run marked `225dd38-dirty`.
+- solve_kepler_elliptic(e=0.99): 175.6 ns → 115.0 ns (−35%, Danby starter + bracket)
+- propagate::kepler(1_period): 63.7 ns → 56.4 ns (−11%)
+- propagate::encke(600s;dt=10;J2): 42.9 µs → 26.0 µs (−39%, two reference Kepler solves per RK4 step instead of four)
+- lambert(90°): 80.7 ns → 95.1 ns (+18%, bracketed solver with analytic derivative; cases that used to fail now take 0.1–0.5 µs)
+- osculating_to_mean: 86.1 ns → 218.5 ns (+154%, full Brouwer–Lyddane short-period map replacing incorrect terms)
+- nutation: 107.2 ns → 148.2 ns (+38%, IAU 1980 cubic fundamental arguments and T-rates)
+- precess_j2000_to_date: 27.7 ns → 30.9 ns (+12%, full P03 polynomials)
+- barnes_hut(200;theta=0.5): 177.9 µs → 186.8 µs (+5%, query-containment flag and bucket leaves)
+- Input validation adds a few ns to small functions: OrbitalElements::new 4.1 → 5.9 ns, elements_to_state 39.1 → 48.8 ns, state_to_elements 47.3 → 53.5 ns, escape_delta_v 6.4 → 7.9 ns, calendar_to_jd 8.1 → 8.8 ns. A branch-free finite-check fast path was tried and measured no gain, so it was not kept.
+- All other benchmarks within ±6% (noise).
+
 ## [1.0.0] - 2026-03-31
 
 ### Added

@@ -1,11 +1,10 @@
 [package]
 name = "falak"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.100"
 license = "GPL-3.0-only"
 description = "Falak — orbital mechanics engine for Keplerian orbits, perturbations, transfers, and celestial mechanics"
-homepage = "https://github.com/MacCracken/falak"
 repository = "https://github.com/MacCracken/falak"
 readme = "README.md"
 documentation = "https://docs.rs/falak"
@@ -18,21 +17,23 @@ exclude = [".claude/", ".github/", "docs/", "scripts/", "bench-history.csv", "BE
 default = []
 soorat-compat = []
 logging = ["dep:tracing-subscriber"]
-physics = ["dep:impetus"]
+# Reserved for a future impetus integration. It enables no extra code or
+# dependencies today (the primitive-value bridges in `falak::bridge` are always
+# on, see ADR-003); it is kept so existing `features = [...]` lists keep
+# compiling.
+physics = []
 
 [dependencies]
-hisab = "1"
-serde = { version = "1", features = ["derive"] }
-thiserror = "2"
-tracing = "0.1"
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.21"
+tracing = "0.1.44"
 
 # Optional
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"], optional = true }
-impetus = { version = "1", optional = true }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"], optional = true }
 
 [dev-dependencies]
-serde_json = "1"
-criterion = { version = "0.8", features = ["html_reports"] }
+criterion = { version = "0.8.2", features = ["html_reports"] }
+serde_json = "1.0.157"
 
 [[bench]]
 name = "benchmarks"

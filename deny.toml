@@ -6,9 +6,13 @@ targets = []
 all-features = true
 
 [advisories]
+version = 2
 ignore = []
 
 [licenses]
+version = 2
+# The allow-list is policy for future dependencies, not an inventory.
+unused-allowed-license = "allow"
 allow = [
     "Apache-2.0",
     "GPL-3.0-only",

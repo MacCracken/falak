@@ -63,10 +63,13 @@ pub fn escape_energy_deficit(velocity_ms: f64, mu: f64, radius_m: f64) -> f64 {
 
 // ── Badal bridges (weather/climate) ────────────────────────────────────────
 
-/// Convert solar distance (AU) and axial tilt (degrees) to seasonal
-/// insolation factor (0.0–2.0, relative to Earth average).
+/// Convert solar distance (AU) and axial tilt (degrees) to a seasonal
+/// insolation factor relative to the mean insolation at 1 AU
+/// (dimensionless, ≥ 0; it grows as 1/d², e.g. ≈ 6.7 at Mercury).
 ///
-/// Simplified: S ∝ 1/d² × (1 + tilt_effect × cos(season_angle)).
+/// Simplified: S = (1/d²) × (1 + 0.5 × sin(tilt) × cos(season_angle)), with
+/// `season_angle_rad` in radians (0 = summer solstice of the hemisphere of
+/// interest). Returns 0 for a non-positive distance.
 #[must_use]
 #[inline]
 pub fn solar_distance_to_insolation(
@@ -109,10 +112,11 @@ pub fn stellar_luminosity(radius_m: f64, temperature_k: f64) -> f64 {
     4.0 * std::f64::consts::PI * radius_m * radius_m * STEFAN_BOLTZMANN * temperature_k.powi(4)
 }
 
-/// Convert stellar spectral class temperature (K) to approximate mass (solar masses).
+/// Convert main-sequence effective temperature (K) to approximate stellar
+/// mass (kg).
 ///
-/// Empirical mass-luminosity-temperature relation for main sequence stars.
-/// Returns mass in kg.
+/// Empirical mass–temperature relation for main sequence stars,
+/// M/M☉ ≈ (T/T☉)^1.6. Returns 0 for a non-positive temperature.
 #[must_use]
 #[inline]
 pub fn temperature_to_mass_kg(temperature_k: f64) -> f64 {
@@ -168,11 +172,27 @@ pub fn specific_orbital_energy(velocity_ms: f64, mu: f64, radius_m: f64) -> f64 
 
 /// Compute perihelion and aphelion distances from semi-major axis and eccentricity.
 ///
-/// Returns `(perihelion_au, aphelion_au)` in AU. Useful for climate modelling
-/// where the distance extremes drive temperature variation.
+/// Returns `(perihelion_au, aphelion_au)` in the unit of `semi_major_axis_au`
+/// (AU). Useful for climate modelling where the distance extremes drive
+/// temperature variation.
+///
+/// Intended for bound orbits (0 ≤ e < 1). For e ≥ 1 the aphelion is
+/// `f64::INFINITY` and the perihelion is |a|·(e − 1) (a parabola has no
+/// finite a; pass the hyperbolic convention a < 0 or use
+/// [`OrbitalElements::periapsis`](crate::orbit::OrbitalElements::periapsis)).
+/// A negative or NaN eccentricity gives `(NaN, NaN)`.
 #[must_use]
 #[inline]
 pub fn orbital_distance_extremes_au(semi_major_axis_au: f64, eccentricity: f64) -> (f64, f64) {
+    if eccentricity.is_nan() || eccentricity < 0.0 {
+        return (f64::NAN, f64::NAN);
+    }
+    if eccentricity >= 1.0 {
+        return (
+            semi_major_axis_au.abs() * (eccentricity - 1.0),
+            f64::INFINITY,
+        );
+    }
     let perihelion = semi_major_axis_au * (1.0 - eccentricity);
     let aphelion = semi_major_axis_au * (1.0 + eccentricity);
     (perihelion, aphelion)
@@ -193,23 +213,25 @@ pub fn obliquity_forcing(axial_tilt_deg: f64) -> f64 {
     axial_tilt_deg.to_radians().sin() / EARTH_TILT.to_radians().sin()
 }
 
-/// Compute precession-driven insolation variation period (years).
+/// Compute the climatic precession period (years): the period of the
+/// longitude of perihelion measured from the moving equinox.
 ///
-/// The climatic precession period depends on the apsidal precession rate
-/// and the axial precession rate. For Earth: ~21,000 years.
+/// Apsidal precession advances the perihelion (prograde, period
+/// `apsidal_period_yr` relative to the fixed stars) while axial precession
+/// moves the equinox the opposite way (retrograde, period
+/// `axial_period_yr`), so their rates add:
 ///
-/// Simplified: T_prec ≈ 1 / |1/T_apsidal − 1/T_axial|
+/// T_prec = 1 / (1/T_apsidal + 1/T_axial)
+///
+/// For Earth (112,000 yr and 25,770 yr): ≈ 20,950 years. Returns 0 if either
+/// period is not positive.
 #[must_use]
 #[inline]
 pub fn precession_period_years(apsidal_period_yr: f64, axial_period_yr: f64) -> f64 {
-    if apsidal_period_yr <= 0.0 || axial_period_yr <= 0.0 {
+    if !(apsidal_period_yr > 0.0 && axial_period_yr > 0.0) {
         return 0.0;
     }
-    let rate_diff = (1.0 / apsidal_period_yr - 1.0 / axial_period_yr).abs();
-    if rate_diff < 1e-30 {
-        return f64::INFINITY;
-    }
-    1.0 / rate_diff
+    1.0 / (1.0 / apsidal_period_yr + 1.0 / axial_period_yr)
 }
 
 #[cfg(test)]
@@ -320,14 +342,25 @@ mod tests {
         );
     }
 
+    /// Regression: 1.0.0 subtracted the rates (33,471 yr). The perihelion
+    /// advances 11.57″/yr against the stars while the equinox regresses
+    /// 50.29″/yr, so relative to the equinox it moves 61.86″/yr:
+    /// 1 296 000″ / 61.86″/yr ≈ 20,950 yr.
     #[test]
     fn precession_period_earth() {
-        // Earth: apsidal ~112,000 yr, axial ~25,770 yr
-        // T = 1/|1/25770 - 1/112000| ≈ 33,500 yr
         let p = precession_period_years(112_000.0, 25_770.0);
-        assert!(
-            (p - 33_500.0).abs() < 1000.0,
-            "precession period: {p:.0} yr, expected ~33500"
-        );
+        let from_rates = 1_296_000.0 / (1_296_000.0 / 112_000.0 + 1_296_000.0 / 25_770.0);
+        assert!((p - from_rates).abs() < 1e-6);
+        assert!((p - 20_950.0).abs() < 10.0, "precession period: {p:.0} yr");
+    }
+
+    /// Regression: e ≥ 1 gave a negative perihelion and finite aphelion.
+    #[test]
+    fn orbital_distance_extremes_open_orbits() {
+        let (peri, aph) = orbital_distance_extremes_au(-1.0, 1.5);
+        assert!((peri - 0.5).abs() < 1e-12);
+        assert!(aph.is_infinite());
+        let (peri, aph) = orbital_distance_extremes_au(1.0, -0.1);
+        assert!(peri.is_nan() && aph.is_nan());
     }
 }

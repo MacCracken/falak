@@ -65,7 +65,11 @@ fn cowell_j2_drag_third_body_combined() {
             perturbation::J3_EARTH,
             perturbation::R_EARTH,
         );
-        let drag = perturbation::drag_acceleration(pos, vel, &atmo);
+        // Drag acts on the velocity relative to the co-rotating atmosphere:
+        // v_rel = v − ω × r with ω = (0, 0, ω⊕).
+        let w = falak::ephemeris::EARTH_ROTATION_RATE;
+        let vel_rel = [vel[0] + w * pos[1], vel[1] - w * pos[0], vel[2]];
+        let drag = perturbation::drag_acceleration(pos, vel_rel, &atmo);
         let lunar = perturbation::third_body_acceleration(pos, moon_pos, mu_moon);
         [
             j2[0] + j3[0] + drag[0] + lunar[0],
@@ -137,17 +141,20 @@ fn encke_vs_cowell_combined_perturbations() {
         [j2[0] + lunar[0], j2[1] + lunar[1], j2[2] + lunar[2]]
     };
 
-    let dt_prop = 500.0;
+    // Six hours (~3.6 orbits): long enough for J2 to move the orbit tens of
+    // km away from the Kepler reference. 1.0.0's Encke used the reference
+    // position in Battin's f(q)·r term and was ~31 km off here (only ~4 mm
+    // at the 500 s this test used to run, so it never caught the bug).
+    let dt_prop = 21_600.0;
 
     let cowell_result = propagate::cowell(&state, MU_EARTH, dt_prop, 1.0, Some(&combined)).unwrap();
     let encke_result = propagate::encke(&elements, MU_EARTH, dt_prop, 1.0, &combined).unwrap();
 
-    // Should agree within ~1 km over 500s
     for i in 0..3 {
         let diff = (cowell_result.position[i] - encke_result.position[i]).abs();
         assert!(
-            diff < 1000.0,
-            "position[{i}] Cowell vs Encke diff: {diff:.1} m"
+            diff < 0.01,
+            "position[{i}] Cowell vs Encke diff: {diff:.6} m"
         );
     }
 }

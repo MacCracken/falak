@@ -33,7 +33,10 @@ pub const DAYS_PER_JULIAN_CENTURY: f64 = 36_525.0;
 
 /// Convert a calendar date to Julian Date.
 ///
-/// Uses the algorithm valid for dates after the Gregorian calendar reform (1582).
+/// Meeus, *Astronomical Algorithms* ch. 7: dates from 1582-10-15 onward are
+/// Gregorian; earlier dates are Julian-calendar dates (the astronomical
+/// convention, and the inverse of [`jd_to_calendar`]). Years are astronomical
+/// (year 0 = 1 BC).
 ///
 /// # Arguments
 ///
@@ -43,7 +46,8 @@ pub const DAYS_PER_JULIAN_CENTURY: f64 = 36_525.0;
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if month is out of range.
+/// Returns [`FalakError::InvalidParameter`] if month is out of range, or
+/// [`FalakError::NonFinite`] if `day` is NaN or infinite.
 #[must_use = "returns the computed Julian Date"]
 #[instrument(level = "trace")]
 pub fn calendar_to_jd(year: i32, month: u32, day: f64) -> Result<f64> {
@@ -52,6 +56,7 @@ pub fn calendar_to_jd(year: i32, month: u32, day: f64) -> Result<f64> {
             format!("month must be 1–12, got {month}").into(),
         ));
     }
+    crate::error::require_finite(day, "calendar_to_jd: day")?;
 
     let (y, m) = if month <= 2 {
         (year as f64 - 1.0, month as f64 + 12.0)
@@ -59,8 +64,15 @@ pub fn calendar_to_jd(year: i32, month: u32, day: f64) -> Result<f64> {
         (year as f64, month as f64)
     };
 
-    let a = (y / 100.0).floor();
-    let b = 2.0 - a + (a / 4.0).floor();
+    // Gregorian correction applies from 1582-10-15; before that the date is
+    // in the Julian calendar.
+    let gregorian = (year, month, day) >= (1582, 10, 15.0);
+    let b = if gregorian {
+        let a = (y / 100.0).floor();
+        2.0 - a + (a / 4.0).floor()
+    } else {
+        0.0
+    };
 
     Ok((365.25 * (y + 4716.0)).floor() + (30.6001 * (m + 1.0)).floor() + day + b - 1524.5)
 }
@@ -68,6 +80,9 @@ pub fn calendar_to_jd(year: i32, month: u32, day: f64) -> Result<f64> {
 /// Convert Julian Date to calendar date.
 ///
 /// Returns `(year, month, day)` where day may include a fractional part.
+/// Dates before 1582-10-15 (JD < 2299160.5) are in the Julian calendar, as in
+/// [`calendar_to_jd`] (Meeus ch. 7). `jd` must be finite and ≥ 0; other
+/// inputs give meaningless output.
 #[must_use]
 pub fn jd_to_calendar(jd: f64) -> (i32, u32, f64) {
     let jd = jd + 0.5;
@@ -164,6 +179,10 @@ pub fn gmst(jd_ut1: f64) -> f64 {
 
 /// Compute the day of year (1–366) from calendar date.
 ///
+/// Uses the Gregorian leap-year rule for every year (proleptic Gregorian),
+/// unlike [`calendar_to_jd`], which switches to the Julian calendar before
+/// 1582-10-15.
+///
 /// # Errors
 ///
 /// Returns [`FalakError::InvalidParameter`] if month or day is out of range.
@@ -197,7 +216,7 @@ pub fn day_of_year(year: i32, month: u32, day: u32) -> Result<u32> {
     Ok(doy)
 }
 
-// ── Simplified planetary positions (VSOP87 truncated) ─────────────────────
+// ── Simplified planetary positions (Keplerian mean elements) ──────────────
 
 /// Ecliptic longitude and latitude of a planet (radians) plus distance (AU).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -229,7 +248,13 @@ pub enum Planet {
     Saturn,
 }
 
-/// Compute a simplified planetary position (truncated VSOP87-like series).
+/// Compute a simplified heliocentric planetary position.
+///
+/// Two-body Keplerian motion with the mean longitude, longitude of
+/// perihelion and eccentricity of Meeus, *Astronomical Algorithms* Table 31.B
+/// (referred to the ecliptic and equinox of J2000.0). The orbital inclination
+/// is neglected, so `latitude` is always 0 (the true latitude reaches 7° for
+/// Mercury and 3.4° for Venus).
 ///
 /// Accuracy: ~1° in longitude for dates within ±50 years of J2000.
 /// This is a low-order approximation suitable for visualization and
@@ -238,38 +263,39 @@ pub enum Planet {
 /// # Arguments
 ///
 /// * `planet` — Which planet to compute.
-/// * `jd` — Julian Date.
+/// * `jd` — Julian Date (TT).
 #[must_use]
 pub fn planetary_position(planet: Planet, jd: f64) -> PlanetaryPosition {
     let t = julian_centuries_since_j2000(jd);
 
-    // Orbital elements at epoch + secular rates (simplified)
+    // Orbital elements at epoch + secular rates (Meeus Table 31.B, J2000)
     // Format: (L0, L_rate, lon_peri0, lon_peri_rate, a_AU, e0, e_rate)
-    // L = mean longitude (deg), ϖ = longitude of perihelion (deg)
+    // L = mean longitude (deg), ϖ = longitude of perihelion (deg); rates per
+    // Julian century.
     let (l0, l_rate, wp0, wp_rate, a, e0, e_rate) = match planet {
         Planet::Mercury => (
             252.251,
             149_472.675,
             77.456,
-            0.160,
+            0.158_864,
             0.387_098,
             0.205_630,
             0.000_02,
         ),
         Planet::Venus => (
-            181.980, 58_517.816, 131.564, 0.009, 0.723_332, 0.006_773, -0.000_05,
+            181.980, 58_517.816, 131.564, 0.004_865, 0.723_332, 0.006_773, -0.000_05,
         ),
         Planet::Earth => (
-            100.464, 35_999.373, 102.937, 0.032, 1.000_000, 0.016_709, -0.000_04,
+            100.464, 35_999.373, 102.937, 0.322_556, 1.000_000, 0.016_709, -0.000_04,
         ),
         Planet::Mars => (
-            355.433, 19_140.299, 336.060, 0.443, 1.523_688, 0.093_405, 0.000_09,
+            355.433, 19_140.299, 336.060, 0.443_890, 1.523_688, 0.093_405, 0.000_09,
         ),
         Planet::Jupiter => (
-            34.351, 3_034.906, 14.331, 0.216, 5.202_561, 0.048_498, 0.000_16,
+            34.351, 3_034.906, 14.331, 0.215_553, 5.202_561, 0.048_498, 0.000_16,
         ),
         Planet::Saturn => (
-            50.077, 1_222.114, 93.057, 0.891, 9.554_909, 0.055_509, -0.000_35,
+            50.077, 1_222.114, 93.057, 0.566_550, 9.554_909, 0.055_509, -0.000_35,
         ),
     };
 
@@ -340,12 +366,16 @@ pub struct LunarPosition {
 
 /// Compute a simplified lunar position.
 ///
-/// Uses a low-order series approximation. Accuracy: ~1° longitude, ~0.5° latitude,
-/// ~1000 km distance. Suitable for tidal perturbation estimates and visualization.
+/// Uses the largest terms of Meeus, *Astronomical Algorithms* ch. 47.
+/// Longitude is referred to the mean equinox **of date** (unlike
+/// [`planetary_position`], which uses J2000.0; the two differ by about
+/// 1.397° per century from J2000). Accuracy: ~1° longitude, ~0.5° latitude,
+/// ~1000 km distance. Suitable for tidal perturbation estimates and
+/// visualization.
 ///
 /// # Arguments
 ///
-/// * `jd` — Julian Date.
+/// * `jd` — Julian Date (TT).
 #[must_use]
 pub fn lunar_position(jd: f64) -> LunarPosition {
     let t = julian_centuries_since_j2000(jd);
@@ -427,11 +457,20 @@ pub struct RiseTransitSet {
     pub set: Option<f64>,
 }
 
-/// Compute rise, transit, and set times for a body at a given right ascension
+/// Compute rise, transit, and set times for a body at a fixed right ascension
 /// and declination, as observed from a location on Earth.
 ///
-/// Uses the algorithm from Meeus (1991) Chapter 15, which provides times
-/// accurate to about 1 minute for slowly-moving objects (stars, Sun).
+/// Uses Meeus, *Astronomical Algorithms* ch. 15, converting the sidereal-time
+/// offsets to UT with the sidereal rate 1.002 737 909 35. For a fixed
+/// RA/Dec (stars) the times are exact up to the GMST model (UT1 ≈ UT).
+///
+/// For moving bodies (Sun, Moon, planets) the RA/Dec change during the day.
+/// Refine each event by calling again with the RA/Dec evaluated at the
+/// returned time and keeping the matching event; one refinement brings the
+/// Sun to within a few seconds.
+///
+/// Each event is the first occurrence at or after `jd_0h`, so all three lie
+/// in `[jd_0h, jd_0h + 1)` and `set` may come before `rise`.
 ///
 /// # Arguments
 ///
@@ -440,13 +479,19 @@ pub struct RiseTransitSet {
 /// * `dec` — Apparent declination (radians, −π/2..π/2)
 /// * `observer_lat` — Observer geodetic latitude (radians, −π/2..π/2)
 /// * `observer_lon` — Observer longitude (radians, east positive)
-/// * `horizon_elev` — Horizon elevation angle (radians, typically −0.5667° for
-///   standard atmospheric refraction, or 0.0 for geometric horizon)
+/// * `horizon_elev` — Horizon elevation angle (radians, typically
+///   [`STANDARD_REFRACTION`] = −0.5667° for stars and planets, or 0.0 for the
+///   geometric horizon)
+///
+/// # Returns
+///
+/// `rise` and `set` are `None` when the body never crosses the horizon that
+/// day: either it is circumpolar (always above; `transit` is still given) or
+/// it never rises (`transit` is `None` as well).
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::EphemerisError`] if the body is circumpolar (never
-/// rises or never sets at this latitude).
+/// Returns [`FalakError::NonFinite`] if any input is NaN or infinite.
 #[must_use = "returns rise/transit/set times"]
 #[instrument(level = "trace")]
 pub fn rise_transit_set(
@@ -457,6 +502,11 @@ pub fn rise_transit_set(
     observer_lon: f64,
     horizon_elev: f64,
 ) -> Result<RiseTransitSet> {
+    crate::error::require_all_finite(
+        &[jd_0h, ra, dec, observer_lat, observer_lon, horizon_elev],
+        "rise_transit_set",
+    )?;
+
     // Hour angle at rise/set: cos(H₀) = (sin(h₀) - sin(φ)sin(δ)) / (cos(φ)cos(δ))
     let sin_h0 = horizon_elev.sin();
     let cos_lat = observer_lat.cos();
@@ -467,16 +517,17 @@ pub fn rise_transit_set(
     let denom = cos_lat * cos_dec;
 
     if denom.abs() < 1e-15 {
-        // Observer at pole or body at pole — special case
-        return if sin_lat * sin_dec > 0.0 {
-            // Same hemisphere → circumpolar (never sets)
+        // Observer at a pole or body at a celestial pole: the altitude is
+        // constant, sin(h) = sin(φ)sin(δ). Compare it with the horizon.
+        return if sin_lat * sin_dec > sin_h0 {
+            // Always above the horizon → circumpolar (never sets)
             Ok(RiseTransitSet {
                 rise: None,
                 transit: Some(transit_time(jd_0h, ra, observer_lon)),
                 set: None,
             })
         } else {
-            // Opposite hemisphere → never rises
+            // Always below the horizon → never rises
             Ok(RiseTransitSet {
                 rise: None,
                 transit: None,
@@ -506,32 +557,36 @@ pub fn rise_transit_set(
 
     let h0 = cos_h0.acos(); // hour angle at rise/set (radians)
 
-    // GMST at 0h UT
-    let gmst_0h = gmst(jd_0h);
+    // Transit: hour angle = 0 → local sidereal time = RA. In sidereal
+    // turns after 0h UT: s₀ = (RA − lon − GMST₀ₕ) / 2π.
+    let s0 = sidereal_turns_to_transit(jd_0h, ra, observer_lon);
+    let half_arc = h0 / std::f64::consts::TAU;
 
-    // Transit: when hour angle = 0 → local sidereal time = RA
-    // m₀ = (RA - lon - GMST) / 2π  (fraction of day)
-    let m0 = (ra - observer_lon - gmst_0h) / std::f64::consts::TAU;
-    let m0 = m0.rem_euclid(1.0); // normalise to [0, 1)
-
-    // Rise: m₁ = m₀ - H₀/(2π)
-    let m1 = (m0 - h0 / std::f64::consts::TAU).rem_euclid(1.0);
-
-    // Set: m₂ = m₀ + H₀/(2π)
-    let m2 = (m0 + h0 / std::f64::consts::TAU).rem_euclid(1.0);
+    // Sidereal time runs 1.0027379 times faster than UT, so a sidereal offset
+    // s (turns) is reached after s / 1.0027379 days (Meeus 15.2 with the
+    // θ₀ = Θ₀ + 360.985647°·m correction).
+    let to_days = |s: f64| s.rem_euclid(1.0) / SIDEREAL_PER_SOLAR;
 
     Ok(RiseTransitSet {
-        rise: Some(jd_0h + m1),
-        transit: Some(jd_0h + m0),
-        set: Some(jd_0h + m2),
+        rise: Some(jd_0h + to_days(s0 - half_arc)),
+        transit: Some(jd_0h + to_days(s0)),
+        set: Some(jd_0h + to_days(s0 + half_arc)),
     })
+}
+
+/// Ratio of sidereal to solar (UT1) rotation rate (IERS 2010).
+const SIDEREAL_PER_SOLAR: f64 = 1.002_737_909_350_795;
+
+/// Sidereal turns after 0h UT until the body's RA is on the meridian.
+#[inline]
+fn sidereal_turns_to_transit(jd_0h: f64, ra: f64, observer_lon: f64) -> f64 {
+    (ra - observer_lon - gmst(jd_0h)) / std::f64::consts::TAU
 }
 
 /// Compute transit time (meridian crossing) for a body.
 fn transit_time(jd_0h: f64, ra: f64, observer_lon: f64) -> f64 {
-    let gmst_0h = gmst(jd_0h);
-    let m0 = (ra - observer_lon - gmst_0h) / std::f64::consts::TAU;
-    jd_0h + m0.rem_euclid(1.0)
+    let s0 = sidereal_turns_to_transit(jd_0h, ra, observer_lon);
+    jd_0h + s0.rem_euclid(1.0) / SIDEREAL_PER_SOLAR
 }
 
 /// Standard atmospheric refraction correction for rise/set (radians).
@@ -665,14 +720,8 @@ pub fn eclipse_conical(
         };
     }
 
-    // Apparent angular radii as seen from the satellite
-    let theta_body = (body_radius / sat_mag).asin(); // angular radius of occulting body
-    let theta_sun = (sun_radius / sun_mag).asin(); // angular radius of Sun
-
-    // Angle between satellite-to-centre and satellite-to-sun directions
-    // sat_to_sun = sun_pos - sat_pos... no, we want body-sun angle as seen from sat.
-    // The body is at origin. The angle is between -sat_pos (toward body) and
-    // (sun_pos - sat_pos) (toward sun).
+    // The body is at the origin. As seen from the satellite, the body centre
+    // lies along −sat_pos and the Sun along (sun_pos − sat_pos).
     let to_sun = [
         sun_pos[0] - sat_pos[0],
         sun_pos[1] - sat_pos[1],
@@ -686,6 +735,12 @@ pub fn eclipse_conical(
             shadow_fraction: 0.0,
         };
     }
+
+    // Apparent angular radii as seen from the satellite (Montenbruck & Gill
+    // §3.4.2). At or below the body's surface the body fills a hemisphere
+    // (π/2), which reduces the test to day/night.
+    let theta_body = (body_radius / sat_mag).min(1.0).asin();
+    let theta_sun = (sun_radius / to_sun_mag).min(1.0).asin();
 
     // Angle between "toward body centre" and "toward Sun" as seen from satellite
     let cos_sep = -(sat_pos[0] * to_sun[0] + sat_pos[1] * to_sun[1] + sat_pos[2] * to_sun[2])
@@ -1231,6 +1286,167 @@ mod tests {
             day_frac > 0.3 && day_frac < 0.7,
             "day fraction={day_frac:.3}, expected ~0.5"
         );
+    }
+
+    // ── 1.0.1 regression tests ──────────────────────────────────────────
+
+    /// Regression: `calendar_to_jd` was proleptic Gregorian while
+    /// `jd_to_calendar` used the Julian calendar before 1582-10-15. Meeus
+    /// Example 7.b: 333 January 27.5 (Julian calendar) = JD 1842713.0.
+    #[test]
+    fn calendar_julian_before_reform_meeus_7b() {
+        let jd = calendar_to_jd(333, 1, 27.5).unwrap();
+        assert!((jd - 1_842_713.0).abs() < 1e-9, "jd = {jd}");
+        // The last Julian day and first Gregorian day are consecutive.
+        let last_julian = calendar_to_jd(1582, 10, 4.0).unwrap();
+        let first_gregorian = calendar_to_jd(1582, 10, 15.0).unwrap();
+        assert!((last_julian - 2_299_159.5).abs() < 1e-9);
+        assert!((first_gregorian - last_julian - 1.0).abs() < 1e-9);
+        // Round trips agree on both sides of the reform.
+        for (y, m, d) in [
+            (1582, 10, 4.0),
+            (1000, 1, 1.25),
+            (-584, 5, 28.63),
+            (1582, 10, 15.0),
+        ] {
+            let jd = calendar_to_jd(y, m, d).unwrap();
+            let (y2, m2, d2) = jd_to_calendar(jd);
+            assert_eq!((y2, m2), (y, m), "{y}-{m}-{d}");
+            assert!((d2 - d).abs() < 1e-6, "{y}-{m}-{d}: day {d2}");
+        }
+    }
+
+    #[test]
+    fn calendar_rejects_non_finite_day() {
+        assert!(matches!(
+            calendar_to_jd(2024, 1, f64::NAN),
+            Err(FalakError::NonFinite { .. })
+        ));
+    }
+
+    /// Hour angle (radians, wrapped to (−π, π]) and altitude of a fixed
+    /// RA/Dec at a given JD, from GMST directly.
+    fn hour_angle_and_altitude(jd: f64, ra: f64, dec: f64, lat: f64, lon: f64) -> (f64, f64) {
+        let lst = gmst(jd) + lon;
+        let ha = (lst - ra + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
+        let alt = (lat.sin() * dec.sin() + lat.cos() * dec.cos() * ha.cos()).asin();
+        (ha, alt)
+    }
+
+    /// Regression: 1.0.0 converted sidereal offsets to days without the
+    /// 1.0027379 sidereal rate, so star events were up to ~4 min late.
+    /// Check that at each returned time the body is really on the meridian
+    /// or the horizon.
+    #[test]
+    fn rise_transit_set_star_events_on_meridian_and_horizon() {
+        let jd_0h = calendar_to_jd(2024, 3, 20.0).unwrap();
+        let cases = [
+            (162.0_f64, 20.0_f64, 51.5_f64, 0.0_f64),
+            (10.0, 30.0, 51.5, 0.0),
+            (250.0, -15.0, 35.68, 139.7),
+            (80.0, 45.0, 42.36, -71.06),
+        ];
+        let h0 = STANDARD_REFRACTION;
+        for (ra_deg, dec_deg, lat_deg, lon_deg) in cases {
+            let (ra, dec) = (ra_deg.to_radians(), dec_deg.to_radians());
+            let (lat, lon) = (lat_deg.to_radians(), lon_deg.to_radians());
+            let rts = rise_transit_set(jd_0h, ra, dec, lat, lon, h0).unwrap();
+            let (transit, rise, set) = (rts.transit.unwrap(), rts.rise.unwrap(), rts.set.unwrap());
+            for t in [transit, rise, set] {
+                assert!((jd_0h..jd_0h + 1.0).contains(&t), "event outside day: {t}");
+            }
+            // 1 s of time = 7.3e-5 rad of hour angle.
+            let (ha, _) = hour_angle_and_altitude(transit, ra, dec, lat, lon);
+            assert!(ha.abs() < 1e-6, "transit hour angle {ha} rad ({ra_deg}°)");
+            for t in [rise, set] {
+                let (_, alt) = hour_angle_and_altitude(t, ra, dec, lat, lon);
+                assert!(
+                    (alt - h0).abs() < 1e-6,
+                    "altitude {alt} vs {h0} ({ra_deg}°)"
+                );
+            }
+            let (ha_rise, _) = hour_angle_and_altitude(rise, ra, dec, lat, lon);
+            let (ha_set, _) = hour_angle_and_altitude(set, ra, dec, lat, lon);
+            assert!(ha_rise < 0.0 && ha_set > 0.0, "rise east, set west");
+        }
+    }
+
+    /// Regression: at the pole the constant altitude was compared with 0
+    /// instead of the requested horizon.
+    #[test]
+    fn rise_transit_set_pole_uses_horizon() {
+        let jd_0h = calendar_to_jd(2024, 3, 20.0).unwrap();
+        let pole = std::f64::consts::FRAC_PI_2;
+        // Altitude −0.25° is above the refraction horizon (−0.567°): always up.
+        let up = rise_transit_set(
+            jd_0h,
+            1.0,
+            (-0.25_f64).to_radians(),
+            pole,
+            0.0,
+            STANDARD_REFRACTION,
+        )
+        .unwrap();
+        assert!(up.rise.is_none() && up.set.is_none() && up.transit.is_some());
+        // Altitude +0.25° is below a +1° horizon: never up.
+        let down = rise_transit_set(
+            jd_0h,
+            1.0,
+            0.25_f64.to_radians(),
+            pole,
+            0.0,
+            1.0_f64.to_radians(),
+        )
+        .unwrap();
+        assert!(down.rise.is_none() && down.set.is_none() && down.transit.is_none());
+    }
+
+    #[test]
+    fn rise_transit_set_rejects_non_finite() {
+        assert!(matches!(
+            rise_transit_set(2_451_545.0, 1.0, f64::NAN, 0.5, 0.0, 0.0),
+            Err(FalakError::NonFinite { .. })
+        ));
+    }
+
+    /// Regression: the Sun's angular radius used the distance from the body
+    /// centre, not from the satellite. On the Sun–Earth axis at L2 distance
+    /// (1.5e9 m) the Earth is annular against the Sun.
+    #[test]
+    fn eclipse_conical_sun_radius_seen_from_satellite() {
+        let r_earth = 6_378_137.0_f64;
+        let r_sun = 6.957e8_f64;
+        let au = 1.495_978_707e11_f64;
+        let d = 1.5e9_f64;
+        let info = eclipse_conical([-d, 0.0, 0.0], [au, 0.0, 0.0], r_earth, r_sun);
+        let theta_body = (r_earth / d).asin();
+        let theta_sun = (r_sun / (au + d)).asin();
+        let expected = (theta_body / theta_sun).powi(2);
+        assert_eq!(info.state, EclipseState::Penumbra);
+        assert!(
+            (info.shadow_fraction - expected).abs() < 1e-12,
+            "{} vs {expected}",
+            info.shadow_fraction
+        );
+        assert!((info.shadow_fraction - 0.8529).abs() < 1e-3);
+    }
+
+    /// Regression: points inside the body radius gave asin(>1) = NaN.
+    #[test]
+    fn eclipse_conical_inside_body_radius_is_finite() {
+        let a = 6_378_137.0;
+        let sun = [1.495_978_707e11, 0.0, 0.0];
+        // WGS-84 pole point lies inside the equatorial radius.
+        let pole = eclipse_conical([0.0, 0.0, 6_356_752.3], sun, a, 6.957e8);
+        assert!(pole.shadow_fraction.is_finite());
+        assert!((0.0..=1.0).contains(&pole.shadow_fraction));
+        // Night side, below the equatorial radius: in shadow.
+        let night = eclipse_conical([-(a - 10e3), 0.0, 0.0], sun, a, 6.957e8);
+        assert_eq!(night.state, EclipseState::Umbra);
+        // Day side, below the equatorial radius: sunlit.
+        let day = eclipse_conical([a - 10e3, 0.0, 0.0], sun, a, 6.957e8);
+        assert_eq!(day.state, EclipseState::Sunlit);
     }
 
     #[test]

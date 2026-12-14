@@ -4,7 +4,37 @@
 
 use tracing::instrument;
 
-use crate::error::{FalakError, Result};
+use crate::error::{FalakError, Result, require_finite};
+
+/// Standard gravity g₀ (m/s²), used to convert specific impulse to exhaust
+/// velocity.
+const G0: f64 = 9.806_65;
+
+/// Reject NaN/±∞ (as [`FalakError::NonFinite`]) and non-positive values.
+#[inline]
+fn require_positive(value: f64, what: &'static str) -> Result<()> {
+    require_finite(value, what)?;
+    if value > 0.0 {
+        Ok(())
+    } else {
+        Err(FalakError::InvalidParameter(
+            format!("{what} must be positive, got {value}").into(),
+        ))
+    }
+}
+
+/// Reject NaN/±∞ (as [`FalakError::NonFinite`]) and negative values.
+#[inline]
+fn require_non_negative(value: f64, what: &'static str) -> Result<()> {
+    require_finite(value, what)?;
+    if value >= 0.0 {
+        Ok(())
+    } else {
+        Err(FalakError::InvalidParameter(
+            format!("{what} must be non-negative, got {value}").into(),
+        ))
+    }
+}
 
 /// An impulsive burn (instantaneous velocity change).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -84,16 +114,16 @@ impl ManeuverPlan {
         Self { burns: Vec::new() }
     }
 
-    /// Add a burn at a given time offset. Burns are kept sorted by time.
+    /// Add a burn at a given time offset (seconds). Burns are kept sorted by
+    /// time; a burn at the same time as existing ones goes after them.
+    ///
+    /// Times should be finite. Ordering uses [`f64::total_cmp`], so a NaN
+    /// time cannot break the sort (it is placed after every finite time), but
+    /// it makes [`total_time`](Self::total_time) NaN.
     pub fn add_burn(&mut self, time: f64, burn: ImpulsiveBurn) {
         let idx = self
             .burns
-            .binary_search_by(|b| {
-                b.time
-                    .partial_cmp(&time)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .unwrap_or_else(|i| i);
+            .partition_point(|b| b.time.total_cmp(&time).is_le());
         self.burns.insert(idx, ScheduledBurn { time, burn });
     }
 
@@ -164,34 +194,32 @@ pub fn total_delta_v(burns: &[ImpulsiveBurn]) -> f64 {
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if delta_v is negative or isp is not positive.
+/// Returns [`FalakError::InvalidParameter`] if delta_v is negative or isp is
+/// not positive, or [`FalakError::NonFinite`] if either is NaN or infinite.
 #[must_use = "returns the propellant mass fraction"]
 #[instrument(level = "trace")]
 pub fn propellant_mass_fraction(delta_v: f64, isp: f64) -> Result<f64> {
-    if delta_v < 0.0 {
-        return Err(FalakError::InvalidParameter(
-            format!("delta_v must be non-negative, got {delta_v}").into(),
-        ));
-    }
-    if isp <= 0.0 {
-        return Err(FalakError::InvalidParameter(
-            format!("specific impulse must be positive, got {isp}").into(),
-        ));
-    }
+    require_non_negative(delta_v, "delta_v")?;
+    require_positive(isp, "specific impulse")?;
 
-    const G0: f64 = 9.806_65;
     let ve = isp * G0; // exhaust velocity
     Ok(1.0 - (-delta_v / ve).exp())
 }
 
-/// Compute maximum achievable delta-v from propellant mass fraction.
+/// Compute maximum achievable delta-v (m/s) from propellant mass fraction.
 ///
 /// Δv = Isp × g₀ × ln(1 / (1 − fraction))
 ///
+/// # Arguments
+///
+/// * `propellant_fraction` — Propellant mass / initial mass (dimensionless, [0, 1))
+/// * `isp` — Specific impulse (seconds)
+///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if fraction is not in [0, 1) or isp is not positive.
-#[must_use = "returns the maximum delta-v"]
+/// Returns [`FalakError::InvalidParameter`] if fraction is not in [0, 1) or
+/// isp is not positive, or [`FalakError::NonFinite`] if isp is NaN or infinite.
+#[must_use = "returns the maximum delta-v (m/s)"]
 #[instrument(level = "trace")]
 pub fn max_delta_v(propellant_fraction: f64, isp: f64) -> Result<f64> {
     if !(0.0..1.0).contains(&propellant_fraction) {
@@ -199,44 +227,35 @@ pub fn max_delta_v(propellant_fraction: f64, isp: f64) -> Result<f64> {
             format!("propellant fraction must be in [0, 1), got {propellant_fraction}").into(),
         ));
     }
-    if isp <= 0.0 {
-        return Err(FalakError::InvalidParameter(
-            format!("specific impulse must be positive, got {isp}").into(),
-        ));
-    }
+    require_positive(isp, "specific impulse")?;
 
-    const G0: f64 = 9.806_65;
     let ve = isp * G0;
     Ok(ve * (1.0 / (1.0 - propellant_fraction)).ln())
 }
 
 // ── Escape and capture ────────────────────────────────────────────────────
 
-/// Delta-v required to escape from a circular orbit to hyperbolic excess velocity v_inf.
+/// Delta-v (m/s) required to escape from a circular orbit to hyperbolic excess velocity v_inf.
 ///
 /// Δv = √(v_inf² + v_esc²) − v_circ
 ///
+/// # Arguments
+///
+/// * `radius` — Circular orbit radius (m)
+/// * `mu` — Gravitational parameter (m³/s²)
+/// * `v_infinity` — Hyperbolic excess speed (m/s)
+///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if inputs are not positive.
+/// Returns [`FalakError::InvalidParameter`] if `radius` or `mu` is not
+/// positive or `v_infinity` is negative, or [`FalakError::NonFinite`] if any
+/// input is NaN or infinite.
 #[must_use = "returns the escape delta-v"]
 #[instrument(level = "trace")]
 pub fn escape_delta_v(radius: f64, mu: f64, v_infinity: f64) -> Result<f64> {
-    if radius <= 0.0 {
-        return Err(FalakError::InvalidParameter(
-            format!("radius must be positive, got {radius}").into(),
-        ));
-    }
-    if mu <= 0.0 {
-        return Err(FalakError::InvalidParameter(
-            format!("mu must be positive, got {mu}").into(),
-        ));
-    }
-    if v_infinity < 0.0 {
-        return Err(FalakError::InvalidParameter(
-            format!("v_infinity must be non-negative, got {v_infinity}").into(),
-        ));
-    }
+    require_positive(radius, "radius")?;
+    require_positive(mu, "mu")?;
+    require_non_negative(v_infinity, "v_infinity")?;
 
     let v_circ = (mu / radius).sqrt();
     let v_esc = (2.0 * mu / radius).sqrt();
@@ -245,9 +264,13 @@ pub fn escape_delta_v(radius: f64, mu: f64, v_infinity: f64) -> Result<f64> {
     Ok(v_departure - v_circ)
 }
 
-/// Delta-v required to capture into a circular orbit from a hyperbolic approach.
+/// Delta-v (m/s) required to capture into a circular orbit from a hyperbolic approach.
 ///
-/// Same magnitude as escape (by symmetry).
+/// Same magnitude as escape (by symmetry); arguments as in [`escape_delta_v`].
+///
+/// # Errors
+///
+/// Same as [`escape_delta_v`].
 #[must_use = "returns the capture delta-v"]
 #[instrument(level = "trace")]
 pub fn capture_delta_v(radius: f64, mu: f64, v_infinity: f64) -> Result<f64> {
@@ -256,16 +279,22 @@ pub fn capture_delta_v(radius: f64, mu: f64, v_infinity: f64) -> Result<f64> {
 
 // ── Oberth effect ─────────────────────────────────────────────────────────
 
-/// Compute the effective delta-v gained from the Oberth effect.
+/// Compute the Oberth-effect energy factor (dimensionless).
 ///
 /// Burning at higher velocity is more efficient. This returns the ratio
-/// of kinetic energy gained vs. a burn at infinity.
+/// of specific kinetic energy gained by a prograde burn at speed v to the
+/// energy the same burn gives from rest.
 ///
 /// ratio = (v + Δv)² − v² = 2vΔv + Δv²
 ///
 /// Compared to burning from rest: Δv²
 ///
 /// Oberth factor = (2v/Δv + 1)
+///
+/// # Arguments
+///
+/// * `orbital_velocity` — Speed at the burn point (m/s)
+/// * `delta_v` — Burn magnitude (m/s); its sign is ignored
 #[must_use]
 #[inline]
 pub fn oberth_factor(orbital_velocity: f64, delta_v: f64) -> f64 {
@@ -289,7 +318,8 @@ pub struct LowThrustTransfer {
     pub v_initial: f64,
     /// Final circular velocity (m/s).
     pub v_final: f64,
-    /// Number of revolutions (approximate).
+    /// Number of revolutions about the central body during the spiral,
+    /// (v₁⁴ − v₂⁴) / (8π μ a) in the quasi-circular approximation.
     pub revolutions: f64,
 }
 
@@ -313,7 +343,8 @@ pub struct LowThrustTransfer {
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if inputs are invalid.
+/// Returns [`FalakError::InvalidParameter`] if any input is not positive, or
+/// [`FalakError::NonFinite`] if any input is NaN or infinite.
 #[must_use = "returns the low-thrust transfer parameters"]
 #[instrument(level = "trace")]
 pub fn low_thrust_spiral(
@@ -322,25 +353,20 @@ pub fn low_thrust_spiral(
     mu: f64,
     thrust_acceleration: f64,
 ) -> Result<LowThrustTransfer> {
-    if r1 <= 0.0 || r2 <= 0.0 || mu <= 0.0 {
-        return Err(FalakError::InvalidParameter(
-            "r1, r2, and mu must be positive".into(),
-        ));
-    }
-    if thrust_acceleration <= 0.0 {
-        return Err(FalakError::InvalidParameter(
-            format!("thrust acceleration must be positive, got {thrust_acceleration}").into(),
-        ));
-    }
+    require_positive(r1, "r1")?;
+    require_positive(r2, "r2")?;
+    require_positive(mu, "mu")?;
+    require_positive(thrust_acceleration, "thrust acceleration")?;
 
     let v1 = (mu / r1).sqrt();
     let v2 = (mu / r2).sqrt();
     let delta_v = (v1 - v2).abs();
     let transfer_time = delta_v / thrust_acceleration;
 
-    // Approximate number of revolutions
-    let mean_period = std::f64::consts::PI * ((r1 + r2) / 2.0).powi(3).sqrt() * 2.0 / mu.sqrt();
-    let revolutions = transfer_time / mean_period;
+    // Revolutions: on a quasi-circular spiral dθ/dt = v/r = v³/μ and
+    // |dv/dt| = a, so θ = |v₁⁴ − v₂⁴| / (4 μ a).
+    let revolutions =
+        (v1.powi(4) - v2.powi(4)).abs() / (8.0 * std::f64::consts::PI * mu * thrust_acceleration);
 
     Ok(LowThrustTransfer {
         delta_v,
@@ -365,23 +391,28 @@ pub fn low_thrust_spiral(
 ///
 /// * `r1` — Initial circular orbit radius (m)
 /// * `r2` — Final circular orbit radius (m)
-/// * `delta_inclination` — Inclination change (radians, non-negative)
+/// * `delta_inclination` — Inclination change (radians, in [0, 2]; the
+///   formula is valid while π/2·Δi ≤ π, i.e. Δi ≤ 114.6°)
 /// * `mu` — Gravitational parameter (m³/s²)
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if inputs are invalid.
+/// Returns [`FalakError::InvalidParameter`] if a radius or `mu` is not
+/// positive or `delta_inclination` is outside [0, 2] rad, or
+/// [`FalakError::NonFinite`] if any input is NaN or infinite.
 #[must_use = "returns the Edelbaum delta-v (m/s)"]
 #[instrument(level = "trace")]
 pub fn edelbaum_delta_v(r1: f64, r2: f64, delta_inclination: f64, mu: f64) -> Result<f64> {
-    if r1 <= 0.0 || r2 <= 0.0 || mu <= 0.0 {
+    require_positive(r1, "r1")?;
+    require_positive(r2, "r2")?;
+    require_positive(mu, "mu")?;
+    require_non_negative(delta_inclination, "inclination change")?;
+    if delta_inclination > 2.0 {
         return Err(FalakError::InvalidParameter(
-            "r1, r2, and mu must be positive".into(),
-        ));
-    }
-    if delta_inclination < 0.0 {
-        return Err(FalakError::InvalidParameter(
-            format!("inclination change must be non-negative, got {delta_inclination}").into(),
+            format!(
+                "Edelbaum's approximation is valid for Δi ≤ 2 rad (114.6°), got {delta_inclination}"
+            )
+            .into(),
         ));
     }
 
@@ -659,5 +690,73 @@ mod tests {
     fn edelbaum_invalid() {
         assert!(edelbaum_delta_v(-1.0, 7e6, 0.0, MU_EARTH).is_err());
         assert!(edelbaum_delta_v(7e6, 42e6, -0.1, MU_EARTH).is_err());
+    }
+
+    // ── 1.0.1 regression tests ───────────────────────────────────────
+
+    /// Regression: revolutions were transfer_time / period(mean radius),
+    /// about 2.8× too few. Check against a direct integration of a planar
+    /// constant tangential-thrust spiral.
+    #[test]
+    fn low_thrust_spiral_revolutions_match_integration() {
+        let (r1, r2, accel) = (6_778e3, 42_164e3, 1e-2);
+        let lt = low_thrust_spiral(r1, r2, MU_EARTH, accel).unwrap();
+
+        // RK4 on (r, θ, ṙ, θ̇) with tangential thrust until r reaches r2.
+        let deriv = |s: [f64; 4]| -> [f64; 4] {
+            let [r, _th, rd, thd] = s;
+            let vt = r * thd;
+            let v = (rd * rd + vt * vt).sqrt();
+            let (ar, at) = (accel * rd / v, accel * vt / v);
+            [
+                rd,
+                thd,
+                r * thd * thd - MU_EARTH / (r * r) + ar,
+                (at - 2.0 * rd * thd) / r,
+            ]
+        };
+        let mut s = [r1, 0.0, 0.0, (MU_EARTH / r1).sqrt() / r1];
+        let dt = 2.0;
+        while s[0] < r2 {
+            let k1 = deriv(s);
+            let k2 = deriv(std::array::from_fn(|i| s[i] + 0.5 * dt * k1[i]));
+            let k3 = deriv(std::array::from_fn(|i| s[i] + 0.5 * dt * k2[i]));
+            let k4 = deriv(std::array::from_fn(|i| s[i] + dt * k3[i]));
+            s = std::array::from_fn(|i| {
+                s[i] + dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
+            });
+        }
+        let revs = s[1] / std::f64::consts::TAU;
+        assert!(
+            (lt.revolutions - revs).abs() / revs < 0.02,
+            "closed form {} vs integrated {revs}",
+            lt.revolutions
+        );
+    }
+
+    /// Regression: a NaN time broke the sorted-by-time invariant.
+    #[test]
+    fn add_burn_keeps_order_with_nan_and_ties() {
+        let mut plan = ManeuverPlan::new();
+        for t in [100.0, 200.0, 300.0, f64::NAN, 50.0, 200.0] {
+            plan.add_burn(t, ImpulsiveBurn::prograde(t));
+        }
+        let times: Vec<f64> = plan.burns.iter().map(|b| b.time).collect();
+        assert_eq!(&times[..5], &[50.0, 100.0, 200.0, 200.0, 300.0]);
+        assert!(times[5].is_nan());
+    }
+
+    #[test]
+    fn maneuver_functions_reject_non_finite() {
+        assert!(matches!(
+            propellant_mass_fraction(f64::NAN, 300.0),
+            Err(FalakError::NonFinite { .. })
+        ));
+        assert!(propellant_mass_fraction(100.0, f64::INFINITY).is_err());
+        assert!(max_delta_v(0.5, f64::NAN).is_err());
+        assert!(escape_delta_v(R_LEO, MU_EARTH, f64::NAN).is_err());
+        assert!(low_thrust_spiral(f64::NAN, 4e7, MU_EARTH, 1e-3).is_err());
+        assert!(edelbaum_delta_v(R_LEO, 4e7, f64::NAN, MU_EARTH).is_err());
+        assert!(edelbaum_delta_v(R_LEO, 4e7, 2.5, MU_EARTH).is_err());
     }
 }

@@ -1,6 +1,6 @@
 # Falak Roadmap
 
-> **Falak** — the world's leading orbital mechanics engine in Rust. Math foundations from [hisab](https://github.com/MacCracken/hisab). Physics integration via [impetus](https://github.com/MacCracken/impetus).
+> **Falak** — the world's leading orbital mechanics engine in Rust. Self-contained `f64` math; couples to [impetus](https://github.com/MacCracken/impetus), tara and badal through primitive-value bridges.
 
 ## Scope
 
@@ -16,8 +16,8 @@ Falak does NOT own:
 
 | Crate | Version | Role | Bridge |
 |-------|---------|------|--------|
-| [hisab](https://github.com/MacCracken/hisab) | 1.x | Math foundation (vectors, trig, calculus) | Direct dependency |
-| [impetus](https://github.com/MacCracken/impetus) | 1.x | Physics integration (forces, energy) | Feature-gated (`physics`) |
+| [hisab](https://github.com/MacCracken/hisab) | — | Math foundation (vectors, trig, calculus) | Not a dependency since 1.0.1 (it was never imported); re-add when a module needs it |
+| [impetus](https://github.com/MacCracken/impetus) | — | Physics integration (forces, energy) | Primitive-value bridge (`bridge.rs`); `physics` feature reserved |
 | tara | — | Stellar astrophysics | Primitive-value bridge (`bridge.rs`) |
 | badal | — | Weather/climate modelling | Primitive-value bridge (`bridge.rs`) |
 
@@ -60,6 +60,16 @@ Falak does NOT own:
 ### Propagation
 - [ ] Event detection framework (apoapsis, periapsis, eclipse entry/exit, altitude crossing)
 - [ ] Bulirsch-Stoer integrator (high-order variable-step)
+
+### Follow-ups from the 1.0.1 audit (demand-gated, API additions)
+- [ ] Multi-revolution Lambert (the solver is single-revolution by construction)
+- [ ] `CombinedManeuver` per-burn Δv fields and the optimal Δi split between the two burns
+- [ ] Brouwer long-period J2 terms (away from the critical inclination) in `osculating_to_mean`
+- [ ] Encke rectification for long arcs
+- [ ] `step_adaptive` local extrapolation (5th order) and a mixed abs/rel tolerance, behind a new API
+- [ ] Barnes' δ opening criterion as an option (cuts worst-case BH error at θ = 1 from ~82% to ~29%)
+- [ ] Atmosphere-relative velocity helper for `drag_acceleration` (today the caller subtracts ω × r)
+- [ ] Planetary inclination/latitude in `planetary_position`; full 106-term IAU 1980 nutation
 
 ### Testing & Validation
 - [ ] Vallado appendix test cases (regression suite, ≥50 cases)
@@ -133,7 +143,7 @@ Falak does NOT own:
 - Lambert problem solver (universal variables + Stumpff functions)
 - J2/J3 oblateness, atmospheric drag, SRP, third-body perturbations
 - N-body simulation (direct O(N²), Barnes-Hut O(N log N))
-- Leapfrog, RK4, adaptive RK45 integrators
+- Leapfrog, RK4, adaptive RK4 (step-doubling) integrators
 - Restricted three-body problem (Lagrange points, Jacobi constant, CR3BP EOM)
 - Ephemeris: Julian dates, GMST, simplified planetary/lunar positions
 - Eclipse prediction (cylindrical + conical shadow models)
@@ -149,3 +159,11 @@ Falak does NOT own:
 - Input validation helpers (require_finite, ensure_finite)
 - 5 runnable examples, 5 ADRs, comprehensive architecture docs
 - 257 tests (249 unit + 5 integration + 3 doc-tests)
+
+### v1.0.1 (2026-12-14) — P(-1) audit
+- MSRV 1.100, dependencies at latest releases, unused hisab/impetus dependencies removed, CI actions updated
+- Four-way module audit; every finding reproduced and fixed with a regression test against an independent value
+- Major repairs: precession direction, nutation table, rise/set sidereal rate, Kepler solvers for e → 1 and large hyperbolic M, parabolic and equatorial element conversion, robust single-revolution Lambert, physical combined maneuver, Encke f(q) term, Brouwer–Lyddane mean elements, secular Ṁ, Barnes-Hut recursion/self-force, adaptive-step and `evolve` safety, climatic precession period, soorat transfer Δv
+- NaN/∞ rejected (`NonFinite`) at every fallible entry point; `StateVector::new` and `MeanElements::new` constructors for downstream crates
+- README examples compiled as doctests
+- 349 tests (337 unit + 5 integration + 7 doc-tests, all features)

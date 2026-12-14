@@ -31,7 +31,7 @@ jobs:
             os: macos-latest
             artifact: macos-arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -51,14 +51,16 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - name: Verify version
+      - name: Verify version matches tag
         run: |
-          VERSION=$(cat VERSION | tr -d '[:space:]')
           TAG="${GITHUB_REF#refs/tags/}"
-          if [ "$VERSION" != "$TAG" ]; then
-            echo "VERSION ($VERSION) does not match tag ($TAG)"
+          TOML_VERSION=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')
+          FILE_VERSION=$(cat VERSION | tr -d '[:space:]')
+          echo "tag=$TAG, Cargo.toml=$TOML_VERSION, VERSION=$FILE_VERSION"
+          if [ "$TAG" != "$TOML_VERSION" ] || [ "$TAG" != "$FILE_VERSION" ]; then
+            echo "Version mismatch!"
             exit 1
           fi
       - name: Publish
@@ -71,10 +73,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: BENCH_SAMPLES=10 ./scripts/bench-history.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: benchmarks
           path: |
@@ -88,11 +90,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: benchmarks
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           files: |

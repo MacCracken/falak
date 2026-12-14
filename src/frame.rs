@@ -88,6 +88,10 @@ pub fn eci_to_perifocal(
 /// Transform a position from ECI to ECEF (Earth-Centered Earth-Fixed).
 ///
 /// Applies a rotation about the Z-axis by the Greenwich Mean Sidereal Time (GMST).
+/// This is exact only when "ECI" is the mean equator and equinox **of date**
+/// (and ignores polar motion and the equation of the equinoxes). For a J2000
+/// (GCRF-like) vector apply [`precess_j2000_to_date`] first; skipping it
+/// misplaces the point by about 0.35° (≈ 39 km at the surface) in 2025.
 ///
 /// # Arguments
 ///
@@ -147,10 +151,12 @@ pub struct Geodetic {
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if position is at the origin.
+/// Returns [`FalakError::InvalidParameter`] if position is at the origin, or
+/// [`FalakError::NonFinite`] if a component is NaN or infinite.
 #[must_use = "returns the computed geodetic coordinates"]
 #[instrument(level = "trace")]
 pub fn ecef_to_geodetic(ecef: [f64; 3]) -> Result<Geodetic> {
+    crate::error::require_finite_vec3(ecef, "ecef_to_geodetic")?;
     let [x, y, z] = ecef;
     let p = (x * x + y * y).sqrt();
 
@@ -252,7 +258,7 @@ pub fn rotating_to_inertial(rotating: [f64; 3], angle: f64) -> [f64; 3] {
 
 // ── Precession ──────────────────────────────────────────────────────────
 
-/// Compute IAU 2006 precession angles (ζ, θ, z) at a given Julian date.
+/// Compute IAU 2006 precession angles (ζ_A, θ_A, z_A) at a given Julian date.
 ///
 /// These three angles define the precession rotation from the mean equator
 /// and equinox of J2000.0 to the mean equator and equinox of date.
@@ -261,21 +267,28 @@ pub fn rotating_to_inertial(rotating: [f64; 3], angle: f64) -> [f64; 3] {
 ///
 /// # Arguments
 ///
-/// * `jd` — Julian date
+/// * `jd` — Julian date (TT)
 ///
 /// # Reference
 ///
-/// Lieske et al. (1977), IAU 2006 values from Capitaine et al. (2003).
+/// Capitaine, Wallace & Chapront (2003) P03 model, adopted by IAU 2006;
+/// IERS Conventions (2010) eq. 5.40.
 #[must_use]
 pub fn precession_angles(jd: f64) -> (f64, f64, f64) {
     let t = (jd - 2_451_545.0) / 36525.0; // Julian centuries from J2000
-    let t2 = t * t;
-    let t3 = t2 * t;
 
-    // IAU 2006 precession angles in arcseconds
-    let zeta_as = 2.650_545 + 2_306.083_227 * t + 0.299_3 * t2 + 0.017_998 * t3;
-    let theta_as = 2_004.191_903 * t - 0.429_4 * t2 - 0.041_82 * t3;
-    let z_as = -2.650_545 + 2_306.077_181 * t + 1.094_68 * t2 + 0.018_203 * t3;
+    // P03 precession angles in arcseconds (Horner form)
+    let zeta_as = 2.650_545
+        + (2_306.083_227
+            + (0.298_849_9 + (0.018_018_28 + (-0.000_005_971 + -0.000_000_317_3 * t) * t) * t) * t)
+            * t;
+    let theta_as = (2_004.191_903
+        + (-0.429_493_4 + (-0.041_822_64 + (-0.000_007_089 + -0.000_000_127_4 * t) * t) * t) * t)
+        * t;
+    let z_as = -2.650_545
+        + (2_306.077_181
+            + (1.092_734_8 + (0.018_268_37 + (-0.000_028_596 + -0.000_000_290_4 * t) * t) * t) * t)
+            * t;
 
     let as_to_rad = std::f64::consts::PI / (180.0 * 3600.0);
     (zeta_as * as_to_rad, theta_as * as_to_rad, z_as * as_to_rad)
@@ -284,88 +297,115 @@ pub fn precession_angles(jd: f64) -> (f64, f64, f64) {
 /// Apply the precession rotation to transform a position from J2000.0
 /// mean equator/equinox to the mean equator/equinox of date.
 ///
-/// P = R₃(−z) · R₂(θ) · R₃(−ζ)
+/// P = R₃(−z_A) · R₂(θ_A) · R₃(−ζ_A), with Rᵢ the IERS frame-rotation
+/// matrices (IERS Conventions 2010, eq. 5.39).
+///
+/// # Arguments
+///
+/// * `position` — Vector in the J2000.0 mean equatorial frame (any length unit)
+/// * `jd` — Julian date (TT) of the target equinox
 #[must_use]
 pub fn precess_j2000_to_date(position: [f64; 3], jd: f64) -> [f64; 3] {
     let (zeta, theta, z) = precession_angles(jd);
 
+    // `rotate_z`/`rotate_y` rotate the vector (active), so the frame rotation
+    // Rᵢ(α) is `rotate_*(v, −α)`.
     // R₃(−ζ)
-    let p1 = rotate_z(position, -zeta);
+    let p1 = rotate_z(position, zeta);
     // R₂(θ)
-    let p2 = rotate_y(p1, theta);
+    let p2 = rotate_y(p1, -theta);
     // R₃(−z)
-    rotate_z(p2, -z)
+    rotate_z(p2, z)
 }
 
 /// Inverse: precess from mean equator/equinox of date back to J2000.0.
+///
+/// Pᵀ = R₃(ζ_A) · R₂(−θ_A) · R₃(z_A).
+///
+/// # Arguments
+///
+/// * `position` — Vector in the mean equatorial frame of date (any length unit)
+/// * `jd` — Julian date (TT) of that equinox
 #[must_use]
 pub fn precess_date_to_j2000(position: [f64; 3], jd: f64) -> [f64; 3] {
     let (zeta, theta, z) = precession_angles(jd);
 
-    // Inverse: R₃(ζ) · R₂(−θ) · R₃(z)
-    let p1 = rotate_z(position, z);
-    let p2 = rotate_y(p1, -theta);
-    rotate_z(p2, zeta)
+    // R₃(z)
+    let p1 = rotate_z(position, -z);
+    // R₂(−θ)
+    let p2 = rotate_y(p1, theta);
+    // R₃(ζ)
+    rotate_z(p2, -zeta)
 }
 
 // ── Nutation ────────────────────────────────────────────────────────────
 
 /// Compute nutation in longitude (Δψ) and nutation in obliquity (Δε) using
-/// a truncated IAU 1980 nutation series (9 dominant terms).
+/// the 9 largest terms of the IAU 1980 nutation series.
 ///
 /// Returns `(delta_psi, delta_epsilon)` in radians.
 ///
-/// Accuracy: ~0.5 arcsecond (sufficient for most orbital mechanics applications).
+/// Accuracy: better than 0.2″ in Δψ and 0.1″ in Δε against the full 106-term
+/// series over 1950–2050 (sufficient for most orbital mechanics applications).
 ///
 /// # Arguments
 ///
-/// * `jd` — Julian date
+/// * `jd` — Julian date (TT)
 ///
 /// # Reference
 ///
-/// Seidelmann (1982), truncated from the full 106-term series.
+/// Seidelmann (1982) / Wahr (1981) IAU 1980 theory, as tabulated in Meeus,
+/// *Astronomical Algorithms* (2nd ed.), Table 22.A and SOFA/ERFA `nut80`.
 #[must_use]
 pub fn nutation(jd: f64) -> (f64, f64) {
+    use std::f64::consts::TAU;
+
     let t = (jd - 2_451_545.0) / 36525.0;
+    let as_to_rad = std::f64::consts::PI / (180.0 * 3600.0);
 
-    // Fundamental arguments (Delaunay variables) in radians
+    // Fundamental (Delaunay) arguments of IAU 1980, in radians. Each is a
+    // polynomial in arcseconds plus whole revolutions per century.
+    let fundamental = |c0: f64, c1: f64, c2: f64, c3: f64, revs: f64| -> f64 {
+        (c0 + (c1 + (c2 + c3 * t) * t) * t) * as_to_rad + (revs * t).rem_euclid(1.0) * TAU
+    };
     // Mean anomaly of the Moon
-    let l = (134.963_41 + 477_198.867_63 * t).to_radians();
+    let l = fundamental(485_866.733, 715_922.633, 31.310, 0.064, 1325.0);
     // Mean anomaly of the Sun
-    let lp = (357.529_11 + 35_999.050_29 * t).to_radians();
+    let lp = fundamental(1_287_099.804, 1_292_581.224, -0.577, -0.012, 99.0);
     // Mean argument of latitude of the Moon
-    let f = (93.271_91 + 483_202.017_53 * t).to_radians();
+    let f = fundamental(335_778.877, 295_263.137, -13.257, 0.011, 1342.0);
     // Mean elongation of the Moon from the Sun
-    let d = (297.850_36 + 445_267.111_48 * t).to_radians();
-    // Longitude of ascending node of the Moon
-    let omega = (125.044_52 - 1_934.136_61 * t).to_radians();
+    let d = fundamental(1_072_261.307, 1_105_601.328, -6.891, 0.019, 1236.0);
+    // Longitude of the ascending node of the Moon's mean orbit
+    let omega = fundamental(450_160.280, -482_890.539, 7.455, 0.008, -5.0);
 
-    // Truncated nutation series: 9 dominant terms
-    // Each row: [l_mult, lp_mult, f_mult, d_mult, omega_mult, dpsi_sin_coeff_as, deps_cos_coeff_as]
+    // The 9 largest IAU 1980 terms, in units of 0.0001″:
+    // [l, l', F, D, Ω, Δψ sin coeff, Δψ T-rate, Δε cos coeff, Δε T-rate]
+    type NutationTerm = (f64, f64, f64, f64, f64, f64, f64, f64, f64);
     #[rustfmt::skip]
-    let terms: [(f64, f64, f64, f64, f64, f64, f64); 9] = [
-        (0.0, 0.0, 0.0, 0.0, 1.0,  -17.2064,  9.2052),  // Ω
-        (0.0, 0.0, 2.0, -2.0, 2.0, -1.3171,  0.5736),   // 2F-2D+2Ω
-        (0.0, 0.0, 2.0, 0.0, 2.0,  -0.2276,  0.0977),   // 2F+2Ω
-        (0.0, 0.0, 0.0, 0.0, 2.0,   0.2075, -0.0895),   // 2Ω
-        (0.0, 1.0, 0.0, 0.0, 0.0,   0.1476, -0.0001),   // l'
-        (1.0, 0.0, 0.0, 0.0, 0.0,  -0.0517,  0.0224),   // l
-        (0.0, 0.0, 2.0, 0.0, 1.0,  -0.0387,  0.0200),   // 2F+Ω
-        (0.0, 0.0, 2.0, -2.0, 1.0, -0.0301,  0.0129),   // 2F-2D+Ω
-        (1.0, 0.0, 0.0, 0.0, 1.0,   0.0217, -0.0095),   // l+Ω
+    const TERMS: [NutationTerm; 9] = [
+        (0.0, 0.0, 0.0,  0.0, 1.0, -171_996.0, -174.2, 92_025.0,  8.9), // Ω
+        (0.0, 0.0, 2.0, -2.0, 2.0,  -13_187.0,   -1.6,  5_736.0, -3.1), // 2F−2D+2Ω
+        (0.0, 0.0, 2.0,  0.0, 2.0,   -2_274.0,   -0.2,    977.0, -0.5), // 2F+2Ω
+        (0.0, 0.0, 0.0,  0.0, 2.0,    2_062.0,    0.2,   -895.0,  0.5), // 2Ω
+        (0.0, 1.0, 0.0,  0.0, 0.0,    1_426.0,   -3.4,     54.0, -0.1), // l′
+        (1.0, 0.0, 0.0,  0.0, 0.0,      712.0,    0.1,     -7.0,  0.0), // l
+        (0.0, 1.0, 2.0, -2.0, 2.0,     -517.0,    1.2,    224.0, -0.6), // l′+2F−2D+2Ω
+        (0.0, 0.0, 2.0,  0.0, 1.0,     -386.0,   -0.4,    200.0,  0.0), // 2F+Ω
+        (1.0, 0.0, 2.0,  0.0, 2.0,     -301.0,    0.0,    129.0, -0.1), // l+2F+2Ω
     ];
 
-    let mut dpsi = 0.0; // nutation in longitude (arcsec)
-    let mut deps = 0.0; // nutation in obliquity (arcsec)
+    let mut dpsi = 0.0; // nutation in longitude (0.0001″)
+    let mut deps = 0.0; // nutation in obliquity (0.0001″)
 
-    for &(lm, lpm, fm, dm, om, sp, ce) in &terms {
+    for &(lm, lpm, fm, dm, om, sp, spt, ce, cet) in &TERMS {
         let arg = lm * l + lpm * lp + fm * f + dm * d + om * omega;
-        dpsi += sp * arg.sin();
-        deps += ce * arg.cos();
+        dpsi += (sp + spt * t) * arg.sin();
+        deps += (ce + cet * t) * arg.cos();
     }
 
-    let as_to_rad = std::f64::consts::PI / (180.0 * 3600.0);
-    (dpsi * as_to_rad, deps * as_to_rad)
+    let unit = 1e-4 * as_to_rad;
+    (dpsi * unit, deps * unit)
 }
 
 /// Mean obliquity of the ecliptic (radians) at a given Julian date.
@@ -402,7 +442,8 @@ pub fn equation_of_equinoxes(jd: f64) -> f64 {
 
 // ── Rotation helpers ────────────────────────────────────────────────────
 
-/// Rotate a 3D vector about the Z-axis by angle α.
+/// Rotate a 3D vector counter-clockwise about the Z-axis by angle α (active
+/// rotation; equals the IERS frame rotation R₃(−α)).
 #[must_use]
 #[inline]
 fn rotate_z(v: [f64; 3], alpha: f64) -> [f64; 3] {
@@ -410,7 +451,8 @@ fn rotate_z(v: [f64; 3], alpha: f64) -> [f64; 3] {
     [c * v[0] - s * v[1], s * v[0] + c * v[1], v[2]]
 }
 
-/// Rotate a 3D vector about the Y-axis by angle α.
+/// Rotate a 3D vector counter-clockwise about the Y-axis by angle α (active
+/// rotation; equals the IERS frame rotation R₂(−α)).
 #[must_use]
 #[inline]
 fn rotate_y(v: [f64; 3], alpha: f64) -> [f64; 3] {
@@ -717,7 +759,49 @@ mod tests {
         assert!(z_deg > 0.2 && z_deg < 0.5, "50-year z = {z_deg}°");
     }
 
+    /// Regression: 1.0.0 applied the inverse rotation (date → J2000) in
+    /// `precess_j2000_to_date`. Meeus, *Astronomical Algorithms* Example 21.b:
+    /// θ Persei at J2000.0 (after proper motion) precessed to JD 2462088.69.
+    #[test]
+    fn precession_meeus_21b_direction() {
+        let ra0 = (2.0 + 44.0 / 60.0 + 12.975 / 3600.0) * 15.0_f64;
+        let dec0 = 49.0 + 13.0 / 60.0 + 39.90 / 3600.0_f64;
+        let (ra0, dec0) = (ra0.to_radians(), dec0.to_radians());
+        let v = [dec0.cos() * ra0.cos(), dec0.cos() * ra0.sin(), dec0.sin()];
+        let jd = 2_462_088.69;
+        let p = precess_j2000_to_date(v, jd);
+        let ra = p[1].atan2(p[0]).to_degrees();
+        let dec = p[2].asin().to_degrees();
+
+        // Meeus: α = 2h46m11.331s, δ = +49°20′54.54″ (Lieske 1977 angles;
+        // P03 differs by < 0.1″ here).
+        let ra_expected = (2.0 + 46.0 / 60.0 + 11.331 / 3600.0) * 15.0;
+        let dec_expected = 49.0 + 20.0 / 60.0 + 54.54 / 3600.0_f64;
+        let ra_err_as = (ra - ra_expected) * 3600.0 * dec_expected.to_radians().cos();
+        let dec_err_as = (dec - dec_expected) * 3600.0;
+        assert!(ra_err_as.abs() < 0.3, "RA error {ra_err_as}″");
+        assert!(dec_err_as.abs() < 0.3, "Dec error {dec_err_as}″");
+
+        // The inverse must undo it.
+        let back = precess_date_to_j2000(p, jd);
+        for i in 0..3 {
+            assert!((back[i] - v[i]).abs() < 1e-14);
+        }
+    }
+
     // ── Nutation ────────────────────────────────────────────────────────
+
+    /// Regression: 1.0.0 paired three nutation arguments with other terms'
+    /// amplitudes. Meeus Example 22.a (JD 2446895.5): Δψ = −3.788″,
+    /// Δε = +9.443″.
+    #[test]
+    fn nutation_meeus_22a() {
+        let (dpsi, deps) = nutation(2_446_895.5);
+        let dpsi_as = dpsi.to_degrees() * 3600.0;
+        let deps_as = deps.to_degrees() * 3600.0;
+        assert!((dpsi_as - -3.788).abs() < 0.05, "Δψ = {dpsi_as}″");
+        assert!((deps_as - 9.443).abs() < 0.05, "Δε = {deps_as}″");
+    }
 
     #[test]
     fn nutation_magnitude() {
@@ -778,5 +862,13 @@ mod tests {
             sec.abs() < 20.0,
             "equation of equinoxes = {sec:.1}\", expected < 20\""
         );
+    }
+
+    #[test]
+    fn geodetic_rejects_non_finite() {
+        assert!(matches!(
+            ecef_to_geodetic([f64::NAN, 0.0, 0.0]),
+            Err(FalakError::NonFinite { .. })
+        ));
     }
 }

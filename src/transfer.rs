@@ -1,11 +1,18 @@
-//! Orbital transfer maneuvers — Hohmann, bi-elliptic, plane change, and Lambert.
+//! Orbital transfer maneuvers — Hohmann, bi-elliptic, plane change, phasing,
+//! combined plane/altitude change, and Lambert.
 //!
-//! All functions take gravitational parameter μ (m³/s²) and orbit radii (m),
-//! returning delta-v values in m/s and times in seconds.
+//! All functions take gravitational parameter μ (m³/s²), orbit radii (m) and
+//! angles (radians), returning delta-v values in m/s and times in seconds.
+//!
+//! Every public function rejects NaN/±∞ inputs with
+//! [`FalakError::NonFinite`] and out-of-domain values with
+//! [`FalakError::InvalidParameter`].
+
+use std::f64::consts::{PI, SQRT_2, TAU};
 
 use tracing::instrument;
 
-use crate::error::{FalakError, Result};
+use crate::error::{FalakError, Result, require_all_finite, require_finite};
 
 /// Result of a Hohmann transfer between two circular orbits.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -53,20 +60,28 @@ pub struct PlaneChange {
 
 // ── Hohmann transfer ──────────────────────────────────────────────────────
 
-/// Compute a Hohmann transfer between two circular orbits.
+/// Compute a Hohmann transfer between two coplanar circular orbits.
 ///
 /// The Hohmann transfer is the minimum-energy two-impulse transfer between
-/// coplanar circular orbits. Optimal when r₂/r₁ < 11.94.
+/// coplanar circular orbits. No bi-elliptic transfer is cheaper while the
+/// radius ratio max(r₁, r₂)/min(r₁, r₂) is below 11.94 (see [`bi_elliptic`]).
+///
+/// # Arguments
+///
+/// * `r1` — Initial circular orbit radius (m), finite and > 0
+/// * `r2` — Final circular orbit radius (m), finite and > 0
+/// * `mu` — Gravitational parameter μ (m³/s²), finite and > 0
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if radii or μ are not positive.
+/// Returns [`FalakError::NonFinite`] if any input is NaN or infinite, and
+/// [`FalakError::InvalidParameter`] if a radius or μ is not positive.
 #[must_use = "returns the computed transfer"]
 #[instrument(level = "trace")]
 pub fn hohmann(r1: f64, r2: f64, mu: f64) -> Result<HohmannTransfer> {
-    validate_positive("r1", r1)?;
-    validate_positive("r2", r2)?;
-    validate_positive("mu", mu)?;
+    validate_positive("hohmann: r1", r1)?;
+    validate_positive("hohmann: r2", r2)?;
+    validate_positive("hohmann: mu", mu)?;
 
     let transfer_sma = (r1 + r2) / 2.0;
 
@@ -83,8 +98,7 @@ pub fn hohmann(r1: f64, r2: f64, mu: f64) -> Result<HohmannTransfer> {
     let total_delta_v = delta_v1 + delta_v2;
 
     // Time of flight = half the period of the transfer ellipse
-    let time_of_flight =
-        std::f64::consts::PI * (transfer_sma * transfer_sma * transfer_sma / mu).sqrt();
+    let time_of_flight = PI * (transfer_sma * transfer_sma * transfer_sma / mu).sqrt();
 
     Ok(HohmannTransfer {
         delta_v1,
@@ -99,20 +113,39 @@ pub fn hohmann(r1: f64, r2: f64, mu: f64) -> Result<HohmannTransfer> {
 
 /// Compute a bi-elliptic transfer between two circular orbits.
 ///
-/// Uses an intermediate radius `r_intermediate` > max(r1, r2).
-/// More efficient than Hohmann when r₂/r₁ > 11.94.
+/// The transfer uses three burns: out to the intermediate apoapsis
+/// `r_intermediate` (r_b) on a first ellipse, onto a second ellipse with
+/// periapsis at the target radius, and a final circularisation.
+///
+/// Whether it beats [`hohmann`] depends on the radius ratio
+/// R = max(r₁, r₂)/min(r₁, r₂) *and* on r_b:
+///
+/// * R < 11.94 — Hohmann is cheaper for every r_b.
+/// * 11.94 < R < 15.58 — bi-elliptic is cheaper only if r_b is large enough
+///   (the break-even r_b grows without bound as R → 11.94).
+/// * R > 15.58 — bi-elliptic is cheaper for every r_b > max(r₁, r₂).
+///
+/// The bi-elliptic transfer always takes longer than the Hohmann transfer.
+///
+/// # Arguments
+///
+/// * `r1` — Initial circular orbit radius (m), finite and > 0
+/// * `r2` — Final circular orbit radius (m), finite and > 0
+/// * `r_intermediate` — Intermediate apoapsis radius r_b (m), > max(r1, r2)
+/// * `mu` — Gravitational parameter μ (m³/s²), finite and > 0
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if radii or μ are not positive,
-/// or if `r_intermediate` is not larger than both `r1` and `r2`.
+/// Returns [`FalakError::NonFinite`] if any input is NaN or infinite, and
+/// [`FalakError::InvalidParameter`] if radii or μ are not positive, or if
+/// `r_intermediate` is not larger than both `r1` and `r2`.
 #[must_use = "returns the computed transfer"]
 #[instrument(level = "trace")]
 pub fn bi_elliptic(r1: f64, r2: f64, r_intermediate: f64, mu: f64) -> Result<BiEllipticTransfer> {
-    validate_positive("r1", r1)?;
-    validate_positive("r2", r2)?;
-    validate_positive("r_intermediate", r_intermediate)?;
-    validate_positive("mu", mu)?;
+    validate_positive("bi_elliptic: r1", r1)?;
+    validate_positive("bi_elliptic: r2", r2)?;
+    validate_positive("bi_elliptic: r_intermediate", r_intermediate)?;
+    validate_positive("bi_elliptic: mu", mu)?;
 
     let r_max = r1.max(r2);
     if r_intermediate <= r_max {
@@ -144,8 +177,8 @@ pub fn bi_elliptic(r1: f64, r2: f64, r_intermediate: f64, mu: f64) -> Result<BiE
     let total_delta_v = delta_v1 + delta_v2 + delta_v3;
 
     // Time = half-period of each transfer ellipse
-    let tof1 = std::f64::consts::PI * (a1 * a1 * a1 / mu).sqrt();
-    let tof2 = std::f64::consts::PI * (a2 * a2 * a2 / mu).sqrt();
+    let tof1 = PI * (a1 * a1 * a1 / mu).sqrt();
+    let tof2 = PI * (a2 * a2 * a2 / mu).sqrt();
     let time_of_flight = tof1 + tof2;
 
     Ok(BiEllipticTransfer {
@@ -164,22 +197,25 @@ pub fn bi_elliptic(r1: f64, r2: f64, r_intermediate: f64, mu: f64) -> Result<BiE
 ///
 /// Δv = 2v sin(Δi / 2)
 ///
+/// The speed is unchanged; only the direction of the velocity rotates by Δi.
 /// Most efficient when performed at the lowest velocity point (apoapsis
 /// for elliptical orbits, or at higher radii).
 ///
+/// # Arguments
+///
+/// * `velocity` — Orbital speed v at the burn point (m/s), finite and > 0
+/// * `delta_inclination` — Inclination change Δi (radians), in [0, π]
+///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if velocity is not positive
-/// or inclination change is negative.
+/// Returns [`FalakError::NonFinite`] if an input is NaN or infinite, and
+/// [`FalakError::InvalidParameter`] if `velocity` is not positive or
+/// `delta_inclination` is outside [0, π].
 #[must_use = "returns the computed plane change"]
 #[instrument(level = "trace")]
 pub fn plane_change(velocity: f64, delta_inclination: f64) -> Result<PlaneChange> {
-    validate_positive("velocity", velocity)?;
-    if delta_inclination < 0.0 {
-        return Err(FalakError::InvalidParameter(
-            format!("inclination change must be non-negative, got {delta_inclination}").into(),
-        ));
-    }
+    validate_positive("plane_change: velocity", velocity)?;
+    validate_inclination_change("plane_change: delta_inclination", delta_inclination)?;
 
     let delta_v = 2.0 * velocity * (delta_inclination / 2.0).sin();
 
@@ -193,20 +229,43 @@ pub fn plane_change(velocity: f64, delta_inclination: f64) -> Result<PlaneChange
 
 /// Compute delta-v for a phasing maneuver to adjust orbital phase.
 ///
-/// Returns the delta-v for the initial burn (equal in magnitude to the
-/// return burn) and the phasing orbit period.
+/// A chaser and a target share a circular orbit of radius `radius`. The
+/// chaser burns tangentially onto a phasing ellipse whose period is chosen so
+/// that after `n_orbits` revolutions it meets the target back at the burn
+/// point, then burns back onto the circular orbit:
 ///
-/// `phase_angle` is the desired phase advance in radians (positive = ahead).
-/// `n_orbits` is the number of phasing orbits (1 = single-revolution).
+/// T_phase = T_circ · (n − φ / 2π) / n
+///
+/// Returns `(delta_v, phasing_period)`: the delta-v of the entry burn (m/s;
+/// the exit burn has the same magnitude, so the total cost is 2·Δv) and the
+/// period of the phasing orbit (s; the maneuver lasts n·T_phase).
+///
+/// # Arguments
+///
+/// * `radius` — Radius of the common circular orbit (m), finite and > 0
+/// * `mu` — Gravitational parameter μ (m³/s²), finite and > 0
+/// * `phase_angle` — Phase advance φ the chaser must gain (radians): positive
+///   when the target is ahead of the chaser (smaller, faster phasing orbit),
+///   negative when it is behind (larger, slower phasing orbit). Valid range:
+///   φ < 2π·n·(1 − 2^(−3/2)) ≈ n × 232.7°, the limit at which the phasing
+///   orbit degenerates (its other apsis, at 2a − r, reaches the centre of
+///   attraction). There is no lower limit.
+/// * `n_orbits` — Number of phasing-orbit revolutions n (≥ 1)
+///
+/// The other apsis of the phasing orbit lies at 2a − `radius`; the caller is
+/// responsible for checking that it clears the central body's surface.
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if radius, μ, or n_orbits are invalid.
+/// Returns [`FalakError::NonFinite`] if an input is NaN or infinite, and
+/// [`FalakError::InvalidParameter`] if `radius` or μ are not positive,
+/// `n_orbits` is 0, or `phase_angle` is outside the valid range above.
 #[must_use = "returns (delta_v, phasing_period)"]
 #[instrument(level = "trace")]
 pub fn phasing(radius: f64, mu: f64, phase_angle: f64, n_orbits: u32) -> Result<(f64, f64)> {
-    validate_positive("radius", radius)?;
-    validate_positive("mu", mu)?;
+    validate_positive("phasing: radius", radius)?;
+    validate_positive("phasing: mu", mu)?;
+    require_finite(phase_angle, "phasing: phase_angle")?;
     if n_orbits == 0 {
         return Err(FalakError::InvalidParameter(
             "n_orbits must be at least 1".into(),
@@ -215,12 +274,36 @@ pub fn phasing(radius: f64, mu: f64, phase_angle: f64, n_orbits: u32) -> Result<
 
     let t_orig = crate::kepler::orbital_period(radius, mu)?;
     // Phasing orbit period: complete n orbits while target advances by phase_angle
-    let fraction = phase_angle / std::f64::consts::TAU;
-    let t_phase = t_orig * (n_orbits as f64 - fraction) / n_orbits as f64;
+    let n = f64::from(n_orbits);
+    let fraction = phase_angle / TAU;
+    let t_phase = t_orig * (n - fraction) / n;
+    if t_phase.is_nan() || t_phase <= 0.0 {
+        return Err(FalakError::InvalidParameter(
+            format!(
+                "phase_angle {phase_angle} rad with n_orbits = {n_orbits} gives a non-positive \
+                 phasing period; require phase_angle < 2π·n·(1 − 2^(−3/2))"
+            )
+            .into(),
+        ));
+    }
 
     // Phasing orbit SMA from desired period
     // T = 2π√(a³/μ) → a = (μ(T/2π)²)^(1/3)
-    let a_phase = (mu * (t_phase / std::f64::consts::TAU).powi(2)).cbrt();
+    let a_phase = (mu * (t_phase / TAU).powi(2)).cbrt();
+
+    // The burn point is one apsis; the other lies at 2a − r and must be above
+    // the centre of attraction for the phasing orbit to be a real ellipse.
+    let other_apsis = 2.0 * a_phase - radius;
+    if other_apsis.is_nan() || other_apsis <= 0.0 {
+        return Err(FalakError::InvalidParameter(
+            format!(
+                "phase_angle {phase_angle} rad with n_orbits = {n_orbits} needs a phasing orbit \
+                 with semi-major axis {a_phase} m ≤ radius/2 (no real ellipse); require \
+                 phase_angle < 2π·n·(1 − 2^(−3/2))"
+            )
+            .into(),
+        ));
+    }
 
     // Delta-v: difference between circular and phasing orbit velocity at radius
     let v_circ = (mu / radius).sqrt();
@@ -233,43 +316,63 @@ pub fn phasing(radius: f64, mu: f64, phase_angle: f64, n_orbits: u32) -> Result<
 // ── Combined plane change + altitude maneuver ───────────────────────────
 
 /// Result of a combined plane change and altitude change maneuver.
+///
+/// See [`combined_maneuver`] for the model behind each field.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct CombinedManeuver {
-    /// Single-impulse delta-v (m/s).
+    /// Total delta-v of the combined maneuver (m/s): a Hohmann transfer whose
+    /// burn at the larger radius also performs the whole plane change Δi.
     pub delta_v: f64,
-    /// Delta-v that would be required for separate Hohmann + plane change (m/s).
+    /// Delta-v of the uncombined baseline (m/s): the coplanar Hohmann total
+    /// plus a separate plane change 2·v_apo·sin(Δi/2) at the transfer orbit's
+    /// apoapsis, its slowest point (v_apo = transfer-orbit speed there).
     pub separate_delta_v: f64,
-    /// Delta-v savings from combining the maneuvers (m/s).
+    /// Delta-v saved by combining, `separate_delta_v − delta_v` (m/s, ≥ 0).
     pub savings: f64,
-    /// Initial circular velocity (m/s).
+    /// Circular orbit speed at `r1`, √(μ/r1) (m/s).
     pub v_initial: f64,
-    /// Final circular velocity (m/s).
+    /// Circular orbit speed at `r2`, √(μ/r2) (m/s).
     pub v_final: f64,
 }
 
-/// Compute a combined plane change and altitude change maneuver.
+/// Compute a combined plane change and altitude change maneuver between two
+/// circular orbits.
 ///
-/// Performs both the orbit raise/lower and inclination change in a single
-/// impulse, which is more efficient than doing them separately (especially
-/// when the plane change is large).
+/// Model (e.g. Vallado, *Fundamentals of Astrodynamics and Applications*,
+/// ch. 6; Curtis, *Orbital Mechanics for Engineering Students*, ch. 6): a
+/// Hohmann transfer between radii r₁ and r₂ in which the burn at the larger
+/// radius — the apoapsis of the transfer ellipse, where the orbital speed is
+/// lowest — performs the speed change *and* the whole inclination change Δi
+/// in one impulse. The burn at the smaller radius is coplanar. For a raise
+/// (r₂ > r₁):
 ///
-/// The optimal strategy performs the plane change at the highest altitude
-/// (lowest velocity) to minimise the delta-v cost. This function computes
-/// the single-impulse cost assuming the burn occurs at the initial altitude.
+/// * Δv₁ = |v_p − v_c1| (coplanar departure burn)
+/// * Δv₂ = √(v_a² + v_c2² − 2·v_a·v_c2·cos Δi) (circularise + plane change)
 ///
-/// Δv = √(v₁² + v₂² − 2·v₁·v₂·cos(Δi))
+/// where v_p, v_a are the transfer-orbit speeds at r₁, r₂ and v_c1, v_c2 the
+/// circular speeds. For a lowering (r₂ < r₁) the roles are mirrored: the
+/// plane change is merged into the departure burn at r₁. All of Δi is put
+/// into the apoapsis burn; splitting a few degrees into the other burn can
+/// save slightly more delta-v and is not modelled.
+///
+/// The comparison baseline ([`CombinedManeuver::separate_delta_v`]) is the
+/// same Hohmann transfer with the plane change done as a separate pure
+/// rotation at the transfer apoapsis, 2·v_apo·sin(Δi/2). By the triangle
+/// inequality the combined maneuver never costs more, so `savings ≥ 0`.
 ///
 /// # Arguments
 ///
-/// * `r1` — Initial circular orbit radius (m)
-/// * `r2` — Final circular orbit radius (m)
-/// * `delta_inclination` — Inclination change (radians, non-negative)
-/// * `mu` — Gravitational parameter (m³/s²)
+/// * `r1` — Initial circular orbit radius (m), finite and > 0
+/// * `r2` — Final circular orbit radius (m), finite and > 0
+/// * `delta_inclination` — Inclination change Δi (radians), in [0, π]
+/// * `mu` — Gravitational parameter μ (m³/s²), finite and > 0
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if radii, μ, or inclination are invalid.
+/// Returns [`FalakError::NonFinite`] if any input is NaN or infinite, and
+/// [`FalakError::InvalidParameter`] if radii or μ are not positive or
+/// `delta_inclination` is outside [0, π].
 #[must_use = "returns the computed combined maneuver"]
 #[instrument(level = "trace")]
 pub fn combined_maneuver(
@@ -278,35 +381,60 @@ pub fn combined_maneuver(
     delta_inclination: f64,
     mu: f64,
 ) -> Result<CombinedManeuver> {
-    validate_positive("r1", r1)?;
-    validate_positive("r2", r2)?;
-    validate_positive("mu", mu)?;
-    if delta_inclination < 0.0 {
-        return Err(FalakError::InvalidParameter(
-            format!("inclination change must be non-negative, got {delta_inclination}").into(),
-        ));
-    }
+    validate_positive("combined_maneuver: r1", r1)?;
+    validate_positive("combined_maneuver: r2", r2)?;
+    validate_positive("combined_maneuver: mu", mu)?;
+    validate_inclination_change("combined_maneuver: delta_inclination", delta_inclination)?;
 
-    let v1 = (mu / r1).sqrt();
-    let v2 = (mu / r2).sqrt();
+    let transfer_sma = (r1 + r2) / 2.0;
+    let v_circ1 = (mu / r1).sqrt();
+    let v_circ2 = (mu / r2).sqrt();
+    // Transfer-orbit speeds at r1 and r2 (vis-viva)
+    let v_transfer1 = (mu * (2.0 / r1 - 1.0 / transfer_sma)).sqrt();
+    let v_transfer2 = (mu * (2.0 / r2 - 1.0 / transfer_sma)).sqrt();
 
-    // Combined single-impulse delta-v (law of cosines in velocity space)
-    let combined_dv = (v1 * v1 + v2 * v2 - 2.0 * v1 * v2 * delta_inclination.cos()).sqrt();
+    // Coplanar burn at the smaller radius; speed change + full plane change at
+    // the larger radius (transfer apoapsis).
+    let (dv_periapsis, dv_apoapsis, v_apoapsis) = if r2 >= r1 {
+        (
+            (v_transfer1 - v_circ1).abs(),
+            rotation_delta_v(v_transfer2, v_circ2, delta_inclination),
+            v_transfer2,
+        )
+    } else {
+        (
+            (v_circ2 - v_transfer2).abs(),
+            rotation_delta_v(v_circ1, v_transfer1, delta_inclination),
+            v_transfer1,
+        )
+    };
+    let combined_dv = dv_periapsis + dv_apoapsis;
 
-    // Separate maneuvers for comparison:
-    // Hohmann Δv + plane change Δv at the optimal point (apoapsis of transfer)
-    let hohmann_dv = (v1 - (mu * (2.0 / r1 - 2.0 / (r1 + r2))).sqrt()).abs()
-        + (v2 - (mu * (2.0 / r2 - 2.0 / (r1 + r2))).sqrt()).abs();
-    let plane_dv = 2.0 * v2.min(v1) * (delta_inclination / 2.0).sin();
+    // Baseline: coplanar Hohmann + separate plane change at the transfer apoapsis.
+    let hohmann_dv = (v_transfer1 - v_circ1).abs() + (v_circ2 - v_transfer2).abs();
+    let plane_dv = 2.0 * v_apoapsis * (delta_inclination / 2.0).sin();
     let separate_dv = hohmann_dv + plane_dv;
 
     Ok(CombinedManeuver {
         delta_v: combined_dv,
         separate_delta_v: separate_dv,
-        savings: separate_dv - combined_dv,
-        v_initial: v1,
-        v_final: v2,
+        // Non-negative by the triangle inequality; clamp rounding noise.
+        savings: (separate_dv - combined_dv).max(0.0),
+        v_initial: v_circ1,
+        v_final: v_circ2,
     })
+}
+
+/// Magnitude (m/s) of the impulse that turns a velocity of speed `v_a` (m/s)
+/// into one of speed `v_b` (m/s) rotated by `angle` (rad):
+/// √(v_a² + v_b² − 2·v_a·v_b·cos angle), evaluated as
+/// √((v_a − v_b)² + 4·v_a·v_b·sin²(angle/2)) to avoid cancellation.
+#[must_use]
+#[inline]
+fn rotation_delta_v(v_a: f64, v_b: f64, angle: f64) -> f64 {
+    let dv = v_a - v_b;
+    let s = (0.5 * angle).sin();
+    (dv * dv + 4.0 * v_a * v_b * s * s).sqrt()
 }
 
 // ── Lambert problem ──────────────────────────────────────────────────────
@@ -325,34 +453,83 @@ pub struct LambertSolution {
     pub v2: [f64; 3],
 }
 
-/// Maximum iterations for Lambert solver.
-const LAMBERT_MAX_ITER: u32 = 50;
+/// Maximum iterations of the safeguarded Newton iteration for Lambert.
+///
+/// Typical solves take 2–15 iterations; the limit leaves room for the
+/// bisection fallback to collapse the bracket to floating-point resolution.
+const LAMBERT_MAX_ITER: u32 = 200;
 
-/// Convergence tolerance for Lambert solver.
+/// Relative time-of-flight tolerance for Lambert convergence.
 const LAMBERT_TOL: f64 = 1e-12;
+
+/// Largest relative time-of-flight residual accepted once z has been
+/// bracketed to floating-point resolution and cannot be refined further.
+///
+/// The residual is then set by the conditioning of the problem, not by the
+/// iteration: e.g. for Δν = 360° − 10⁻⁴° the solution lies within 10⁻⁵ of
+/// z = 4π², where adjacent f64 values of z change the time of flight by
+/// ~10⁻⁹ relative.
+const LAMBERT_TOL_LOOSE: f64 = 1e-6;
+
+/// Smallest sin(Δν) for which the transfer plane is considered defined.
+const LAMBERT_COLLINEAR_TOL: f64 = 1e-8;
+
+/// Upper end of the zero-revolution interval of the universal variable,
+/// z = (2π)², where the time of flight diverges.
+const LAMBERT_Z_MAX: f64 = 4.0 * PI * PI;
+
+/// Maximum number of ×4 expansions when searching for the lower bracket of a
+/// long-way hyperbolic transfer (z down to −4·4⁸ ≈ −2.6·10⁵).
+const LAMBERT_MAX_EXPANSIONS: u32 = 9;
 
 /// Solve Lambert's problem: find the transfer orbit connecting two positions
 /// in a given time of flight.
 ///
-/// Uses the universal-variable method with Stumpff functions (Bate, Mueller &
-/// White) and Newton iteration on the universal variable *z*. Handles
-/// elliptic, parabolic, and hyperbolic transfers.
+/// Uses the universal-variable formulation (Bate, Mueller & White ch. 5;
+/// Curtis Algorithm 5.2) and solves the time-of-flight equation for the
+/// universal variable *z* by Newton iteration with an analytic derivative,
+/// safeguarded by a bisection bracket. Handles elliptic (z > 0), parabolic
+/// (z = 0) and hyperbolic (z < 0) transfers. The transfer angle (from
+/// |r₁ × r₂| and r₁·r₂), the Stumpff functions (power series for |z| < 1) and
+/// the auxiliary variable y(z) (half-angle form) are evaluated without
+/// cancellation, so transfer angles close to 0°, 180° and 360° and
+/// near-parabolic transfers keep their accuracy.
+///
+/// **Single revolution only**: the solver returns the zero-revolution
+/// transfer (Δν < 360°, z ∈ (z_min, 4π²)), which exists and is unique for
+/// every positive time of flight. When the time of flight exceeds the
+/// period of the transfer orbit, multi-revolution solutions also exist; they
+/// are not computed.
 ///
 /// # Arguments
 ///
-/// * `r1_vec` — Departure position `[x, y, z]` (metres, inertial frame)
-/// * `r2_vec` — Arrival position `[x, y, z]` (metres, inertial frame)
-/// * `tof` — Time of flight (seconds, must be positive)
-/// * `mu` — Gravitational parameter (m³/s²)
-/// * `prograde` — If `true`, use the short-way (prograde) arc; if `false`, use
-///   the long-way (retrograde) arc.
+/// * `r1_vec` — Departure position `[x, y, z]` (metres, inertial frame),
+///   finite and non-zero
+/// * `r2_vec` — Arrival position `[x, y, z]` (metres, inertial frame),
+///   finite, non-zero and not collinear with `r1_vec`
+/// * `tof` — Time of flight (seconds), finite and > 0
+/// * `mu` — Gravitational parameter μ (m³/s²), finite and > 0
+/// * `prograde` — Direction of motion, *not* a short-way/long-way flag
+///   (Curtis' convention). `true` selects the arc whose angular momentum
+///   r₁ × v₁ has a positive z-component (counter-clockwise seen from +z):
+///   the short way (Δν < 180°) when (r₁ × r₂)·ẑ > 0, otherwise the long way
+///   (Δν > 180°). `false` selects the opposite, clockwise arc. If the
+///   transfer plane contains the z-axis ((r₁ × r₂)·ẑ = 0), `true` selects
+///   the short way and `false` the long way.
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if `tof` or `mu` are not positive,
-/// or if positions are degenerate (zero-length).
-///
-/// Returns [`FalakError::ConvergenceError`] if the solver fails to converge.
+/// * [`FalakError::NonFinite`] — any component of the inputs is NaN or ±∞.
+/// * [`FalakError::InvalidParameter`] — `tof` or `mu` is not positive, a
+///   position vector is zero (|r| < 10⁻¹⁰ m) or too large to square, or the
+///   positions are collinear (sin Δν < 10⁻⁸, i.e. Δν ≈ 0° or 180°), where
+///   the transfer plane is undefined.
+/// * [`FalakError::ConvergenceError`] — the time-of-flight equation could
+///   not be solved to tolerance; only happens for extreme, ill-conditioned
+///   inputs (e.g. times of flight so short that the required speed
+///   approaches the speed of light).
+/// * [`FalakError::MathError`] — the converged solution has a vanishing
+///   Lagrange coefficient g or non-finite velocities.
 #[must_use = "returns the Lambert solution"]
 #[instrument(level = "debug")]
 pub fn lambert(
@@ -362,8 +539,10 @@ pub fn lambert(
     mu: f64,
     prograde: bool,
 ) -> Result<LambertSolution> {
-    validate_positive("tof", tof)?;
-    validate_positive("mu", mu)?;
+    require_all_finite(&r1_vec, "lambert: r1_vec")?;
+    require_all_finite(&r2_vec, "lambert: r2_vec")?;
+    validate_positive("lambert: tof", tof)?;
+    validate_positive("lambert: mu", mu)?;
 
     let r1 = (r1_vec[0] * r1_vec[0] + r1_vec[1] * r1_vec[1] + r1_vec[2] * r1_vec[2]).sqrt();
     let r2 = (r2_vec[0] * r2_vec[0] + r2_vec[1] * r2_vec[1] + r2_vec[2] * r2_vec[2]).sqrt();
@@ -373,194 +552,440 @@ pub fn lambert(
             "position vectors must be non-zero".into(),
         ));
     }
-
-    // Transfer angle
-    let cos_dnu =
-        (r1_vec[0] * r2_vec[0] + r1_vec[1] * r2_vec[1] + r1_vec[2] * r2_vec[2]) / (r1 * r2);
-    let cos_dnu = cos_dnu.clamp(-1.0, 1.0);
-
-    // Cross product z-component determines direction
-    let cross_z = r1_vec[0] * r2_vec[1] - r1_vec[1] * r2_vec[0];
-
-    let mut dnu = cos_dnu.acos();
-    if prograde {
-        if cross_z < 0.0 {
-            dnu = std::f64::consts::TAU - dnu;
-        }
-    } else if cross_z >= 0.0 {
-        dnu = std::f64::consts::TAU - dnu;
-    }
-
-    // A parameter (Bate, Mueller & White eq 5.35)
-    let sin_dnu = dnu.sin();
-    let a_param = sin_dnu * (r1 * r2 / (1.0 - cos_dnu)).sqrt();
-
-    // Relative threshold: a_param should be significant relative to the orbit scale
-    if a_param.abs() < 1e-8 * (r1 + r2) {
+    let r1_r2 = r1 * r2;
+    if !r1_r2.is_finite() {
         return Err(FalakError::InvalidParameter(
-            "degenerate transfer geometry (positions are collinear with 180° transfer)".into(),
+            "position vector magnitudes are too large to represent".into(),
         ));
     }
 
-    // Newton iteration on universal variable z to match TOF
-    // z > 0 → elliptic, z = 0 → parabolic, z < 0 → hyperbolic
-    let mut z = lambert_initial_z(r1, r2, tof, mu, a_param);
+    // Transfer angle from the cross and dot products: well conditioned at
+    // every angle, unlike acos(cos Δν) near 0° and 180°.
+    let cross = [
+        r1_vec[1] * r2_vec[2] - r1_vec[2] * r2_vec[1],
+        r1_vec[2] * r2_vec[0] - r1_vec[0] * r2_vec[2],
+        r1_vec[0] * r2_vec[1] - r1_vec[1] * r2_vec[0],
+    ];
+    let cross_norm = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+    let dot = r1_vec[0] * r2_vec[0] + r1_vec[1] * r2_vec[1] + r1_vec[2] * r2_vec[2];
 
-    for iter in 0..LAMBERT_MAX_ITER {
-        let (c2, c3) = stumpff(z);
-        let y = r1 + r2 + a_param * (z * c3 - 1.0) / c2.sqrt();
+    // sin Δν ≈ 0: Δν = 0° or 180°, the transfer plane is undefined.
+    let sin_theta = cross_norm / r1_r2;
+    if sin_theta < LAMBERT_COLLINEAR_TOL {
+        return Err(FalakError::InvalidParameter(
+            "degenerate transfer geometry: positions are collinear (transfer angle 0° or 180°), \
+             so the transfer plane is undefined"
+                .into(),
+        ));
+    }
 
-        if y < 0.0 {
-            // y must be positive; adjust z upward
-            z = z.abs() + 0.1;
-            continue;
-        }
+    // Direction of motion (sign of h_z) selects the short or long way.
+    let short_way = (cross[2] >= 0.0) == prograde;
+    let geom = LambertGeometry::new(r1, r2, sin_theta, dot / r1_r2, short_way);
 
-        let x = (y / c2).sqrt();
-        let t_z = (x * x * x * c3 + a_param * y.sqrt()) / mu.sqrt();
+    let z = lambert_solve_z(&geom, mu.sqrt() * tof)?;
+    lambert_solve_velocities(r1_vec, r2_vec, &geom, z, mu)
+}
 
-        let dt = t_z - tof;
-        if dt.abs() < LAMBERT_TOL * tof.max(1.0) {
-            // Converged — compute velocities
-            return Ok(lambert_solve_velocities(
-                r1_vec, r2_vec, r1, r2, y, a_param, mu, tof,
-            ));
-        }
+/// Stumpff functions C(z), S(z), their derivatives, and the quarter-angle
+/// terms used by [`LambertGeometry::y`].
+#[derive(Debug, Clone, Copy)]
+struct StumpffTerms {
+    /// C(z) = (1 − cos√z)/z.
+    c2: f64,
+    /// S(z) = (√z − sin√z)/√z³.
+    c3: f64,
+    /// dC/dz.
+    dc2: f64,
+    /// dS/dz.
+    dc3: f64,
+    /// sin²(√z/4) for z ≥ 0, sinh²(√−z/4) for z < 0.
+    q_sin2: f64,
+    /// cos²(√z/4) for z ≥ 0, cosh²(√−z/4) for z < 0.
+    q_cos2: f64,
+}
 
-        // Derivative dT/dz via finite difference (robust for all z regimes)
-        let h = z.abs() * 1e-7 + 1e-8;
-        let (c2p, c3p) = stumpff(z + h);
-        let yp = r1 + r2 + a_param * ((z + h) * c3p - 1.0) / c2p.sqrt();
-        let dt_dz = if yp > 0.0 {
-            let xp = (yp / c2p).sqrt();
-            let t_zp = (xp * xp * xp * c3p + a_param * yp.sqrt()) / mu.sqrt();
-            (t_zp - t_z) / h
+/// Series coefficients of C(z) = Σ (−z)ᵏ/(2k+2)!, k = 0..9.
+const C2_SERIES: [f64; 10] = [
+    0.5,
+    0.041_666_666_666_666_664,
+    0.001_388_888_888_888_889,
+    2.480_158_730_158_73e-5,
+    2.755_731_922_398_589e-7,
+    2.087_675_698_786_81e-9,
+    1.147_074_559_772_972_5e-11,
+    4.779_477_332_387_385e-14,
+    1.561_920_696_858_622_5e-16,
+    4.110_317_623_312_165e-19,
+];
+
+/// Series coefficients of S(z) = Σ (−z)ᵏ/(2k+3)!, k = 0..9.
+const C3_SERIES: [f64; 10] = [
+    0.166_666_666_666_666_66,
+    0.008_333_333_333_333_333,
+    0.000_198_412_698_412_698_4,
+    2.755_731_922_398_589_3e-6,
+    2.505_210_838_544_172e-8,
+    1.605_904_383_682_161_3e-10,
+    7.647_163_731_819_816e-13,
+    2.811_457_254_345_520_6e-15,
+    8.220_635_246_624_33e-18,
+    1.957_294_106_339_126_3e-20,
+];
+
+/// Series coefficients of dC/dz = Σ −(k+1)(−z)ᵏ/(2k+4)!, k = 0..8.
+const DC2_SERIES: [f64; 9] = [
+    -0.041_666_666_666_666_664,
+    -0.002_777_777_777_777_778,
+    -7.440_476_190_476_191e-5,
+    -1.102_292_768_959_435_5e-6,
+    -1.043_837_849_393_405e-8,
+    -6.882_447_358_637_835e-11,
+    -3.345_634_132_671_169_6e-13,
+    -1.249_536_557_486_898e-15,
+    -3.699_285_860_980_948_5e-18,
+];
+
+/// Series coefficients of dS/dz = Σ −(k+1)(−z)ᵏ/(2k+5)!, k = 0..8.
+const DC3_SERIES: [f64; 9] = [
+    -0.008_333_333_333_333_333,
+    -0.000_396_825_396_825_396_8,
+    -8.267_195_767_195_768e-6,
+    -1.002_084_335_417_668_8e-7,
+    -8.029_521_918_410_807e-10,
+    -4.588_298_239_091_89e-12,
+    -1.968_020_078_041_864_5e-14,
+    -6.576_508_197_299_464e-17,
+    -1.761_564_695_705_213_6e-19,
+];
+
+/// Evaluate the polynomial Σₖ cₖ·wᵏ with coefficients `coeffs` = [c₀, c₁, …] by
+/// Horner's rule.
+#[must_use]
+#[inline]
+fn horner(coeffs: &[f64], w: f64) -> f64 {
+    coeffs.iter().rev().fold(0.0, |acc, &c| acc * w + c)
+}
+
+/// Stumpff functions C(z), S(z) and derivatives, plus quarter-angle terms.
+///
+/// For |z| < 1 the power series are used (truncation error < 10⁻¹⁸, no
+/// cancellation); otherwise the closed forms, written in terms of the
+/// half-angle √|z|/2 so that C(z) keeps full relative precision.
+#[must_use]
+#[inline]
+fn stumpff_terms(z: f64) -> StumpffTerms {
+    let (sq, cq) = if z >= 0.0 {
+        (0.25 * z.sqrt()).sin_cos()
+    } else {
+        let q = 0.25 * (-z).sqrt();
+        (q.sinh(), q.cosh())
+    };
+    let q_sin2 = sq * sq;
+    let q_cos2 = cq * cq;
+
+    if z.abs() < 1.0 {
+        let w = -z;
+        return StumpffTerms {
+            c2: horner(&C2_SERIES, w),
+            c3: horner(&C3_SERIES, w),
+            dc2: horner(&DC2_SERIES, w),
+            dc3: horner(&DC3_SERIES, w),
+            q_sin2,
+            q_cos2,
+        };
+    }
+
+    // s = √|z|, h = s/2; sin h = 2 sin(s/4) cos(s/4), etc.
+    let s = z.abs().sqrt();
+    let (c2, c3) = if z > 0.0 {
+        let sin_h = 2.0 * sq * cq;
+        let cos_h = 1.0 - 2.0 * q_sin2;
+        let sin_s = 2.0 * sin_h * cos_h;
+        (2.0 * sin_h * sin_h / z, (s - sin_s) / (z * s))
+    } else {
+        let sinh_h = 2.0 * sq * cq;
+        let cosh_h = 1.0 + 2.0 * q_sin2;
+        let sinh_s = 2.0 * sinh_h * cosh_h;
+        (2.0 * sinh_h * sinh_h / (-z), (sinh_s - s) / ((-z) * s))
+    };
+    StumpffTerms {
+        c2,
+        c3,
+        dc2: (1.0 - z * c3 - 2.0 * c2) / (2.0 * z),
+        dc3: (c2 - 3.0 * c3) / (2.0 * z),
+        q_sin2,
+        q_cos2,
+    }
+}
+
+/// Transfer geometry for the universal-variable Lambert solver.
+///
+/// θ ∈ (0, π) is the short-way angle between r₁ and r₂; the transfer angle is
+/// Δν = θ (short way) or 2π − θ (long way). Half-angle quantities are stored
+/// so that y(z) can be evaluated without cancellation.
+#[derive(Debug, Clone, Copy)]
+struct LambertGeometry {
+    /// |r₁| (m).
+    r1: f64,
+    /// |r₂| (m).
+    r2: f64,
+    /// `true` if Δν < 180°.
+    short_way: bool,
+    /// cos(θ/2), in (0, 1].
+    cos_half: f64,
+    /// 1 − cos(θ/2) = 2 sin²(θ/4).
+    one_minus_cos_half: f64,
+    /// (√r₁ − √r₂)² (m).
+    radial: f64,
+    /// 2√(r₁ r₂) (m).
+    two_sqrt_r1r2: f64,
+    /// BMW A = sin Δν·√(r₁r₂/(1 − cos Δν)) = ±√(2 r₁ r₂)·cos(θ/2) (m).
+    a: f64,
+}
+
+impl LambertGeometry {
+    /// Build the geometry from |r₁|, |r₂| (m), sin θ and cos θ.
+    #[must_use]
+    fn new(r1: f64, r2: f64, sin_theta: f64, cos_theta: f64, short_way: bool) -> Self {
+        // 1 ± cos θ without cancellation, using (1 − cos θ)(1 + cos θ) = sin²θ.
+        let (one_minus_cos, one_plus_cos) = if cos_theta >= 0.0 {
+            let one_plus = 1.0 + cos_theta;
+            (sin_theta * sin_theta / one_plus, one_plus)
         } else {
-            // y went negative — step is too aggressive, use smaller h
-            let h2 = h * 0.01;
-            let (c2p2, c3p2) = stumpff(z + h2);
-            let yp2 = r1 + r2 + a_param * ((z + h2) * c3p2 - 1.0) / c2p2.sqrt();
-            if yp2 > 0.0 {
-                let xp2 = (yp2 / c2p2).sqrt();
-                let t_zp2 = (xp2 * xp2 * xp2 * c3p2 + a_param * yp2.sqrt()) / mu.sqrt();
-                (t_zp2 - t_z) / h2
-            } else {
-                1.0 // fallback
+            let one_minus = 1.0 - cos_theta;
+            (one_minus, sin_theta * sin_theta / one_minus)
+        };
+        let cos_half = (0.5 * one_plus_cos).sqrt();
+        // 1 − cos(θ/2) = sin²(θ/2)/(1 + cos(θ/2)), sin²(θ/2) = (1 − cos θ)/2
+        let one_minus_cos_half = 0.5 * one_minus_cos / (1.0 + cos_half);
+        let (sqrt_r1, sqrt_r2) = (r1.sqrt(), r2.sqrt());
+        let radial = {
+            let t = (r1 - r2) / (sqrt_r1 + sqrt_r2);
+            t * t
+        };
+        let a_mag = SQRT_2 * sqrt_r1 * sqrt_r2 * cos_half;
+        Self {
+            r1,
+            r2,
+            short_way,
+            cos_half,
+            one_minus_cos_half,
+            radial,
+            two_sqrt_r1r2: 2.0 * sqrt_r1 * sqrt_r2,
+            a: if short_way { a_mag } else { -a_mag },
+        }
+    }
+
+    /// Auxiliary variable y(z) = r₁ + r₂ + A(z·S − 1)/√C (m; Curtis
+    /// Algorithm 5.2), evaluated as (√r₁ − √r₂)² + 2√(r₁r₂)·(1 ∓ cos(θ/2)·
+    /// cos(√z/2)) with the bracket expanded in quarter-angle terms (cosh for
+    /// z < 0), so every term is non-negative except near the short-way
+    /// hyperbolic limit y → 0.
+    #[must_use]
+    #[inline]
+    fn y(&self, z: f64, st: &StumpffTerms) -> f64 {
+        let k = 2.0 * self.cos_half;
+        let core = match (z >= 0.0, self.short_way) {
+            // 1 − cos a·cos b = (1 − cos a) + 2 cos a·sin²(b/2)
+            (true, true) => self.one_minus_cos_half + k * st.q_sin2,
+            // 1 + cos a·cos b = (1 − cos a) + 2 cos a·cos²(b/2)
+            (true, false) => self.one_minus_cos_half + k * st.q_cos2,
+            // 1 − cos a·cosh b = (1 − cos a) − 2 cos a·sinh²(b/2)
+            (false, true) => self.one_minus_cos_half - k * st.q_sin2,
+            // 1 + cos a·cosh b = (1 − cos a) + 2 cos a·cosh²(b/2)
+            (false, false) => self.one_minus_cos_half + k * st.q_cos2,
+        };
+        self.radial + self.two_sqrt_r1r2 * core
+    }
+
+    /// Lower end of the zero-revolution interval: the root of y(z) for the
+    /// short way (where the time of flight → 0), `None` for the long way
+    /// (y > 0 for all z and the time of flight → 0 only as z → −∞).
+    #[must_use]
+    fn z_lower_bound(&self) -> Option<f64> {
+        if !self.short_way {
+            return None;
+        }
+        // y = 0  ⇔  sinh²(√−z/4) = [(1 − cos a) + radial/(2√(r₁r₂))] / (2 cos a)
+        let sinh2 =
+            (self.one_minus_cos_half + self.radial / self.two_sqrt_r1r2) / (2.0 * self.cos_half);
+        let q = sinh2.sqrt().asinh();
+        Some(-16.0 * q * q)
+    }
+}
+
+/// Scaled time of flight F(z) = √μ·t(z) (m^{3/2}) and its derivative dF/dz.
+///
+/// F = x³·S + A·√y with x = √(y/C) (Curtis Algorithm 5.2). F is strictly
+/// increasing on the zero-revolution interval. Returns F = 0 where y(z) ≤ 0
+/// (below the short-way lower bound) and F = +∞ where C(z) vanishes near
+/// z = 4π²; the derivative is NaN in both cases.
+#[must_use]
+#[inline]
+fn lambert_scaled_tof(geom: &LambertGeometry, z: f64) -> (f64, f64) {
+    let st = stumpff_terms(z);
+    let y = geom.y(z, &st);
+    if y.is_nan() || y <= 0.0 {
+        return (0.0, f64::NAN);
+    }
+    if st.c2.is_nan() || st.c2 <= 0.0 {
+        return (f64::INFINITY, f64::NAN);
+    }
+    let x = (y / st.c2).sqrt();
+    let sqrt_y = y.sqrt();
+    let x3 = x * x * x;
+    let f = x3 * st.c3 + geom.a * sqrt_y;
+    // dy/dz = A·√C/4; dx/dz = (y'·C − y·C')/(2·x·C²)
+    let dy = 0.25 * geom.a * st.c2.sqrt();
+    let df = 1.5 * x * st.c3 * (dy * st.c2 - y * st.dc2) / (st.c2 * st.c2)
+        + x3 * st.dc3
+        + 0.5 * geom.a * dy / sqrt_y;
+    (f, df)
+}
+
+/// Solve F(z) = `target` (= √μ·tof) for the zero-revolution universal
+/// variable z.
+///
+/// F increases strictly from 0 to +∞ over (z_min, 4π²), so the root is
+/// unique and can be bracketed: Newton steps are taken while they stay inside
+/// the bracket [lo, hi] and shrink fast enough, otherwise the step is a
+/// bisection (`rtsafe` strategy).
+#[must_use = "returns the universal variable z"]
+fn lambert_solve_z(geom: &LambertGeometry, target: f64) -> Result<f64> {
+    let (f0, df0) = lambert_scaled_tof(geom, 0.0);
+    if (f0 - target).abs() <= LAMBERT_TOL * target {
+        return Ok(0.0);
+    }
+
+    let mut lo;
+    let mut hi = LAMBERT_Z_MAX;
+    let mut z;
+    let (mut f, mut df);
+    if f0 < target {
+        // Elliptic transfer, z ∈ (0, 4π²). Guess z = ΔE² with ΔE = 2π·tof/P
+        // for the circular orbit of radius a_m = (r₁ + r₂)/2, i.e.
+        // z = (√μ·tof)²/a_m³, kept in the lower half of the interval.
+        lo = 0.0;
+        let a_m = 0.5 * (geom.r1 + geom.r2);
+        z = (target / a_m) * (target / a_m) / a_m;
+        if z.is_nan() || z <= 0.0 || z > 0.5 * LAMBERT_Z_MAX {
+            z = 0.5 * LAMBERT_Z_MAX;
+        }
+        (f, df) = lambert_scaled_tof(geom, z);
+    } else {
+        // Hyperbolic transfer, z < 0.
+        hi = 0.0;
+        lo = match geom.z_lower_bound() {
+            Some(bound) => bound,
+            None => {
+                // Long way: F → 0 only as z → −∞; expand until F(lo) < target.
+                let mut bound = -4.0;
+                let mut bracketed = false;
+                for _ in 0..LAMBERT_MAX_EXPANSIONS {
+                    let (f_bound, _) = lambert_scaled_tof(geom, bound);
+                    if f_bound < target {
+                        bracketed = true;
+                        break;
+                    }
+                    hi = bound;
+                    bound *= 4.0;
+                }
+                if !bracketed {
+                    return Err(FalakError::ConvergenceError {
+                        message: "Lambert solver: time of flight too short to bracket the \
+                                  long-way hyperbolic solution"
+                            .into(),
+                        iterations: LAMBERT_MAX_EXPANSIONS,
+                    });
+                }
+                bound
             }
         };
+        z = 0.0;
+        (f, df) = (f0, df0);
+    }
 
-        if dt_dz.abs() < 1e-30 {
+    let mut dx_old = hi - lo;
+    let mut dx = dx_old;
+    for iter in 0..LAMBERT_MAX_ITER {
+        let diff = f - target;
+        if diff.abs() <= LAMBERT_TOL * target {
+            return Ok(z);
+        }
+        if diff < 0.0 {
+            lo = lo.max(z);
+        } else {
+            hi = hi.min(z);
+        }
+
+        // Relative resolution only: for small transfer angles the whole
+        // solution range of z scales like Δν², so no absolute floor.
+        if hi - lo <= 4.0 * f64::EPSILON * lo.abs().max(hi.abs()) {
+            // Bracket collapsed: z is as accurate as f64 allows; the residual
+            // reflects the conditioning of the problem.
+            if diff.abs() <= LAMBERT_TOL_LOOSE * target {
+                return Ok(z);
+            }
             return Err(FalakError::ConvergenceError {
-                message: "Lambert solver: zero derivative".into(),
+                message: format!(
+                    "Lambert solver stalled at z = {z} with relative time-of-flight error \
+                     {:.3e} (ill-conditioned geometry)",
+                    diff / target
+                )
+                .into(),
                 iterations: iter,
             });
         }
 
-        z -= dt / dt_dz;
+        let step = diff / df;
+        let z_newton = z - step;
+        let newton_ok = df > 0.0
+            && step.is_finite()
+            && z_newton > lo
+            && z_newton < hi
+            && (2.0 * step).abs() <= dx_old.abs();
+        dx_old = dx;
+        if newton_ok && step.abs() > 4.0 * f64::EPSILON * z.abs() {
+            dx = step;
+            z = z_newton;
+        } else if newton_ok && diff.abs() <= LAMBERT_TOL_LOOSE * target {
+            // Newton step below the resolution of z: converged as far as f64 allows.
+            return Ok(z_newton);
+        } else {
+            dx = 0.5 * (hi - lo);
+            z = lo + dx;
+        }
+        (f, df) = lambert_scaled_tof(geom, z);
     }
 
     Err(FalakError::ConvergenceError {
-        message: format!("Lambert solver did not converge (z={z})").into(),
+        message: format!("Lambert solver did not converge (z = {z})").into(),
         iterations: LAMBERT_MAX_ITER,
     })
 }
 
-/// Stumpff functions C₂(z) and C₃(z).
-///
-/// C₂(z) = (1 - cos√z)/z     for z > 0
-/// C₃(z) = (√z - sin√z)/√z³  for z > 0
-/// With Taylor series near z = 0 and hyperbolic equivalents for z < 0.
-#[must_use]
-#[inline]
-fn stumpff(z: f64) -> (f64, f64) {
-    if z > 1e-6 {
-        let sz = z.sqrt();
-        let c2 = (1.0 - sz.cos()) / z;
-        let c3 = (sz - sz.sin()) / (z * sz);
-        (c2, c3)
-    } else if z < -1e-6 {
-        let sz = (-z).sqrt();
-        let c2 = (sz.cosh() - 1.0) / (-z);
-        let c3 = (sz.sinh() - sz) / ((-z) * sz);
-        (c2, c3)
-    } else {
-        // Taylor series near z = 0
-        // C2 = 1/2 - z/24 + z²/720 ...
-        // C3 = 1/6 - z/120 + z²/5040 ...
-        let c2 = 1.0 / 2.0 - z / 24.0 + z * z / 720.0;
-        let c3 = 1.0 / 6.0 - z / 120.0 + z * z / 5040.0;
-        (c2, c3)
-    }
-}
-
-/// Initial guess for z based on the transfer geometry.
-fn lambert_initial_z(r1: f64, r2: f64, tof: f64, mu: f64, a_param: f64) -> f64 {
-    // Compute TOF at z=0 (parabolic) to decide direction
-    let (c2_0, c3_0) = stumpff(0.0);
-    let y0 = r1 + r2 + a_param * (0.0 * c3_0 - 1.0) / c2_0.sqrt();
-    if y0 > 0.0 {
-        let x0 = (y0 / c2_0).sqrt();
-        let t0 = (x0 * x0 * x0 * c3_0 + a_param * y0.sqrt()) / mu.sqrt();
-        if t0 > tof {
-            // TOF at z=0 is too long → need hyperbolic (z < 0)
-            // Use bisection to bracket: find z where y > 0 and T < tof
-            let mut z = -0.5;
-            for _ in 0..20 {
-                let (c2, c3) = stumpff(z);
-                let y = r1 + r2 + a_param * (z * c3 - 1.0) / c2.sqrt();
-                if y < 0.0 {
-                    z *= 0.5; // too negative
-                } else {
-                    let xz = (y / c2).sqrt();
-                    let tz = (xz * xz * xz * c3 + a_param * y.sqrt()) / mu.sqrt();
-                    if tz < tof * 0.5 {
-                        z *= 0.5; // overshot
-                    } else {
-                        break;
-                    }
-                }
-                z *= 2.0;
-            }
-            z
-        } else {
-            // TOF at z=0 is too short → need elliptic (z > 0)
-            // Estimate z from target period
-            let period = std::f64::consts::TAU * ((r1 + r2) / 2.0).powi(3).sqrt() / mu.sqrt();
-            let ratio = tof / period.max(1e-10);
-            // z ≈ (2π)² for one orbit; scale by ratio
-            (std::f64::consts::TAU * ratio)
-                .powi(2)
-                .min(4.0 * std::f64::consts::PI * std::f64::consts::PI)
-        }
-    } else {
-        // y0 < 0 means a_param is negative (retrograde/long-way)
-        // Need higher z to make y positive
-        1.0
-    }
-}
-
-/// Compute departure and arrival velocities from the converged Lambert solution.
-#[allow(clippy::too_many_arguments)]
+/// Compute departure and arrival velocities (m/s) from the converged
+/// universal variable z via the Lagrange coefficients (Bate, Mueller &
+/// White ch. 5; Curtis Algorithm 5.2): f = 1 − y/r₁, g = A·√(y/μ), ġ = 1 − y/r₂,
+/// v₁ = (r₂ − f·r₁)/g, v₂ = (ġ·r₂ − r₁)/g.
+#[must_use = "returns the Lambert velocities"]
 fn lambert_solve_velocities(
     r1_vec: [f64; 3],
     r2_vec: [f64; 3],
-    r1: f64,
-    r2: f64,
-    y: f64,
-    _a_param: f64,
+    geom: &LambertGeometry,
+    z: f64,
     mu: f64,
-    _tof: f64,
-) -> LambertSolution {
-    // Lagrange coefficients (BMW eq 5.46)
-    let f = 1.0 - y / r1;
-    let g_dot = 1.0 - y / r2;
-    let g = _a_param * (y / mu).sqrt();
+) -> Result<LambertSolution> {
+    let y = geom.y(z, &stumpff_terms(z));
+    let f = 1.0 - y / geom.r1;
+    let g_dot = 1.0 - y / geom.r2;
+    let g = geom.a * (y / mu).sqrt();
 
-    if g.abs() < 1e-30 {
-        return LambertSolution {
-            v1: [0.0; 3],
-            v2: [0.0; 3],
-        };
+    if !g.is_finite() || g.abs() < f64::MIN_POSITIVE {
+        return Err(FalakError::MathError(
+            format!("Lambert: degenerate Lagrange coefficient g = {g} (y = {y})").into(),
+        ));
     }
 
     let g_inv = 1.0 / g;
@@ -574,16 +999,35 @@ fn lambert_solve_velocities(
         (g_dot * r2_vec[1] - r1_vec[1]) * g_inv,
         (g_dot * r2_vec[2] - r1_vec[2]) * g_inv,
     ];
+    if v1.iter().chain(v2.iter()).any(|c| !c.is_finite()) {
+        return Err(FalakError::MathError(
+            "Lambert: solution velocities are not finite".into(),
+        ));
+    }
 
-    LambertSolution { v1, v2 }
+    Ok(LambertSolution { v1, v2 })
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-fn validate_positive(name: &str, value: f64) -> Result<()> {
+/// Require `value` to be finite ([`FalakError::NonFinite`]) and strictly
+/// positive ([`FalakError::InvalidParameter`]). `context` is "fn: param".
+fn validate_positive(context: &'static str, value: f64) -> Result<()> {
+    require_finite(value, context)?;
     if value <= 0.0 {
         return Err(FalakError::InvalidParameter(
-            format!("{name} must be positive, got {value}").into(),
+            format!("{context} must be positive, got {value}").into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Require an inclination change Δi (rad) to be finite and within [0, π].
+fn validate_inclination_change(context: &'static str, delta_inclination: f64) -> Result<()> {
+    require_finite(delta_inclination, context)?;
+    if !(0.0..=PI).contains(&delta_inclination) {
+        return Err(FalakError::InvalidParameter(
+            format!("{context} must be in [0, π] rad, got {delta_inclination}").into(),
         ));
     }
     Ok(())
@@ -594,8 +1038,79 @@ mod tests {
     use super::*;
 
     const MU_EARTH: f64 = 3.986_004_418e14;
+    const MU_SUN: f64 = 1.327_124_400_18e20;
     const R_LEO: f64 = 6.671e6; // ~300 km altitude
     const R_GEO: f64 = 42_164.0e3;
+
+    fn norm3(v: [f64; 3]) -> f64 {
+        (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+    }
+
+    /// Position at angle `deg` (degrees) in the xy-plane at radius `r` (m).
+    fn planar(r: f64, deg: f64) -> [f64; 3] {
+        let (s, c) = deg.to_radians().sin_cos();
+        [r * c, r * s, 0.0]
+    }
+
+    /// Independent check: integrate r̈ = −μr/|r|³ with classical RK4 from
+    /// (r0, v0) over `tof` seconds and return the final position.
+    fn propagate_rk4(r0: [f64; 3], v0: [f64; 3], tof: f64, mu: f64, steps: u32) -> [f64; 3] {
+        fn deriv(s: [f64; 6], mu: f64) -> [f64; 6] {
+            let d = norm3([s[0], s[1], s[2]]);
+            let k = -mu / (d * d * d);
+            [s[3], s[4], s[5], k * s[0], k * s[1], k * s[2]]
+        }
+        fn axpy(s: [f64; 6], k: [f64; 6], h: f64) -> [f64; 6] {
+            std::array::from_fn(|i| s[i] + h * k[i])
+        }
+        let h = tof / f64::from(steps);
+        let mut s = [r0[0], r0[1], r0[2], v0[0], v0[1], v0[2]];
+        for _ in 0..steps {
+            let k1 = deriv(s, mu);
+            let k2 = deriv(axpy(s, k1, 0.5 * h), mu);
+            let k3 = deriv(axpy(s, k2, 0.5 * h), mu);
+            let k4 = deriv(axpy(s, k3, h), mu);
+            s = std::array::from_fn(|i| {
+                s[i] + h / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
+            });
+        }
+        [s[0], s[1], s[2]]
+    }
+
+    /// Distance (m) between r2 and the RK4-propagated Lambert departure state.
+    fn arrival_miss(r1: [f64; 3], r2: [f64; 3], v1: [f64; 3], tof: f64, mu: f64) -> f64 {
+        let rf = propagate_rk4(r1, v1, tof, mu, 20_000);
+        norm3([rf[0] - r2[0], rf[1] - r2[1], rf[2] - r2[2]])
+    }
+
+    /// Period (s) of the orbit through (r, v), NaN if unbound.
+    fn orbit_period(r: [f64; 3], v: [f64; 3], mu: f64) -> f64 {
+        let a = 1.0 / (2.0 / norm3(r) - norm3(v).powi(2) / mu);
+        if a > 0.0 {
+            TAU * (a * a * a / mu).sqrt()
+        } else {
+            f64::NAN
+        }
+    }
+
+    /// Euler's parabolic time of flight (s) for the short way:
+    /// 6√μ·t = (r₁ + r₂ + c)^{3/2} − (r₁ + r₂ − c)^{3/2}.
+    fn parabolic_tof_short(r1: [f64; 3], r2: [f64; 3], mu: f64) -> f64 {
+        let c = norm3([r2[0] - r1[0], r2[1] - r1[1], r2[2] - r1[2]]);
+        let s = norm3(r1) + norm3(r2);
+        ((s + c).powf(1.5) - (s - c).powf(1.5)) / (6.0 * mu.sqrt())
+    }
+
+    fn assert_vec_close(got: [f64; 3], want: [f64; 3], tol: f64, what: &str) {
+        for i in 0..3 {
+            assert!(
+                (got[i] - want[i]).abs() < tol,
+                "{what}[{i}]: got {:.6} want {:.6} (tol {tol})",
+                got[i],
+                want[i]
+            );
+        }
+    }
 
     // ── Hohmann ──────────────────────────────────────────────────────
 
@@ -642,6 +1157,22 @@ mod tests {
         assert!(hohmann(R_LEO, R_GEO, -1.0).is_err());
     }
 
+    #[test]
+    fn hohmann_rejects_non_finite() {
+        // Regression: NaN/Inf used to return Ok with NaN/Inf fields.
+        for (r1, r2, mu) in [
+            (f64::NAN, R_GEO, MU_EARTH),
+            (f64::INFINITY, R_GEO, MU_EARTH),
+            (R_LEO, f64::INFINITY, MU_EARTH),
+            (R_LEO, R_GEO, f64::NAN),
+        ] {
+            assert!(
+                matches!(hohmann(r1, r2, mu), Err(FalakError::NonFinite { .. })),
+                "hohmann({r1}, {r2}, {mu}) should be NonFinite"
+            );
+        }
+    }
+
     // ── Bi-elliptic ──────────────────────────────────────────────────
 
     #[test]
@@ -664,7 +1195,8 @@ mod tests {
 
     #[test]
     fn bi_elliptic_high_ratio() {
-        // For r2/r1 > 11.94, bi-elliptic beats Hohmann
+        // Ratio 15 lies in the 11.94–15.58 band, where bi-elliptic wins only
+        // for a large enough r_b; r_b = 2·r2 is large enough here.
         let r1 = 7e6;
         let r2 = r1 * 15.0; // ratio = 15
         let r_inter = r2 * 2.0;
@@ -679,10 +1211,33 @@ mod tests {
     }
 
     #[test]
+    fn bi_elliptic_crossover_regions() {
+        // Regression for the doc: the classical thresholds are 11.94 and 15.58.
+        let r1 = 7e6;
+        let wins = |ratio: f64, rb_over_r1: f64| {
+            let r2 = r1 * ratio;
+            let b = bi_elliptic(r1, r2, r1 * rb_over_r1, MU_EARTH).unwrap();
+            b.total_delta_v < hohmann(r1, r2, MU_EARTH).unwrap().total_delta_v
+        };
+        // Below 11.94: Hohmann wins even for a huge r_b.
+        assert!(!wins(11.5, 1e6));
+        // 11.94–15.58: depends on r_b.
+        assert!(!wins(13.0, 13.0 * 1.5));
+        assert!(wins(13.0, 1e4));
+        // Above 15.58: bi-elliptic wins for any r_b > r2.
+        assert!(wins(16.0, 16.0 * 1.01));
+        assert!(wins(16.0, 1e4));
+    }
+
+    #[test]
     fn bi_elliptic_invalid() {
         // r_intermediate must exceed both radii
         assert!(bi_elliptic(R_LEO, R_GEO, R_LEO, MU_EARTH).is_err());
         assert!(bi_elliptic(R_LEO, R_GEO, -1.0, MU_EARTH).is_err());
+        assert!(matches!(
+            bi_elliptic(R_LEO, R_GEO, f64::INFINITY, MU_EARTH),
+            Err(FalakError::NonFinite { .. })
+        ));
     }
 
     // ── Plane change ─────────────────────────────────────────────────
@@ -709,6 +1264,22 @@ mod tests {
         assert!(plane_change(7700.0, -0.1).is_err());
     }
 
+    #[test]
+    fn plane_change_angle_domain() {
+        // Regression: Δi = 3π used to give a negative Δv.
+        assert!(matches!(
+            plane_change(7700.0, 3.0 * PI),
+            Err(FalakError::InvalidParameter(_))
+        ));
+        assert!(matches!(
+            plane_change(7700.0, f64::NAN),
+            Err(FalakError::NonFinite { .. })
+        ));
+        // Δi = π reverses the velocity: Δv = 2v exactly.
+        let pc = plane_change(7700.0, PI).unwrap();
+        assert!((pc.delta_v - 15_400.0).abs() < 1e-9, "Δv = {}", pc.delta_v);
+    }
+
     // ── Phasing ──────────────────────────────────────────────────────
 
     #[test]
@@ -722,12 +1293,46 @@ mod tests {
             t_phase < t_orig,
             "phasing period should be shorter for positive phase advance"
         );
+        // T_phase = T·(1 − 45°/360°) and Δv from vis-viva (independent):
+        // a = 6 403 784.99 m, Δv = 359.8628 m/s.
+        assert!((t_phase - 0.875 * t_orig).abs() < 1e-9 * t_orig);
+        assert!((dv - 359.8628).abs() < 1e-3, "Δv = {dv}");
     }
 
     #[test]
     fn phasing_invalid() {
         assert!(phasing(-1.0, MU_EARTH, 1.0, 1).is_err());
         assert!(phasing(7e6, MU_EARTH, 1.0, 0).is_err());
+    }
+
+    #[test]
+    fn phasing_rejects_unphysical_orbit() {
+        // Regression: φ = 240° at n = 1 needs a = 3365 km < r/2 (Ok(NaN, …)
+        // before); φ = 400° gave a negative period. Bound: n·232.72°.
+        let r = 7e6;
+        for deg in [240.0, 400.0, 233.0] {
+            assert!(
+                matches!(
+                    phasing(r, MU_EARTH, f64::to_radians(deg), 1),
+                    Err(FalakError::InvalidParameter(_))
+                ),
+                "phase {deg}° should be rejected"
+            );
+        }
+        assert!(matches!(
+            phasing(r, MU_EARTH, f64::NAN, 1),
+            Err(FalakError::NonFinite { .. })
+        ));
+        // Just inside the bound the phasing orbit is a real, very eccentric
+        // ellipse: a = 3.5132 Mm, other apsis 2a − r = 26.4 km.
+        let (dv, t) = phasing(r, MU_EARTH, 232.0_f64.to_radians(), 1).unwrap();
+        assert!(dv.is_finite() && t > 0.0);
+        assert!((dv - 6891.885).abs() < 0.01, "Δv = {dv}");
+        // With two phasing orbits the same angle is easy.
+        assert!(phasing(r, MU_EARTH, 240.0_f64.to_radians(), 2).is_ok());
+        // Negative phase (target behind): longer period, always valid.
+        let (_, t_neg) = phasing(r, MU_EARTH, -400.0_f64.to_radians(), 1).unwrap();
+        assert!(t_neg > crate::kepler::orbital_period(r, MU_EARTH).unwrap());
     }
 
     // ── Lambert ─────────────────────────────────────────────────────────
@@ -781,17 +1386,48 @@ mod tests {
 
         let sol = lambert(r1, r2, tof, MU_EARTH, true).unwrap();
 
-        // Departure velocity should be approximately [0, v_circ, 0]
+        // Departure velocity should be [0, v_circ, 0]
         assert!(
-            sol.v1[0].abs() < 100.0,
+            sol.v1[0].abs() < 1e-6,
             "v1_x should be ~0, got {}",
             sol.v1[0]
         );
         assert!(
-            (sol.v1[1] - v_circ).abs() < 100.0,
+            (sol.v1[1] - v_circ).abs() < 1e-6,
             "v1_y should be ~{v_circ}, got {}",
             sol.v1[1]
         );
+    }
+
+    #[test]
+    fn lambert_textbook_examples() {
+        // Curtis, Orbital Mechanics for Engineering Students, Example 5.2
+        // (μ = 398 600 km³/s²): v1 = (−5.9925, 1.9254, 3.2456) km/s,
+        // v2 = (−3.3125, −4.1966, −0.38529) km/s.
+        let mu = 398_600.0e9;
+        let sol = lambert(
+            [5000e3, 10_000e3, 2100e3],
+            [-14_600e3, 2500e3, 7000e3],
+            3600.0,
+            mu,
+            true,
+        )
+        .unwrap();
+        assert_vec_close(sol.v1, [-5992.5, 1925.4, 3245.6], 0.1, "Curtis v1");
+        assert_vec_close(sol.v2, [-3312.5, -4196.6, -385.29], 0.1, "Curtis v2");
+
+        // Vallado, Fundamentals of Astrodynamics, Example 7-5:
+        // v1 = (2.058913, 2.915965, 0) km/s, v2 = (−3.451565, 0.910315, 0) km/s.
+        let sol = lambert(
+            [15_945.34e3, 0.0, 0.0],
+            [12_214.838_99e3, 10_249.467_31e3, 0.0],
+            76.0 * 60.0,
+            mu,
+            true,
+        )
+        .unwrap();
+        assert_vec_close(sol.v1, [2058.913, 2915.965, 0.0], 0.01, "Vallado v1");
+        assert_vec_close(sol.v2, [-3451.565, 910.315, 0.0], 0.01, "Vallado v2");
     }
 
     #[test]
@@ -822,6 +1458,27 @@ mod tests {
     }
 
     #[test]
+    fn lambert_near_180_degrees_is_accurate() {
+        // Regression: Δν from acos(cos Δν) lost ~1e-4 relative accuracy at
+        // Δν = π − 10⁻⁶; the solution was Ok but missed r2 by 37.6 km.
+        let h = hohmann(R_LEO, R_GEO, MU_EARTH).unwrap();
+        let ang = PI - 1e-6;
+        let r1 = [R_LEO, 0.0, 0.0];
+        let r2 = [R_GEO * ang.cos(), R_GEO * ang.sin(), 0.0];
+        let sol = lambert(r1, r2, h.time_of_flight, MU_EARTH, true).unwrap();
+
+        let miss = arrival_miss(r1, r2, sol.v1, h.time_of_flight, MU_EARTH);
+        assert!(miss < 1.0, "near-180° Lambert misses r2 by {miss} m");
+        // Essentially the Hohmann ellipse: departure speed = v_p = 10 157.661 m/s.
+        let v_p = (MU_EARTH * (2.0 / R_LEO - 1.0 / h.transfer_sma)).sqrt();
+        assert!(
+            (norm3(sol.v1) - v_p).abs() < 0.01,
+            "|v1| = {} vs Hohmann v_p = {v_p}",
+            norm3(sol.v1)
+        );
+    }
+
+    #[test]
     fn lambert_invalid_inputs() {
         let r1 = [7e6, 0.0, 0.0];
         let r2 = [0.0, 7e6, 0.0];
@@ -831,8 +1488,28 @@ mod tests {
     }
 
     #[test]
+    fn lambert_rejects_non_finite() {
+        // Regression: NaN inputs surfaced as ConvergenceError.
+        let r1 = [7e6, 0.0, 0.0];
+        let r2 = [0.0, 7e6, 0.0];
+        let cases = [
+            lambert([f64::NAN, 0.0, 0.0], r2, 1000.0, MU_EARTH, true),
+            lambert(r1, [0.0, f64::INFINITY, 0.0], 1000.0, MU_EARTH, true),
+            lambert(r1, r2, f64::NAN, MU_EARTH, true),
+            lambert(r1, r2, f64::INFINITY, MU_EARTH, true),
+            lambert(r1, r2, 1000.0, f64::NAN, true),
+        ];
+        for (i, res) in cases.into_iter().enumerate() {
+            assert!(
+                matches!(res, Err(FalakError::NonFinite { .. })),
+                "case {i}: {res:?}"
+            );
+        }
+    }
+
+    #[test]
     fn lambert_retrograde() {
-        // Long-way transfer (retrograde)
+        // Clockwise transfer from +x to +y: the 270° long way
         let r1 = [7e6, 0.0, 0.0];
         let r2 = [0.0, 7e6, 0.0];
         let period = crate::kepler::orbital_period(7e6, MU_EARTH).unwrap();
@@ -840,33 +1517,42 @@ mod tests {
 
         let sol = lambert(r1, r2, tof, MU_EARTH, false).unwrap();
 
-        // Should produce finite velocities
-        for i in 0..3 {
-            assert!(sol.v1[i].is_finite(), "v1[{i}] is not finite");
-            assert!(sol.v2[i].is_finite(), "v2[{i}] is not finite");
-        }
+        // Exactly the clockwise circular orbit: v1 = (0, −v_circ, 0).
+        let v_circ = (MU_EARTH / 7e6).sqrt();
+        assert_vec_close(sol.v1, [0.0, -v_circ, 0.0], 1e-6, "retrograde v1");
+        assert_vec_close(sol.v2, [v_circ, 0.0, 0.0], 1e-6, "retrograde v2");
+    }
 
-        // Speed should be orbital-magnitude
-        let v1_mag = (sol.v1[0] * sol.v1[0] + sol.v1[1] * sol.v1[1] + sol.v1[2] * sol.v1[2]).sqrt();
-        assert!(
-            v1_mag > 1000.0 && v1_mag < 20000.0,
-            "retrograde v1_mag={v1_mag} should be orbital"
-        );
+    #[test]
+    fn lambert_prograde_means_direction_of_motion() {
+        // Regression for the doc: `prograde` selects h_z > 0, not short way.
+        let r = 7e6;
+        let r1 = [r, 0.0, 0.0];
+        let h_z = |v: [f64; 3]| r1[0] * v[1] - r1[1] * v[0];
+        // r2 at +90° ((r1×r2)_z > 0): prograde = short way, retrograde = long way.
+        let r2 = planar(r, 90.0);
+        let pro = lambert(r1, r2, 1500.0, MU_EARTH, true).unwrap();
+        let retro = lambert(r1, r2, 4500.0, MU_EARTH, false).unwrap();
+        assert!(h_z(pro.v1) > 0.0 && h_z(retro.v1) < 0.0);
+        // r2 at −90° ((r1×r2)_z < 0): prograde is now the 270° long way.
+        let r2 = planar(r, -90.0);
+        let pro = lambert(r1, r2, 4500.0, MU_EARTH, true).unwrap();
+        let retro = lambert(r1, r2, 1500.0, MU_EARTH, false).unwrap();
+        assert!(h_z(pro.v1) > 0.0 && h_z(retro.v1) < 0.0);
+        assert!(arrival_miss(r1, r2, pro.v1, 4500.0, MU_EARTH) < 1e-2);
+        assert!(arrival_miss(r1, r2, retro.v1, 1500.0, MU_EARTH) < 1e-2);
     }
 
     // ── Combined maneuver ─────────────────────────────────────────────
 
     #[test]
     fn combined_maneuver_pure_altitude() {
-        // With zero inclination change, should equal Hohmann delta-v
+        // With zero inclination change, the combined maneuver is a Hohmann transfer.
         let cm = combined_maneuver(R_LEO, R_GEO, 0.0, MU_EARTH).unwrap();
-        // Combined with di=0: dv = |v1 - v2| (single impulse)
-        // This differs from Hohmann (two impulses), so combined < Hohmann is not guaranteed
-        assert!(cm.delta_v > 0.0);
-        assert!(
-            (cm.savings).abs() < cm.separate_delta_v,
-            "savings should be reasonable"
-        );
+        let h = hohmann(R_LEO, R_GEO, MU_EARTH).unwrap();
+        assert!((cm.delta_v - h.total_delta_v).abs() < 1e-9);
+        assert!((cm.separate_delta_v - h.total_delta_v).abs() < 1e-9);
+        assert!(cm.savings.abs() < 1e-9);
     }
 
     #[test]
@@ -877,7 +1563,7 @@ mod tests {
         let cm = combined_maneuver(r, r, di, MU_EARTH).unwrap();
         let pc = plane_change((MU_EARTH / r).sqrt(), di).unwrap();
         assert!(
-            (cm.delta_v - pc.delta_v).abs() < 1.0,
+            (cm.delta_v - pc.delta_v).abs() < 1e-6,
             "combined={:.1} vs plane_change={:.1}",
             cm.delta_v,
             pc.delta_v
@@ -902,9 +1588,55 @@ mod tests {
     }
 
     #[test]
+    fn combined_maneuver_leo_to_geo_reference() {
+        // Regression: the old model used √(v_c1² + v_c2² − 2v_c1v_c2 cos Δi)
+        // (velocities that never coexist). Reference (vis-viva, μ_⊕, Δi = 28.5°):
+        // Δv1 = v_p − v_c1 = 2427.769 m/s, Δv2 = 1830.670 m/s at GEO,
+        // total 4258.439 m/s; Hohmann 3895.336 + 2·v_a·sin(14.25°) = 4686.522 m/s.
+        let cm = combined_maneuver(R_LEO, R_GEO, 28.5_f64.to_radians(), MU_EARTH).unwrap();
+        assert!((cm.delta_v - 4258.439).abs() < 0.01, "Δv = {}", cm.delta_v);
+        assert!(
+            (cm.separate_delta_v - 4686.522).abs() < 0.01,
+            "separate = {}",
+            cm.separate_delta_v
+        );
+        assert!(
+            (cm.savings - 428.082).abs() < 0.01,
+            "savings = {}",
+            cm.savings
+        );
+        assert!((cm.v_initial - (MU_EARTH / R_LEO).sqrt()).abs() < 1e-9);
+        assert!((cm.v_final - (MU_EARTH / R_GEO).sqrt()).abs() < 1e-9);
+
+        // Lowering is the time reverse of raising: same total cost.
+        let down = combined_maneuver(R_GEO, R_LEO, 28.5_f64.to_radians(), MU_EARTH).unwrap();
+        assert!((down.delta_v - cm.delta_v).abs() < 1e-9);
+        assert!((down.savings - cm.savings).abs() < 1e-9);
+    }
+
+    #[test]
+    fn combined_maneuver_savings_non_negative() {
+        for ratio in [0.2, 0.9, 1.0, 1.5, 6.32, 20.0] {
+            for deg in [0.0, 1.0, 10.0, 28.5, 60.0, 90.0, 180.0] {
+                let cm = combined_maneuver(R_LEO, R_LEO * ratio, f64::to_radians(deg), MU_EARTH)
+                    .unwrap();
+                assert!(cm.savings >= 0.0 && cm.delta_v <= cm.separate_delta_v + 1e-9);
+            }
+        }
+    }
+
+    #[test]
     fn combined_maneuver_invalid() {
         assert!(combined_maneuver(-1.0, R_GEO, 0.5, MU_EARTH).is_err());
         assert!(combined_maneuver(R_LEO, R_GEO, -0.1, MU_EARTH).is_err());
+        assert!(matches!(
+            combined_maneuver(R_LEO, R_GEO, 4.0, MU_EARTH),
+            Err(FalakError::InvalidParameter(_))
+        ));
+        assert!(matches!(
+            combined_maneuver(R_LEO, f64::NAN, 0.5, MU_EARTH),
+            Err(FalakError::NonFinite { .. })
+        ));
     }
 
     // ── Lambert ─────────────────────────────────────────────────────────
@@ -925,6 +1657,7 @@ mod tests {
             v1_mag > v_circ * 1.1,
             "short TOF should give higher speed: v1={v1_mag:.0}, v_circ={v_circ:.0}"
         );
+        assert!(arrival_miss(r1, r2, sol.v1, tof, MU_EARTH) < 1e-3);
     }
 
     #[test]
@@ -934,9 +1667,24 @@ mod tests {
         let r2 = [-7e6, 0.0, 0.0]; // exactly opposite
         let result = lambert(r1, r2, 3000.0, MU_EARTH, true);
         assert!(
-            result.is_err(),
-            "180° transfer should be rejected as degenerate"
+            matches!(result, Err(FalakError::InvalidParameter(_))),
+            "180° transfer should be rejected as degenerate: {result:?}"
         );
+    }
+
+    #[test]
+    fn lambert_zero_degrees_rejected() {
+        // Regression: parallel positions gave A = NaN → ConvergenceError.
+        let r1 = [7e6, 0.0, 0.0];
+        for r2 in [[14e6, 0.0, 0.0], [7e6, 0.0, 0.0]] {
+            for prograde in [true, false] {
+                let result = lambert(r1, r2, 3000.0, MU_EARTH, prograde);
+                assert!(
+                    matches!(result, Err(FalakError::InvalidParameter(_))),
+                    "0° transfer should be InvalidParameter: {result:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -959,6 +1707,150 @@ mod tests {
         for i in 0..3 {
             assert!(sol.v1[i].is_finite());
             assert!(sol.v2[i].is_finite());
+        }
+        assert!(arrival_miss(r1, r2, sol.v1, tof, MU_EARTH) < 1e-3);
+    }
+
+    #[test]
+    fn lambert_tof_beyond_mean_period() {
+        // Regression: the initial guess was exactly 4π² when tof ≥ period at
+        // (r1 + r2)/2, so C(z) = 0 and the solver failed. A 0-rev solution
+        // always exists. References: independent bisection solver, confirmed
+        // here by RK4 propagation.
+        let r1 = [1.0e11, 0.0, 0.0];
+        let r2 = [0.0, 1.5e11, 0.0];
+        for (days, v1_ref) in [
+            (279.0, 41_706.031_6),
+            (280.0, 41_725.475_7),
+            (300.0, 42_097.489_4),
+            (400.0, 43_566.217_1),
+        ] {
+            let tof = days * 86_400.0;
+            let sol = lambert(r1, r2, tof, MU_SUN, true).unwrap();
+            assert!(
+                (norm3(sol.v1) - v1_ref).abs() < 1e-3,
+                "{days} d: |v1| = {} vs {v1_ref}",
+                norm3(sol.v1)
+            );
+            let miss = arrival_miss(r1, r2, sol.v1, tof, MU_SUN);
+            assert!(miss < 10.0, "{days} d: miss {miss} m");
+        }
+
+        // Earth, r = 7000 km, 90°, tof = one circular period.
+        let r = 7e6;
+        let p = crate::kepler::orbital_period(r, MU_EARTH).unwrap();
+        let (r1, r2) = ([r, 0.0, 0.0], [0.0, r, 0.0]);
+        let sol = lambert(r1, r2, p, MU_EARTH, true).unwrap();
+        assert_vec_close(sol.v1, [6_276.634_086, 5_034.317_423, 0.0], 1e-3, "v1");
+        assert!(arrival_miss(r1, r2, sol.v1, p, MU_EARTH) < 1e-2);
+    }
+
+    #[test]
+    fn lambert_short_way_hyperbolic() {
+        // Regression: the y < 0 recovery mirrored z's sign and cycled, so
+        // about half of short-way hyperbolic transfers failed to converge.
+        let r = 7e6;
+        let r1 = [r, 0.0, 0.0];
+        let r2 = planar(r, 30.0);
+        let sol = lambert(r1, r2, 169.29, MU_EARTH, true).unwrap();
+        assert_vec_close(sol.v1, [-4_839.328_757, 20_798.463_444, 0.0], 1e-3, "v1");
+
+        // Sweep: tof = ½ × Euler's parabolic time is always hyperbolic.
+        for r2_mag in [r, 2.0 * r] {
+            for deg in (1..18).map(|k| f64::from(k) * 10.0) {
+                let r2 = planar(r2_mag, deg);
+                let tof = 0.5 * parabolic_tof_short(r1, r2, MU_EARTH);
+                let sol = lambert(r1, r2, tof, MU_EARTH, true)
+                    .unwrap_or_else(|e| panic!("Δν = {deg}°, r2 = {r2_mag}: {e}"));
+                let energy = 0.5 * norm3(sol.v1).powi(2) - MU_EARTH / r;
+                assert!(energy > 0.0, "Δν = {deg}°: not hyperbolic");
+                let miss = arrival_miss(r1, r2, sol.v1, tof, MU_EARTH);
+                assert!(miss < 1e-2, "Δν = {deg}°, r2 = {r2_mag}: miss {miss} m");
+            }
+        }
+    }
+
+    #[test]
+    fn lambert_long_way_stays_zero_revolution() {
+        // Regression: unbounded Newton steps jumped past z = 4π² and silently
+        // converged on the 1-revolution branch (z = 99.3, 1.28 revs).
+        let r = 7e6;
+        let r1 = [r, 0.0, 0.0];
+        for (deg, tof, v1_ref) in [
+            (350.0, 5245.665, [-34.359_131, 7_352.244_408, 0.0]),
+            (300.0, 2914.26, [-1_494.607_597, 6_361.891_328, 0.0]),
+        ] {
+            let r2 = planar(r, deg);
+            let sol = lambert(r1, r2, tof, MU_EARTH, true).unwrap();
+            assert_vec_close(sol.v1, v1_ref, 1e-3, "v1");
+            // 0-rev: the transfer takes less than one period of its orbit.
+            let period = orbit_period(r1, sol.v1, MU_EARTH);
+            assert!(tof < period, "Δν = {deg}°: tof {tof} ≥ period {period}");
+            let miss = arrival_miss(r1, r2, sol.v1, tof, MU_EARTH);
+            assert!(miss < 1e-2, "Δν = {deg}°: miss {miss} m");
+        }
+    }
+
+    #[test]
+    fn lambert_near_parabolic() {
+        // Regression: closed-form Stumpff functions lost precision for small
+        // |z|, so near-parabolic transfers could not meet the tolerance.
+        let r = 7e6;
+        let r1 = [r, 0.0, 0.0];
+        let r2 = [0.0, 2.0 * r, 0.0];
+        let tof = 1_749.168_46;
+        let sol = lambert(r1, r2, tof, MU_EARTH, true).unwrap();
+        // Near-parabolic: departure speed ≈ escape speed √(2μ/r) = 10 671.731 m/s.
+        let v_esc = (2.0 * MU_EARTH / r).sqrt();
+        assert!(
+            (norm3(sol.v1) - v_esc).abs() < 0.01,
+            "|v1| = {}",
+            norm3(sol.v1)
+        );
+        assert_vec_close(sol.v1, [-0.004_003, 10_671.734_908, 0.0], 1e-3, "v1");
+
+        // tof = t_parabolic·(1 + δ): elliptic for δ > 0, hyperbolic for δ < 0.
+        let t_par = parabolic_tof_short(r1, r2, MU_EARTH);
+        for delta in [1e-2, 1e-4, 1e-6, 1e-8, 1e-10, 0.0] {
+            for sign in [1.0, -1.0] {
+                let tof = t_par * (1.0 + sign * delta);
+                let sol = lambert(r1, r2, tof, MU_EARTH, true)
+                    .unwrap_or_else(|e| panic!("δ = {}: {e}", sign * delta));
+                let miss = arrival_miss(r1, r2, sol.v1, tof, MU_EARTH);
+                assert!(miss < 1e-2, "δ = {}: miss {miss} m", sign * delta);
+                if delta >= 1e-4 {
+                    let energy = 0.5 * norm3(sol.v1).powi(2) - MU_EARTH / r;
+                    assert_eq!(energy < 0.0, sign > 0.0, "δ = {}", sign * delta);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lambert_small_transfer_angles() {
+        // Half-angle evaluation of y(z) keeps Δν near 0° and 360° accurate.
+        let r = 7e6;
+        let p = crate::kepler::orbital_period(r, MU_EARTH).unwrap();
+        let r1 = [r, 0.0, 0.0];
+        // Down to 10⁻⁷ rad, where the short-way solution is z ≈ 7·10⁻¹⁵. The
+        // long way approaches z = 4π², where the attainable accuracy is set
+        // by the resolution of z (≈ 0.5 m along a 44 000 km arc at 10⁻⁷ rad).
+        for (deg, long_tol) in [
+            (1.0, 1e-3),
+            (0.01, 1e-2),
+            (1e-4, 0.1),
+            (1e-7_f64.to_degrees(), 1.0),
+        ] {
+            let r2 = planar(r, deg);
+            // Long way (almost a full revolution) in one circular period.
+            let sol = lambert(r1, r2, p, MU_EARTH, false).unwrap();
+            let miss = arrival_miss(r1, r2, sol.v1, p, MU_EARTH);
+            assert!(miss < long_tol, "Δν = 360° − {deg}°: miss {miss} m");
+            // Short way in 90 % of the time a circular orbit needs.
+            let tof = 0.9 * p * deg / 360.0;
+            let sol = lambert(r1, r2, tof, MU_EARTH, true).unwrap();
+            let miss = arrival_miss(r1, r2, sol.v1, tof, MU_EARTH);
+            assert!(miss < 1e-3, "Δν = {deg}°: miss {miss} m");
         }
     }
 }

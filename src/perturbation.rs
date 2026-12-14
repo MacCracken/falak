@@ -67,13 +67,24 @@ pub fn j2_acceleration(position: [f64; 3], mu: f64, j2: f64, r_body: f64) -> [f6
 
 /// Compute secular J2 drift rates for RAAN and argument of periapsis.
 ///
+/// # Arguments
+///
+/// * `semi_major_axis` — Semi-major axis (m)
+/// * `eccentricity` — Eccentricity, in [0, 1)
+/// * `inclination` — Inclination (radians)
+/// * `mu` — Central body gravitational parameter (m³/s²)
+/// * `j2` — J2 zonal harmonic coefficient (dimensionless)
+/// * `r_body` — Central body equatorial radius (m)
+///
 /// # Returns
 ///
 /// `(d_raan_dt, d_omega_dt)` in rad/s.
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if inputs are non-positive.
+/// Returns [`FalakError::InvalidParameter`] if `semi_major_axis` or `mu` is
+/// not positive or `eccentricity` is outside [0, 1), or
+/// [`FalakError::NonFinite`] if any input is NaN or infinite.
 #[must_use = "returns (RAAN rate, arg periapsis rate)"]
 #[instrument(level = "trace")]
 pub fn j2_secular_rates(
@@ -84,6 +95,15 @@ pub fn j2_secular_rates(
     j2: f64,
     r_body: f64,
 ) -> Result<(f64, f64)> {
+    crate::error::require_all_finite(
+        &[semi_major_axis, eccentricity, inclination, mu, j2, r_body],
+        "j2_secular_rates",
+    )?;
+    if !(0.0..1.0).contains(&eccentricity) {
+        return Err(FalakError::InvalidParameter(
+            format!("eccentricity must be in [0, 1), got {eccentricity}").into(),
+        ));
+    }
     if semi_major_axis <= 0.0 {
         return Err(FalakError::InvalidParameter(
             format!("semi-major axis must be positive, got {semi_major_axis}").into(),
@@ -125,6 +145,18 @@ pub fn j2_secular_rates(
 ///
 /// J3 is the "pear-shaped" asymmetry — smaller than J2 but causes
 /// eccentricity perturbations in near-polar orbits.
+///
+/// # Arguments
+///
+/// * `position` — Satellite position `[x, y, z]` in the body-fixed-axis
+///   inertial frame (ECI, metres; z along the spin axis)
+/// * `mu` — Central body gravitational parameter (m³/s²)
+/// * `j3` — J3 zonal harmonic coefficient (dimensionless, −2.53e-6 for Earth)
+/// * `r_body` — Central body equatorial radius (metres)
+///
+/// # Returns
+///
+/// Perturbation acceleration `[ax, ay, az]` in m/s².
 #[must_use]
 #[inline]
 pub fn j3_acceleration(position: [f64; 3], mu: f64, j3: f64, r_body: f64) -> [f64; 3] {
@@ -201,9 +233,26 @@ impl AtmosphereParams {
 
 /// Compute atmospheric drag acceleration.
 ///
-/// Uses an exponential atmosphere model. Drag opposes the velocity vector.
+/// Uses an exponential atmosphere model, ρ = ρ₀ exp(−(h − h₀)/H). Drag
+/// opposes the velocity relative to the atmosphere:
 ///
-/// a_drag = −0.5 × ρ × Cd × (A/m) × v² × v̂
+/// a_drag = −0.5 × ρ × Cd × (A/m) × |v_rel| × v_rel
+///
+/// # Arguments
+///
+/// * `position` — Satellite position `[x, y, z]` (metres, ECI)
+/// * `velocity` — Satellite velocity **relative to the atmosphere** (m/s).
+///   The atmosphere co-rotates with the body, so from an ECI state pass
+///   v_rel = v − ω × r, with ω = (0, 0,
+///   [`EARTH_ROTATION_RATE`](crate::ephemeris::EARTH_ROTATION_RATE)) for
+///   Earth. Passing the inertial velocity overestimates drag by up to ~14%
+///   in LEO (Vallado eq. 8-29; Montenbruck & Gill eq. 3.97).
+/// * `params` — Atmosphere model and spacecraft ballistic parameters
+///
+/// # Returns
+///
+/// Drag acceleration `[ax, ay, az]` in m/s². Zero below the surface or for a
+/// non-positive scale height.
 #[must_use]
 #[inline]
 pub fn drag_acceleration(
@@ -518,5 +567,14 @@ mod tests {
     fn third_body_zero() {
         let acc = third_body_acceleration([7e6, 0.0, 0.0], [0.0, 0.0, 0.0], 1e10);
         assert_eq!(acc, [0.0, 0.0, 0.0]);
+    }
+
+    /// Regression: e < 0 and NaN e were accepted (Ok(NaN) for NaN).
+    #[test]
+    fn j2_secular_rates_validate_eccentricity() {
+        assert!(j2_secular_rates(7e6, -0.1, 0.9, 3.986e14, J2_EARTH, R_EARTH).is_err());
+        assert!(j2_secular_rates(7e6, f64::NAN, 0.9, 3.986e14, J2_EARTH, R_EARTH).is_err());
+        assert!(j2_secular_rates(7e6, 1.0, 0.9, 3.986e14, J2_EARTH, R_EARTH).is_err());
+        assert!(j2_secular_rates(f64::INFINITY, 0.1, 0.9, 3.986e14, J2_EARTH, R_EARTH).is_err());
     }
 }

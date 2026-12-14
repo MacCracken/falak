@@ -6,12 +6,6 @@
 
 ```
                     ┌─────────────────────────────────────────┐
-                    │           hisab (math foundation)        │
-                    │  Linear algebra, geometry, calculus,      │
-                    │  spatial structures                       │
-                    └──────────────────┬──────────────────────┘
-                                       │
-                    ┌──────────────────┴──────────────────────┐
                     │              falak                        │
                     │    orbital mechanics & celestial dynamics │
                     ├─────────────────────────────────────────┤
@@ -170,7 +164,7 @@ Orbit propagation -- analytic two-body, numerical Cowell/Encke, Brouwer mean ele
 | | `encke()` | Encke's method -- propagate deviation from reference orbit |
 | | `two_body()` | Multi-step two-body numerical propagation |
 | | `MeanElements` | Brouwer mean orbital elements |
-| | `osculating_to_mean()`, `propagate_mean_elements()` | Brouwer theory conversions |
+| | `osculating_to_mean()`, `propagate_mean_elements()` | Brouwer–Lyddane short-period removal (J2), secular J2 propagation |
 | | `PerturbationFn` | Trait alias for perturbation acceleration callbacks |
 
 ### `cr3bp` (always available)
@@ -253,11 +247,13 @@ integration::soorat ──► OrbitPath, GroundTrack, TransferTrajectory (soorat
 
 ## Error Handling
 
-Every public fallible function returns `Result<T, FalakError>`. Three-layer validation:
+Every public fallible function returns `Result<T, FalakError>`. Validation:
 
-1. **Input**: `require_finite()` -- rejects NaN/Inf at API boundaries before any computation
-2. **Domain**: Physics boundary checks with `tracing::warn!` (negative eccentricity, non-positive semi-major axis, invalid mass ratio, convergence failure)
-3. **Output**: `ensure_finite()` -- catches overflow and 0/0 in computed results
+1. **Input**: `require_finite()` / `require_all_finite()` / `require_finite_vec3()` -- reject NaN/Inf at API boundaries before any computation (`NonFinite`). Wired into the fallible entry points in 1.0.1; before that the helpers existed but were unused and NaN passed `x <= 0.0`-style checks.
+2. **Domain**: physics boundary checks (negative eccentricity, non-positive semi-major axis, invalid mass ratio, open-orbit true anomaly beyond the asymptotes, ...) return `InvalidParameter`; iterative solvers return `ConvergenceError`.
+3. **Output**: `ensure_finite()` is available for guarding computed results.
+
+Infallible functions (plain `f64` / `[f64; 3]` returns) do not validate; non-finite inputs propagate as NaN.
 
 `FalakError` variants:
 - `InvalidParameter` -- out-of-range inputs
@@ -302,11 +298,11 @@ All angular values in radians, distances in metres, times in seconds.
 |---------|---------|------------|-------------|
 | `soorat-compat` | no | -- | Soorat visualization types (OrbitPath, GroundTrack, etc.) |
 | `logging` | no | `dep:tracing-subscriber` | Structured tracing subscriber with `FALAK_LOG` env filter |
-| `physics` | no | `dep:impetus` | Impetus physics engine integration |
+| `physics` | no | -- | Reserved for a future impetus integration; enables nothing today |
 
 ## Consumers
 
 - **kiran** -- game engine: orbital mechanics for space simulations, mission planning UI
 - **joshua** -- simulation: celestial body dynamics, multi-body evolution, mission analysis
 - **soorat** -- visual engine: consumes `integration::soorat` types for orbit/ground-track rendering
-- **impetus** -- physics engine: force/torque integration via bridge functions (optional `physics` feature)
+- **impetus** -- physics engine: gravity force/energy values via the always-on `bridge` functions

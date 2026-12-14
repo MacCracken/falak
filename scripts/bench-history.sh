@@ -11,6 +11,10 @@ SAMPLES="${BENCH_SAMPLES:-100}"
 CSV="bench-history.csv"
 MD="BENCHMARKS.md"
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+# Mark runs on uncommitted code so they are not confused with HEAD's numbers.
+if [ "$COMMIT" != "unknown" ] && ! git diff --quiet HEAD -- 2>/dev/null; then
+    COMMIT="$COMMIT-dirty"
+fi
 BRANCH=$(git branch --show-current 2>/dev/null || echo "unknown")
 TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
@@ -24,12 +28,14 @@ fi
 
 # Parse criterion output
 # Format: "benchmark_name   time:   [low mid high]"
+# Or wrapped: "benchmark_name\n                        time:   [low mid high]"
 parse_benchmarks() {
     local current_name=""
     while IFS= read -r line; do
         # Line with "Benchmarking <name>" — capture name
         if echo "$line" | grep -qP '^Benchmarking [a-zA-Z]' && ! echo "$line" | grep -q "Warming\|Collecting\|Analyzing"; then
-            current_name=$(echo "$line" | sed 's/^Benchmarking //' | xargs)
+            # Commas would split the CSV row, so map them to semicolons.
+            current_name=$(echo "$line" | sed 's/^Benchmarking //' | xargs | tr ',' ';')
         fi
 
         # Line with "time:" — extract mid value
@@ -38,15 +44,18 @@ parse_benchmarks() {
             local mid=$(echo "$bracket" | awk '{print $3}')
             local unit=$(echo "$bracket" | awk '{print $4}')
 
-            # Normalize to nanoseconds
-            local ns="$mid"
+            # Normalize to nanoseconds (awk is POSIX; bc is often not installed)
+            local scale
             case "$unit" in
-                ps)  ns=$(echo "$mid * 0.001" | bc -l 2>/dev/null || echo "$mid") ;;
-                ns)  ns="$mid" ;;
-                "µs"|us) ns=$(echo "$mid * 1000" | bc -l 2>/dev/null || echo "$mid") ;;
-                ms)  ns=$(echo "$mid * 1000000" | bc -l 2>/dev/null || echo "$mid") ;;
-                s)   ns=$(echo "$mid * 1000000000" | bc -l 2>/dev/null || echo "$mid") ;;
+                ps) scale=0.001 ;;
+                ns) scale=1 ;;
+                "µs"|us) scale=1000 ;;
+                ms) scale=1000000 ;;
+                s)  scale=1000000000 ;;
+                *)  scale=1 ;;
             esac
+            local ns
+            ns=$(awk -v m="$mid" -v s="$scale" 'BEGIN { printf "%.6g", m * s }')
 
             if [ -n "$current_name" ] && [ -n "$ns" ]; then
                 echo "$TIMESTAMP,$COMMIT,$BRANCH,$current_name,$ns,$unit"
@@ -74,26 +83,19 @@ fi
     echo ""
     echo "> Last run: $TIMESTAMP | Commit: \`$COMMIT\` | Branch: \`$BRANCH\` | Samples: $SAMPLES"
     echo ""
-    echo "| Benchmark | Time | Unit |"
-    echo "|-----------|------|------|"
+    echo "| Benchmark | Time | ns |"
+    echo "|-----------|-----:|---:|"
 
     if [ -n "$NEW_ROWS" ]; then
         echo "$NEW_ROWS" | while IFS=, read -r ts co br name time_ns unit; do
             # Human-readable display
-            if command -v bc &>/dev/null && [ "$time_ns" != "" ]; then
-                if [ "$(echo "$time_ns < 1000" | bc -l 2>/dev/null)" = "1" ]; then
-                    display=$(printf "%.1f ns" "$time_ns")
-                elif [ "$(echo "$time_ns < 1000000" | bc -l 2>/dev/null)" = "1" ]; then
-                    display=$(printf "%.1f µs" "$(echo "$time_ns / 1000" | bc -l)")
-                elif [ "$(echo "$time_ns < 1000000000" | bc -l 2>/dev/null)" = "1" ]; then
-                    display=$(printf "%.1f ms" "$(echo "$time_ns / 1000000" | bc -l)")
-                else
-                    display=$(printf "%.2f s" "$(echo "$time_ns / 1000000000" | bc -l)")
-                fi
-            else
-                display="$time_ns ns"
-            fi
-            echo "| \`$name\` | $display | $unit |"
+            display=$(awk -v t="$time_ns" 'BEGIN {
+                if (t < 1e3)      printf "%.1f ns", t
+                else if (t < 1e6) printf "%.1f µs", t / 1e3
+                else if (t < 1e9) printf "%.1f ms", t / 1e6
+                else              printf "%.2f s",  t / 1e9
+            }')
+            echo "| \`$name\` | $display | $time_ns |"
         done
     fi
 } > "$MD"

@@ -47,19 +47,29 @@ fn main() -> Result<(), falak::FalakError> {
 
     // Sunrise/sunset in London (51.5 N, 0.0 W) on 2025-06-21
     let jd_day = calendar_to_jd(2025, 6, 21.0)?;
-    let sun = planetary_position(Planet::Earth, jd_day);
-    let sun_lon = sun.longitude + std::f64::consts::PI; // geocentric
-    // Approximate Sun RA/Dec (ecliptic lon -> equatorial, obliquity 23.44 deg)
-    let obliq = 23.44_f64.to_radians();
-    let ra = (sun_lon.sin() * obliq.cos()).atan2(sun_lon.cos());
-    let dec = (obliq.sin() * sun_lon.sin()).asin();
     let lat = 51.5_f64.to_radians();
     let lon = 0.0_f64.to_radians();
-    let h0 = (-0.8333_f64).to_radians(); // standard refraction
-    let rts = rise_transit_set(jd_day, ra, dec, lat, lon, h0)?;
+    let h0 = (-0.8333_f64).to_radians(); // refraction + solar semi-diameter
+
+    // rise_transit_set treats RA/Dec as fixed, so evaluate the Sun at 0h,
+    // then refine each event once with the Sun's position at that time.
+    let first = {
+        let (ra, dec) = sun_ra_dec(jd_day);
+        rise_transit_set(jd_day, ra, dec, lat, lon, h0)?
+    };
+    let refine = |approx: Option<f64>, pick: fn(&ephemeris::RiseTransitSet) -> Option<f64>| {
+        approx.and_then(|t| {
+            let (ra, dec) = sun_ra_dec(t);
+            rise_transit_set(jd_day, ra, dec, lat, lon, h0)
+                .ok()
+                .and_then(|r| pick(&r))
+        })
+    };
+    let rise = refine(first.rise, |r| r.rise);
+    let set = refine(first.set, |r| r.set);
 
     println!("\n=== Sun Rise/Set — London, 2025-06-21 ===");
-    if let Some(rise_jd) = rts.rise {
+    if let Some(rise_jd) = rise {
         let (_, _, d) = ephemeris::jd_to_calendar(rise_jd);
         println!(
             "Sunrise:  ~{:02.0}:{:02.0} UT",
@@ -67,7 +77,7 @@ fn main() -> Result<(), falak::FalakError> {
             ((d.fract() * 24.0).fract() * 60.0).floor()
         );
     }
-    if let Some(set_jd) = rts.set {
+    if let Some(set_jd) = set {
         let (_, _, d) = ephemeris::jd_to_calendar(set_jd);
         println!(
             "Sunset:   ~{:02.0}:{:02.0} UT",
@@ -77,4 +87,15 @@ fn main() -> Result<(), falak::FalakError> {
     }
 
     Ok(())
+}
+
+/// Approximate geocentric apparent Sun RA/Dec (radians) from the simplified
+/// Earth ephemeris (obliquity 23.44°).
+fn sun_ra_dec(jd: f64) -> (f64, f64) {
+    let earth = planetary_position(Planet::Earth, jd);
+    let sun_lon = earth.longitude + std::f64::consts::PI; // geocentric
+    let obliq = 23.44_f64.to_radians();
+    let ra = (sun_lon.sin() * obliq.cos()).atan2(sun_lon.cos());
+    let dec = (obliq.sin() * sun_lon.sin()).asin();
+    (ra, dec)
 }

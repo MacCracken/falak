@@ -11,9 +11,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct OrbitPath {
-    /// Points along the orbit `[x, y, z]` in metres (or km, consumer-defined).
+    /// Points along the orbit `[x, y, z]`, in the length unit of the
+    /// elements' semi-major axis (metres when μ is in m³/s²).
     pub points: Vec<[f64; 3]>,
-    /// Velocity magnitude at each point (for color mapping).
+    /// Speed at each point (m/s with metres and m³/s²; for color mapping).
     pub speeds: Vec<f64>,
     /// Orbital period (seconds).
     pub period: f64,
@@ -26,12 +27,17 @@ pub struct OrbitPath {
 impl OrbitPath {
     /// Generate orbit path from orbital elements and gravitational parameter.
     ///
+    /// Points are in the perifocal frame (periapsis along +x). Closed
+    /// (elliptical, e < 1) orbits only: the path samples true anomaly over a
+    /// full revolution.
+    ///
     /// `mu`: gravitational parameter (m³/s²).
     /// `num_points`: number of points around the orbit.
     ///
     /// # Errors
     ///
-    /// Returns [`crate::FalakError::InvalidParameter`] if orbital parameters or μ are invalid.
+    /// Returns [`crate::FalakError::InvalidParameter`] if the orbit is not
+    /// elliptical or μ is invalid.
     #[must_use = "returns the computed orbit path"]
     pub fn from_elements(
         elements: &crate::orbit::OrbitalElements,
@@ -40,6 +46,7 @@ impl OrbitPath {
     ) -> crate::error::Result<Self> {
         let a = elements.semi_major_axis;
         let e = elements.eccentricity;
+        require_elliptical(e)?;
         let period = crate::kepler::orbital_period(a, mu)?;
 
         let mut points = Vec::with_capacity(num_points);
@@ -73,11 +80,13 @@ impl OrbitPath {
     /// Generate orbit path in the ECI frame from orbital elements.
     ///
     /// Unlike [`from_elements`](Self::from_elements), this applies the full
-    /// perifocal → ECI rotation using RAAN, inclination, and argument of periapsis.
+    /// perifocal → ECI rotation using RAAN, inclination, and argument of
+    /// periapsis. Closed (elliptical, e < 1) orbits only.
     ///
     /// # Errors
     ///
-    /// Returns [`crate::FalakError::InvalidParameter`] if orbital parameters or μ are invalid.
+    /// Returns [`crate::FalakError::InvalidParameter`] if the orbit is not
+    /// elliptical or μ is invalid.
     #[must_use = "returns the computed orbit path"]
     pub fn from_elements_eci(
         elements: &crate::orbit::OrbitalElements,
@@ -86,6 +95,7 @@ impl OrbitPath {
     ) -> crate::error::Result<Self> {
         let a = elements.semi_major_axis;
         let e = elements.eccentricity;
+        require_elliptical(e)?;
         let period = crate::kepler::orbital_period(a, mu)?;
 
         let mut points = Vec::with_capacity(num_points);
@@ -118,6 +128,17 @@ impl OrbitPath {
             semi_major_axis: a,
             eccentricity: e,
         })
+    }
+}
+
+/// Orbit paths sample a full revolution, which only closed orbits have.
+fn require_elliptical(eccentricity: f64) -> crate::error::Result<()> {
+    if eccentricity < 1.0 {
+        Ok(())
+    } else {
+        Err(crate::FalakError::InvalidParameter(
+            format!("orbit path needs an elliptical orbit (e < 1), got e = {eccentricity}").into(),
+        ))
     }
 }
 
@@ -161,29 +182,40 @@ pub struct TransferTrajectory {
     pub transfer_time: f64,
 }
 
-/// Compute delta-v magnitude between a circular orbit velocity and a transfer velocity.
+/// Compute delta-v magnitude (m/s) between a circular orbit velocity and a
+/// transfer velocity at the same point.
 ///
-/// The circular orbit velocity vector is perpendicular to the position vector
-/// in the orbital plane, with magnitude sqrt(mu/r).
+/// The circular orbit lies in the transfer plane and moves in the same sense:
+/// its velocity is √(μ/r) along ĥ × r̂, with h = r × v_transfer.
+#[must_use]
 fn circular_departure_dv(pos: [f64; 3], r: f64, v_transfer: &[f64; 3], mu: f64) -> f64 {
     let v_circ_mag = (mu / r).sqrt();
-    // Circular velocity direction: perpendicular to r in the transfer plane.
-    // Use cross(z_hat, r_hat) as the tangent direction (prograde).
-    // For general 3D: v_circ = v_circ_mag * cross([0,0,1], r_hat) / |cross|
     let r_hat = [pos[0] / r, pos[1] / r, pos[2] / r];
-    let cross = [-r_hat[1], r_hat[0], 0.0]; // cross([0,0,1], r_hat)
-    let cross_mag = (cross[0] * cross[0] + cross[1] * cross[1]).sqrt();
+    // Transfer-plane normal h = r × v
+    let h = [
+        pos[1] * v_transfer[2] - pos[2] * v_transfer[1],
+        pos[2] * v_transfer[0] - pos[0] * v_transfer[2],
+        pos[0] * v_transfer[1] - pos[1] * v_transfer[0],
+    ];
+    let h_mag = (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).sqrt();
+    let v_mag = (v_transfer[0].powi(2) + v_transfer[1].powi(2) + v_transfer[2].powi(2)).sqrt();
 
-    if cross_mag < 1e-15 {
-        // Position along z-axis — degenerate, fall back to speed difference
-        let v_mag = (v_transfer[0].powi(2) + v_transfer[1].powi(2) + v_transfer[2].powi(2)).sqrt();
+    if h_mag.is_nan() || h_mag <= 1e-12 * r * v_mag {
+        // Purely radial transfer velocity: the plane is undefined, so fall
+        // back to the speed difference (the smallest possible Δv).
         return (v_mag - v_circ_mag).abs();
     }
 
+    // Tangent direction ĥ × r̂ (prograde along the transfer's motion)
+    let tangent = [
+        (h[1] * r_hat[2] - h[2] * r_hat[1]) / h_mag,
+        (h[2] * r_hat[0] - h[0] * r_hat[2]) / h_mag,
+        (h[0] * r_hat[1] - h[1] * r_hat[0]) / h_mag,
+    ];
     let v_circ = [
-        v_circ_mag * cross[0] / cross_mag,
-        v_circ_mag * cross[1] / cross_mag,
-        0.0,
+        v_circ_mag * tangent[0],
+        v_circ_mag * tangent[1],
+        v_circ_mag * tangent[2],
     ];
 
     ((v_transfer[0] - v_circ[0]).powi(2)
@@ -266,7 +298,8 @@ pub struct GroundTrack {
     pub points: Vec<[f64; 2]>,
     /// Altitude at each point (km).
     pub altitudes: Vec<f64>,
-    /// Orbit number at each point (for color coding successive orbits).
+    /// Orbit number at each point, counting from 0 (for color coding
+    /// successive orbits).
     pub orbit_numbers: Vec<u32>,
 }
 
@@ -309,7 +342,8 @@ impl GroundTrack {
 
         for i in 0..total_points {
             let t = dt * i as f64;
-            let orbit_num = (t / period) as u32;
+            // Integer division: t / period rounds down at orbit boundaries.
+            let orbit_num = (i / points_per_orbit.max(1)) as u32;
 
             // Propagate orbit to time t
             let prop = crate::propagate::kepler(elements, mu, t)?;
@@ -494,5 +528,55 @@ mod tests {
             dist_to_r2 < 10_000.0, // within 10 km
             "last point should be near r2, dist={dist_to_r2:.0} m"
         );
+    }
+
+    /// Regression: the circular-orbit velocity was hard-coded as equatorial
+    /// and prograde, so inclined, polar and retrograde transfers got the
+    /// wrong Δv. At periapsis of a 7000 × 14000 km transfer ellipse the
+    /// departure burn is v_p − v_circ = 1167.4 m/s whatever the orientation.
+    #[test]
+    fn departure_dv_is_orientation_independent() {
+        let mu = 3.986_004_418e14;
+        let (rp, ra) = (7_000e3_f64, 14_000e3_f64);
+        let v_p = (2.0 * mu * ra / (rp * (rp + ra))).sqrt();
+        let expected = v_p - (mu / rp).sqrt();
+        assert!((expected - 1167.4).abs() < 0.1);
+
+        let rot_x = |v: [f64; 3], ang: f64| {
+            let (s, c) = ang.sin_cos();
+            [v[0], c * v[1] - s * v[2], s * v[1] + c * v[2]]
+        };
+        let pos = [rp, 0.0, 0.0];
+        let vel = [0.0, v_p, 0.0];
+        for ang in [0.0, 51.6_f64.to_radians(), std::f64::consts::FRAC_PI_2, 2.5] {
+            for sense in [1.0, -1.0] {
+                let p = rot_x(pos, ang);
+                let v = rot_x([vel[0] * sense, vel[1] * sense, vel[2] * sense], ang);
+                let dv = circular_departure_dv(p, rp, &v, mu);
+                assert!(
+                    (dv - expected).abs() < 1e-6,
+                    "angle {ang}, sense {sense}: {dv} vs {expected}"
+                );
+            }
+        }
+    }
+
+    /// Regression: `(t / period) as u32` rounded t/period = 0.999… down at
+    /// orbit boundaries.
+    #[test]
+    fn ground_track_orbit_numbers_at_boundaries() {
+        let el = crate::orbit::OrbitalElements::new(6_600e3, 0.001, 0.9, 0.0, 0.0, 0.0).unwrap();
+        let gt = GroundTrack::from_elements(&el, 3.986_004_418e14, 2_451_545.0, 5, 18).unwrap();
+        for (i, &n) in gt.orbit_numbers.iter().enumerate() {
+            assert_eq!(n as usize, i / 18, "point {i}");
+        }
+    }
+
+    #[test]
+    fn orbit_path_rejects_open_orbits() {
+        let para = crate::orbit::OrbitalElements::new(14_000e3, 1.0, 0.0, 0.0, 0.0, 0.0).unwrap();
+        assert!(OrbitPath::from_elements(&para, 3.986e14, 16).is_err());
+        let hyp = crate::orbit::OrbitalElements::new(-14_000e3, 1.5, 0.0, 0.0, 0.0, 0.0).unwrap();
+        assert!(OrbitPath::from_elements_eci(&hyp, 3.986e14, 16).is_err());
     }
 }

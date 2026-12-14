@@ -7,16 +7,15 @@
 //!
 //! # Architecture
 //!
-//! Falak provides the mechanics of orbits for the AGNOS science stack.
-//! Built on [hisab](https://crates.io/crates/hisab) for math foundations,
-//! with optional [impetus](https://crates.io/crates/impetus) integration for
-//! physics coupling.
+//! Falak provides the mechanics of orbits for the AGNOS science stack. It is
+//! self-contained (plain `f64` and `[f64; 3]` math, no linear-algebra
+//! dependency) and couples to other AGNOS crates such as tara, impetus and
+//! badal through primitive-value [`bridge`] functions.
 //!
 //! ```text
-//! hisab (math) ──┐
-//!                ├── falak (orbits) ──┬── kiran (game engine)
-//! impetus (phys)─┘                   ├── joshua (simulation)
-//!                                    └── soorat (rendering)
+//!                    ┌── kiran (game engine)
+//! falak (orbits) ────┼── joshua (simulation)
+//!                    └── soorat (rendering)
 //! ```
 //!
 //! ## Domain Modules
@@ -85,7 +84,7 @@ pub mod transfer;
 pub mod perturbation;
 
 /// N-body gravitational simulation — direct O(N²) summation, Barnes-Hut O(N log N),
-/// leapfrog (symplectic), RK4, adaptive RK45 integrators.
+/// leapfrog (symplectic), RK4, adaptive RK4 (step doubling) integrators.
 pub mod nbody;
 
 /// Ephemeris — Julian dates, sidereal time, planetary/lunar positions,
@@ -113,3 +112,9 @@ pub mod cr3bp;
 pub mod logging;
 
 pub use error::FalakError;
+
+// Compile and run the README's code blocks as doctests so they cannot drift
+// from the real API.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

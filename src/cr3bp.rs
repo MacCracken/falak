@@ -54,15 +54,16 @@ pub struct LagrangePoints {
 ///
 /// # Arguments
 ///
-/// * `mu` — Mass ratio m₂/(m₁+m₂) where m₂ is the smaller body (0 < μ < 0.5).
+/// * `mu` — Mass ratio m₂/(m₁+m₂) where m₂ is the smaller body (0 < μ ≤ 0.5).
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if μ is not in (0, 0.5].
+/// Returns [`FalakError::InvalidParameter`] if μ is not in (0, 0.5] (NaN
+/// included).
 #[must_use = "returns the five Lagrange points"]
 #[instrument(level = "trace")]
 pub fn lagrange_points(mu: MassRatio) -> Result<LagrangePoints> {
-    if mu <= 0.0 || mu > 0.5 {
+    if !(mu > 0.0 && mu <= 0.5) {
         return Err(FalakError::InvalidParameter(
             format!("mass ratio must be in (0, 0.5], got {mu}").into(),
         ));
@@ -138,7 +139,7 @@ pub fn zero_velocity_value(x: f64, y: f64, z: f64, mu: MassRatio) -> f64 {
 /// * `mu` — Mass ratio.
 #[must_use]
 pub fn equations_of_motion(state: &SynodicState, mu: MassRatio) -> SynodicState {
-    let [x, y, z, vx, vy, _vz] = *state;
+    let [x, y, z, vx, vy, vz] = *state;
 
     let r1 = distance_to_m1(x, y, z, mu);
     let r2 = distance_to_m2(x, y, z, mu);
@@ -151,7 +152,7 @@ pub fn equations_of_motion(state: &SynodicState, mu: MassRatio) -> SynodicState 
     let ay = -2.0 * vx + y - (1.0 - mu) * y / r1_3 - mu * y / r2_3;
     let az = -(1.0 - mu) * z / r1_3 - mu * z / r2_3;
 
-    [vx, vy, _vz, ax, ay, az]
+    [vx, vy, vz, ax, ay, az]
 }
 
 /// Distance from point (x, y, z) to the larger primary m₁ at (−μ, 0, 0).
@@ -174,6 +175,7 @@ fn distance_to_m2(x: f64, y: f64, z: f64, mu: MassRatio) -> f64 {
 ///
 /// Solves the quintic equation for the collinear equilibrium between the
 /// two primaries using Newton's method.
+#[must_use]
 fn find_collinear_l1(mu: MassRatio) -> f64 {
     // L1 is between m₁ and m₂, at x = 1 - μ - r₂
     // where r₂ is the distance from m₂ to L1.
@@ -201,6 +203,7 @@ fn find_collinear_l1(mu: MassRatio) -> f64 {
 }
 
 /// Find L2: beyond m₂ (away from m₁).
+#[must_use]
 fn find_collinear_l2(mu: MassRatio) -> f64 {
     // L2 is beyond m₂, at x = 1 - μ + γ
     let mut gamma = (mu / 3.0).cbrt();
@@ -226,9 +229,11 @@ fn find_collinear_l2(mu: MassRatio) -> f64 {
 }
 
 /// Find L3: beyond m₁ (opposite side from m₂).
+#[must_use]
 fn find_collinear_l3(mu: MassRatio) -> f64 {
-    // L3 is on the opposite side of m₁ from m₂, near x ≈ -1
-    let mut x = -1.0 + 5.0 * mu / 12.0; // initial guess
+    // L3 is on the opposite side of m₁ from m₂: x ≈ −1 − 5μ/12 to first
+    // order in μ (Szebehely 1967).
+    let mut x = -1.0 - 5.0 * mu / 12.0; // initial guess
 
     for _ in 0..50 {
         let f = collinear_force(x, mu);
@@ -252,6 +257,7 @@ fn find_collinear_l3(mu: MassRatio) -> f64 {
 /// Force balance on the x-axis: f(x) = 0 at equilibrium points.
 ///
 /// f(x) = x - (1-μ)(x+μ)/|x+μ|³ - μ(x-1+μ)/|x-1+μ|³
+#[must_use]
 #[inline]
 fn collinear_force(x: f64, mu: MassRatio) -> f64 {
     let d1 = x + mu;
@@ -267,6 +273,7 @@ fn collinear_force(x: f64, mu: MassRatio) -> f64 {
 }
 
 /// Derivative of the collinear force balance.
+#[must_use]
 #[inline]
 fn collinear_force_derivative(x: f64, mu: MassRatio) -> f64 {
     let d1 = x + mu;
@@ -464,5 +471,25 @@ mod tests {
         assert!(lagrange_points(0.0).is_err());
         assert!(lagrange_points(-0.1).is_err());
         assert!(lagrange_points(0.6).is_err());
+    }
+
+    /// Regression: `mu <= 0.0 || mu > 0.5` let NaN through as Ok(NaN).
+    #[test]
+    fn lagrange_points_reject_nan() {
+        assert!(lagrange_points(f64::NAN).is_err());
+        assert!(lagrange_points(0.5).is_ok());
+    }
+
+    /// Collinear points are equilibria: the force balance vanishes there.
+    #[test]
+    fn collinear_points_are_equilibria() {
+        for mu in [1e-10, 3.0e-6, 0.012_150_585, 0.1, 0.5] {
+            let lp = lagrange_points(mu).unwrap();
+            for x in [lp.l1[0], lp.l2[0], lp.l3[0]] {
+                let f = collinear_force(x, mu);
+                assert!(f.abs() < 1e-12, "mu={mu}, x={x}: f={f}");
+            }
+            assert!(lp.l3[0] < -mu, "L3 beyond m1 for mu={mu}");
+        }
     }
 }

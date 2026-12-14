@@ -11,8 +11,8 @@ Consumers may not need physics integration or logging overhead. A space sim that
 
 Optional dependencies are placed behind Cargo feature gates:
 
-- **`impetus`**: physics integration backend — gated behind the `impetus` feature
-- **`tracing-subscriber`**: structured logging output — gated behind the `tracing-subscriber` feature
+- **`impetus`**: physics integration backend — gated behind the `physics` feature
+- **`tracing-subscriber`**: structured logging output — gated behind the `logging` feature
 - **Core functionality** (Keplerian conversion, Lambert solver, propagation, perturbations) is always available with zero optional deps
 
 The default feature set is empty. Consumers opt in to exactly what they need.
@@ -23,3 +23,7 @@ The default feature set is empty. Consumers opt in to exactly what they need.
 - CI must test all feature combinations (`--no-default-features`, `--all-features`, and individual gates) to prevent feature-gated code from silently breaking
 - Adding a new optional dependency requires a new feature gate and a CI matrix entry
 - Consumers (kiran, joshua, impetus) declare only the features they actually use in their `Cargo.toml`
+
+## Update (1.0.1)
+
+The optional `impetus` dependency was removed because no code imported it (cargo 1.100 reports it as unused). The `physics` feature remains as a reserved no-op so existing feature lists still build; impetus coupling goes through the always-on primitive-value bridges (ADR-003).

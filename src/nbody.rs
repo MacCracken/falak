@@ -5,7 +5,7 @@
 
 use tracing::instrument;
 
-use crate::error::{FalakError, Result};
+use crate::error::{FalakError, Result, require_all_finite, require_finite};
 use crate::kepler::G;
 
 /// A gravitating body with position, velocity, and mass.
@@ -24,6 +24,9 @@ pub struct Body {
 
 impl Body {
     /// Create a new body (gravity computed as G × mass).
+    ///
+    /// Position in metres, velocity in m/s, mass in kg. No validation is done
+    /// here; [`System::new`] rejects non-finite or non-positive values.
     #[must_use]
     #[inline]
     pub fn new(position: [f64; 3], velocity: [f64; 3], mass: f64) -> Self {
@@ -39,6 +42,9 @@ impl Body {
     ///
     /// Use this when the standard μ value is known more precisely than G × M
     /// (e.g., μ_Earth = 3.986004418e14 m³/s²).
+    ///
+    /// No validation is done here; [`System::new`] rejects a non-finite or
+    /// non-positive μ.
     #[must_use]
     #[inline]
     pub fn with_mu(position: [f64; 3], velocity: [f64; 3], mass: f64, mu: f64) -> Self {
@@ -67,13 +73,80 @@ impl Body {
 }
 
 /// An N-body system: a collection of gravitating bodies.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+///
+/// [`System::new`] and deserialization validate the bodies and softening
+/// (see [`System::new`] for the rules). The fields are public, so values
+/// written to them after construction are not re-validated; the integrators
+/// do not panic on such values but propagate NaN/∞ through the state.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[non_exhaustive]
 pub struct System {
     /// The bodies in the system.
     pub bodies: Vec<Body>,
     /// Gravitational softening length squared (m²) to prevent singularities.
     pub softening_sq: f64,
+}
+
+/// Unvalidated wire form of [`System`]. Same field names and struct name, so
+/// the serialized format is unchanged; [`System`]'s `Deserialize` goes through
+/// this and then applies the same checks as [`System::new`].
+#[derive(serde::Deserialize)]
+#[serde(rename = "System")]
+struct SystemRaw {
+    bodies: Vec<Body>,
+    softening_sq: f64,
+}
+
+impl<'de> serde::Deserialize<'de> for System {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let raw = SystemRaw::deserialize(deserializer)?;
+        validate_bodies(&raw.bodies).map_err(serde::de::Error::custom)?;
+        validate_softening_sq(raw.softening_sq).map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            bodies: raw.bodies,
+            softening_sq: raw.softening_sq,
+        })
+    }
+}
+
+/// Check every body: finite positive mass, finite position and velocity, and
+/// (if given) finite positive μ.
+fn validate_bodies(bodies: &[Body]) -> Result<()> {
+    if bodies.is_empty() {
+        return Err(FalakError::InvalidParameter("need at least 1 body".into()));
+    }
+    for (i, b) in bodies.iter().enumerate() {
+        require_finite(b.mass, "nbody::System: body mass")?;
+        if b.mass <= 0.0 {
+            return Err(FalakError::InvalidParameter(
+                format!("body {i} has non-positive mass: {}", b.mass).into(),
+            ));
+        }
+        require_all_finite(&b.position, "nbody::System: body position")?;
+        require_all_finite(&b.velocity, "nbody::System: body velocity")?;
+        if let Some(mu) = b.mu {
+            require_finite(mu, "nbody::System: body mu")?;
+            if mu <= 0.0 {
+                return Err(FalakError::InvalidParameter(
+                    format!("body {i} has non-positive gravitational parameter: {mu}").into(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Check a squared softening length: finite and non-negative.
+fn validate_softening_sq(softening_sq: f64) -> Result<()> {
+    require_finite(softening_sq, "nbody::System: softening squared")?;
+    if softening_sq < 0.0 {
+        return Err(FalakError::InvalidParameter(
+            format!("softening squared must be non-negative, got {softening_sq}").into(),
+        ));
+    }
+    Ok(())
 }
 
 impl System {
@@ -86,23 +159,27 @@ impl System {
     ///
     /// # Errors
     ///
-    /// Returns [`FalakError::InvalidParameter`] if no bodies or any mass is non-positive.
+    /// - [`FalakError::NonFinite`] if `softening`, any mass, position or
+    ///   velocity component, or any explicit μ is NaN or ±∞ (or if
+    ///   `softening²` overflows).
+    /// - [`FalakError::InvalidParameter`] if there are no bodies, any mass is
+    ///   non-positive, any explicit μ ([`Body::with_mu`]) is non-positive, or
+    ///   `softening` is negative.
     #[must_use = "returns the constructed system"]
     #[instrument(level = "trace", skip(bodies))]
     pub fn new(bodies: Vec<Body>, softening: f64) -> Result<Self> {
-        if bodies.is_empty() {
-            return Err(FalakError::InvalidParameter("need at least 1 body".into()));
+        require_finite(softening, "nbody::System::new: softening")?;
+        if softening < 0.0 {
+            return Err(FalakError::InvalidParameter(
+                format!("softening must be non-negative, got {softening}").into(),
+            ));
         }
-        for (i, b) in bodies.iter().enumerate() {
-            if b.mass <= 0.0 {
-                return Err(FalakError::InvalidParameter(
-                    format!("body {i} has non-positive mass: {}", b.mass).into(),
-                ));
-            }
-        }
+        validate_bodies(&bodies)?;
+        let softening_sq = softening * softening;
+        validate_softening_sq(softening_sq)?;
         Ok(Self {
             bodies,
-            softening_sq: softening * softening,
+            softening_sq,
         })
     }
 
@@ -154,7 +231,7 @@ impl System {
         self.kinetic_energy() + self.potential_energy()
     }
 
-    /// Centre of mass position.
+    /// Mass-weighted centre of mass position `[x, y, z]` (m).
     #[must_use]
     pub fn centre_of_mass(&self) -> [f64; 3] {
         let mut total_mass = 0.0;
@@ -178,9 +255,10 @@ impl System {
 
 /// Compute gravitational accelerations for all bodies via direct summation.
 ///
-/// O(N²) pairwise computation. Returns one `[ax, ay, az]` per body.
+/// O(N²) pairwise computation. Returns one `[ax, ay, az]` per body, in m/s².
 /// Uses each body's [`Body::gravitational_parameter`] for gravity (canonical μ
-/// when available, otherwise G × mass).
+/// when available, otherwise G × mass) and the system's Plummer softening
+/// (`a = μ·r / (|r|² + ε²)^{3/2}`).
 #[must_use]
 pub fn compute_accelerations(system: &System) -> Vec<[f64; 3]> {
     let n = system.bodies.len();
@@ -189,10 +267,13 @@ pub fn compute_accelerations(system: &System) -> Vec<[f64; 3]> {
     acc
 }
 
-/// Compute gravitational accelerations into a pre-allocated buffer.
+/// Compute gravitational accelerations (m/s²) into a reusable buffer.
 ///
-/// Same as [`compute_accelerations`] but avoids allocation.
-/// `acc` must have length ≥ `system.bodies.len()`.
+/// Same as [`compute_accelerations`] but reuses `acc`'s allocation. `acc` may
+/// have any length on entry: it is resized (grown or truncated) to exactly
+/// `system.bodies.len()` and every element is overwritten, so `acc[i]` is the
+/// acceleration of body `i`. Passing the same `Vec` on every call avoids
+/// reallocation.
 pub fn compute_accelerations_into(system: &System, acc: &mut Vec<[f64; 3]>) {
     let n = system.bodies.len();
     acc.resize(n, [0.0; 3]);
@@ -230,39 +311,57 @@ pub fn compute_accelerations_into(system: &System, acc: &mut Vec<[f64; 3]>) {
 
 // ── Barnes-Hut octree ────────────────────────────────────────────────────
 
+/// Maximum octree depth. Bodies that still share a leaf at this depth stay
+/// together in that leaf's bucket and are summed directly, so tree
+/// construction terminates for any input (including coincident or non-finite
+/// positions).
+const BH_MAX_DEPTH: u32 = 64;
+
 /// A node in the Barnes-Hut octree.
+///
+/// A node is either empty (just created), a leaf (`body_index` is `Some`;
+/// the leaf holds one body plus any `bucket` members) or internal
+/// (`body_index` is `None`, at least one child).
 #[derive(Debug)]
 struct OctreeNode {
-    /// Centre of mass of all bodies in this node.
+    /// μ-weighted centre of all bodies in this node (m). This is the centre of
+    /// mass when every body uses μ = G·m, and the expansion point that makes
+    /// the monopole's dipole term vanish in general.
     com: [f64; 3],
-    /// Total mass (kg).
-    total_mass: f64,
     /// Total gravitational parameter μ (m³/s²).
     total_mu: f64,
-    /// Half-width of this cubic cell.
+    /// Half-width of this cubic cell (m).
     half_width: f64,
-    /// Centre of the cubic cell.
+    /// Centre of the cubic cell (m).
     centre: [f64; 3],
-    /// Child octants (None if leaf or empty).
+    /// Child octants (all `None` for leaves).
     children: [Option<Box<OctreeNode>>; 8],
-    /// Body index if this is a leaf with exactly one body.
+    /// First body of a leaf; `None` for empty and internal nodes.
     body_index: Option<usize>,
+    /// Further bodies of a leaf: bodies at exactly the same position as
+    /// `body_index`, or any bodies that reached [`BH_MAX_DEPTH`]. Usually
+    /// empty (no allocation).
+    bucket: Vec<usize>,
 }
 
 impl OctreeNode {
     fn new(centre: [f64; 3], half_width: f64) -> Self {
         Self {
             com: [0.0; 3],
-            total_mass: 0.0,
             total_mu: 0.0,
             half_width,
             centre,
             children: Default::default(),
             body_index: None,
+            bucket: Vec::new(),
         }
     }
 
     /// Determine which octant a position falls into (0..7).
+    ///
+    /// Deterministic in `pos`, so a body's path through the tree during a
+    /// query is exactly the path it was inserted along.
+    #[inline]
     fn octant(&self, pos: [f64; 3]) -> usize {
         let mut idx = 0;
         if pos[0] >= self.centre[0] {
@@ -287,94 +386,134 @@ impl OctreeNode {
         ]
     }
 
-    /// Insert a body into the tree.
-    fn insert(&mut self, idx: usize, pos: [f64; 3], mass: f64, mu: f64) {
-        if self.total_mass == 0.0 && self.body_index.is_none() {
-            // Empty node — store directly
-            self.body_index = Some(idx);
+    /// Add a body's μ to this node's running total and μ-weighted centre.
+    fn accumulate(&mut self, pos: [f64; 3], mu: f64) {
+        let new_total = self.total_mu + mu;
+        if self.total_mu == 0.0 || new_total == 0.0 {
             self.com = pos;
-            self.total_mass = mass;
-            self.total_mu = mu;
+        } else {
+            for (c, &p) in self.com.iter_mut().zip(pos.iter()) {
+                *c = (*c * self.total_mu + p * mu) / new_total;
+            }
+        }
+        self.total_mu = new_total;
+    }
+
+    /// Insert body `idx` into the subtree rooted at this node (`depth` = this
+    /// node's depth, root = 0).
+    fn insert(&mut self, idx: usize, bodies: &[Body], depth: u32) {
+        let pos = bodies[idx].position;
+        self.accumulate(pos, bodies[idx].gravitational_parameter());
+
+        if let Some(first) = self.body_index {
+            // Occupied leaf. Never split a leaf whose bodies coincide with the
+            // new one (no subdivision can separate them) or that is already at
+            // the depth cap: keep them together and sum them directly.
+            if depth >= BH_MAX_DEPTH || bodies[first].position == pos {
+                self.bucket.push(idx);
+                return;
+            }
+            // Split: below the cap, bucket members all coincide with `first`,
+            // so they follow it into the same child.
+            self.body_index = None;
+            let moved = std::mem::take(&mut self.bucket);
+            self.insert_into_child(first, bodies, depth);
+            for m in moved {
+                self.insert_into_child(m, bodies, depth);
+            }
+        } else if self.children.iter().all(Option::is_none) {
+            // Empty node: becomes a leaf.
+            self.body_index = Some(idx);
             return;
         }
 
-        // If this node has a single body, push it down first
-        if let Some(existing_idx) = self.body_index.take() {
-            let existing_pos = self.com;
-            let existing_mass = self.total_mass;
-            let existing_mu = self.total_mu;
-
-            // Reset and re-insert existing body into child
-            let oct = self.octant(existing_pos);
-            let cc = self.child_centre(oct);
-            let hw = self.half_width * 0.5;
-            let child = self.children[oct].get_or_insert_with(|| Box::new(OctreeNode::new(cc, hw)));
-            child.insert(existing_idx, existing_pos, existing_mass, existing_mu);
-        }
-
-        // Insert new body into appropriate child
-        let oct = self.octant(pos);
-        let cc = self.child_centre(oct);
-        let hw = self.half_width * 0.5;
-        let child = self.children[oct].get_or_insert_with(|| Box::new(OctreeNode::new(cc, hw)));
-        child.insert(idx, pos, mass, mu);
-
-        // Update centre of mass
-        let new_total = self.total_mass + mass;
-        for (c, &p) in self.com.iter_mut().zip(pos.iter()) {
-            *c = (*c * self.total_mass + p * mass) / new_total;
-        }
-        self.total_mass = new_total;
-        self.total_mu += mu;
+        self.insert_into_child(idx, bodies, depth);
     }
 
-    /// Compute gravitational acceleration on a body at `pos` using the
-    /// Barnes-Hut approximation with opening angle `theta`.
-    fn acceleration(
+    fn insert_into_child(&mut self, idx: usize, bodies: &[Body], depth: u32) {
+        let oct = self.octant(bodies[idx].position);
+        let cc = self.child_centre(oct);
+        let hw = self.half_width * 0.5;
+        self.children[oct]
+            .get_or_insert_with(|| Box::new(OctreeNode::new(cc, hw)))
+            .insert(idx, bodies, depth + 1);
+    }
+
+    /// Add the Barnes-Hut acceleration (m/s²) on body `query` from this
+    /// subtree to `acc`.
+    ///
+    /// `contains_query` must be true iff `query` was inserted into this
+    /// subtree. Such a cell is always opened (never replaced by its monopole),
+    /// so the body's own mass is never folded into a pseudo-particle. Leaves
+    /// are summed exactly, skipping `query`.
+    fn add_acceleration(
         &self,
-        pos: [f64; 3],
-        body_idx: usize,
-        theta: f64,
+        bodies: &[Body],
+        query: usize,
+        contains_query: bool,
+        theta_sq: f64,
         softening_sq: f64,
-    ) -> [f64; 3] {
-        if self.total_mass == 0.0 {
-            return [0.0; 3];
-        }
+        acc: &mut [f64; 3],
+    ) {
+        let pos = bodies[query].position;
 
-        // If this is a leaf with the query body itself, skip self-interaction
-        if let Some(idx) = self.body_index {
-            if idx == body_idx {
-                return [0.0; 3];
+        if let Some(first) = self.body_index {
+            for j in std::iter::once(first).chain(self.bucket.iter().copied()) {
+                if j != query {
+                    let b = &bodies[j];
+                    let a = point_acceleration(
+                        pos,
+                        b.position,
+                        b.gravitational_parameter(),
+                        softening_sq,
+                    );
+                    acc[0] += a[0];
+                    acc[1] += a[1];
+                    acc[2] += a[2];
+                }
             }
-            // Leaf with a different body — compute directly
-            return point_acceleration(pos, self.com, self.total_mu, softening_sq);
+            return;
         }
 
-        // Cell width / distance ratio (opening criterion)
-        let dx = self.com[0] - pos[0];
-        let dy = self.com[1] - pos[1];
-        let dz = self.com[2] - pos[2];
-        let dist_sq = dx * dx + dy * dy + dz * dz + softening_sq;
-        let cell_size = 2.0 * self.half_width;
-
-        if cell_size * cell_size < theta * theta * dist_sq {
-            // Cell is far enough — use monopole approximation
-            return point_acceleration(pos, self.com, self.total_mu, softening_sq);
+        if !contains_query {
+            // Opening criterion: cell size / distance < θ (softening included
+            // in the distance, as in the softened force law).
+            let dx = self.com[0] - pos[0];
+            let dy = self.com[1] - pos[1];
+            let dz = self.com[2] - pos[2];
+            let dist_sq = dx * dx + dy * dy + dz * dz + softening_sq;
+            let cell_size = 2.0 * self.half_width;
+            if cell_size * cell_size < theta_sq * dist_sq {
+                // Far enough — monopole approximation.
+                let a = point_acceleration(pos, self.com, self.total_mu, softening_sq);
+                acc[0] += a[0];
+                acc[1] += a[1];
+                acc[2] += a[2];
+                return;
+            }
         }
 
-        // Cell is too close — recurse into children
-        let mut acc = [0.0; 3];
-        for c in self.children.iter().flatten() {
-            let ca = c.acceleration(pos, body_idx, theta, softening_sq);
-            acc[0] += ca[0];
-            acc[1] += ca[1];
-            acc[2] += ca[2];
+        // Too close (or contains the query body) — recurse into children. The
+        // query body was inserted along `octant(pos)`, so only that child can
+        // contain it.
+        let query_oct = self.octant(pos);
+        for (oct, child) in self.children.iter().enumerate() {
+            if let Some(c) = child {
+                c.add_acceleration(
+                    bodies,
+                    query,
+                    contains_query && oct == query_oct,
+                    theta_sq,
+                    softening_sq,
+                    acc,
+                );
+            }
         }
-        acc
     }
 }
 
-/// Gravitational acceleration from a point mass.
+/// Gravitational acceleration (m/s²) at `pos` from a point source of
+/// parameter `mu` (m³/s²) at `source` (m), with Plummer softening ε² (m²).
 #[inline]
 fn point_acceleration(pos: [f64; 3], source: [f64; 3], mu: f64, softening_sq: f64) -> [f64; 3] {
     let dx = source[0] - pos[0];
@@ -389,20 +528,26 @@ fn point_acceleration(pos: [f64; 3], source: [f64; 3], mu: f64, softening_sq: f6
 
 /// Compute gravitational accelerations using the Barnes-Hut tree algorithm.
 ///
-/// O(N log N) approximation of the O(N²) direct summation. Accuracy is
-/// controlled by the opening angle `theta`:
-/// - `theta = 0.0` — exact (equivalent to direct summation)
+/// O(N log N) approximation of the O(N²) direct summation
+/// ([`compute_accelerations`]). A distant octree cell is replaced by a point
+/// source at its μ-weighted centre when `cell_size / distance < theta`;
+/// cells containing the body being evaluated are always opened, and bodies
+/// that share a leaf (e.g. exactly coincident bodies) are summed directly.
+/// Accuracy is controlled by the opening angle `theta`:
+/// - `theta = 0.0` — exact (equivalent to direct summation, up to round-off)
 /// - `theta = 0.5` — good accuracy for most simulations
 /// - `theta = 1.0` — faster but less accurate
 ///
 /// # Arguments
 ///
 /// * `system` — The N-body system
-/// * `theta` — Opening angle parameter (0.0–1.0, typical 0.5)
+/// * `theta` — Opening angle parameter (dimensionless, 0.0–1.0, typical 0.5).
+///   Only `theta²` is used, so the sign is ignored; NaN behaves like 0.0
+///   (every cell opened).
 ///
 /// # Returns
 ///
-/// One acceleration `[ax, ay, az]` per body.
+/// One acceleration `[ax, ay, az]` (m/s²) per body, in body order.
 #[must_use]
 pub fn compute_accelerations_barnes_hut(system: &System, theta: f64) -> Vec<[f64; 3]> {
     let n = system.bodies.len();
@@ -428,14 +573,15 @@ pub fn compute_accelerations_barnes_hut(system: &System, theta: f64) -> Vec<[f64
 
     // Build octree
     let mut root = OctreeNode::new(centre, half_width);
-    for (i, b) in system.bodies.iter().enumerate() {
-        root.insert(i, b.position, b.mass, b.gravitational_parameter());
+    for i in 0..n {
+        root.insert(i, &system.bodies, 0);
     }
 
-    // Compute accelerations
+    // Compute accelerations. Every body is in the root's subtree.
+    let theta_sq = theta * theta;
     let mut acc = vec![[0.0; 3]; n];
-    for (i, b) in system.bodies.iter().enumerate() {
-        acc[i] = root.acceleration(b.position, i, theta, system.softening_sq);
+    for (i, a) in acc.iter_mut().enumerate() {
+        root.add_acceleration(&system.bodies, i, true, theta_sq, system.softening_sq, a);
     }
     acc
 }
@@ -570,117 +716,192 @@ pub fn step_rk4(system: &mut System, dt: f64) {
     }
 }
 
-// ── Adaptive RK45 integrator (Richardson extrapolation) ───────────────────
+// ── Adaptive RK4 integrator (step doubling) ──────────────────────────────
 
-/// Advance the system by one adaptive step using embedded RK4 error estimation.
+/// Maximum number of step halvings per [`step_adaptive`] call: the smallest
+/// step tried is `|dt| / 2^30` (≈ 9.3e-10 × |dt|).
+const ADAPTIVE_MAX_HALVINGS: u32 = 30;
+
+/// Absolute step floor (seconds) for [`step_adaptive`]: a step of this size
+/// or smaller is accepted without further halving, and the suggested next
+/// step never falls below it (unless the caller asked for a smaller step).
+const ADAPTIVE_MIN_STEP: f64 = 1e-6;
+
+/// Step-size safety factor for the next-step suggestion.
+const ADAPTIVE_SAFETY: f64 = 0.9;
+
+/// Restore saved positions and velocities.
+fn restore_state(system: &mut System, pos0: &[[f64; 3]], vel0: &[[f64; 3]]) {
+    for ((b, p), v) in system.bodies.iter_mut().zip(pos0).zip(vel0) {
+        b.position = *p;
+        b.velocity = *v;
+    }
+}
+
+/// Whether a body's position and velocity are all finite.
+#[inline]
+fn body_state_is_finite(b: &Body) -> bool {
+    b.position
+        .iter()
+        .chain(b.velocity.iter())
+        .all(|x| x.is_finite())
+}
+
+/// Advance the system by one adaptive step using RK4 step doubling.
 ///
-/// Compares a full RK4 step with two half-steps (Richardson extrapolation)
-/// to estimate the error. Adjusts step size to maintain the target tolerance.
+/// Each attempt takes one RK4 step of size `h` and, from the same start, two
+/// RK4 steps of size `h/2`. The largest per-component position difference
+/// between the two results is the error estimate (it is ≈ 15× the local error
+/// of the two-half-step result). If it is within `tolerance` the two-half-step
+/// result is kept (no Richardson extrapolation is applied, so the accepted
+/// solution is 4th order); otherwise the system is restored and `h` is halved.
+/// Starting at `h = |dt|`, at most 30 halvings are made.
+///
+/// **Minimum step.** The step is never reduced below
+/// `h_min = min(|dt|, max(|dt| / 2^30, 1e-6 s))`. If the error is still above
+/// `tolerance` at `h_min`, that `h_min` step is accepted anyway (when its
+/// result is finite) and reported as taken, so the returned `actual_dt` is
+/// always the time actually advanced. This happens when `tolerance` is below
+/// what floating point can resolve: the estimate cannot drop below the
+/// round-off of the positions (≈ 2.2e-16 × |x| per component, e.g. ≈ 3e-5 m
+/// at 1 AU).
+///
+/// **Backward integration.** A negative `dt` integrates backward in time;
+/// step control works on `|dt|` and both returned values carry the sign of
+/// `dt`.
 ///
 /// # Arguments
 ///
 /// * `system` — The N-body system (modified in place).
-/// * `dt` — Suggested time step (seconds).
-/// * `tolerance` — Maximum allowed position error per step (metres).
+/// * `dt` — Suggested time step (seconds); negative to integrate backward.
+/// * `tolerance` — Maximum allowed position error estimate per step, as an
+///   absolute distance (metres) applied to every position component of every
+///   body. Must be finite and positive.
 ///
 /// # Returns
 ///
-/// `(actual_dt, next_suggested_dt)`.
+/// `(actual_dt, next_suggested_dt)` in seconds, both with the sign of `dt`.
+/// `|next_suggested_dt|` lies in `[0.1, 2] × |actual_dt|` and is at least
+/// `h_min`.
+///
+/// `actual_dt == 0.0` means **nothing was done and `system` is unchanged**;
+/// the second value is then `dt` itself. This is returned when `dt` is zero
+/// or non-finite, when `tolerance` is non-finite or not positive, or when
+/// every attempt down to `h_min` produced a non-finite state (e.g. two
+/// coincident bodies with zero softening). A caller looping until a target
+/// time must check for it to avoid looping forever.
 #[must_use]
 pub fn step_adaptive(system: &mut System, dt: f64, tolerance: f64) -> (f64, f64) {
+    if !dt.is_finite() || dt == 0.0 || !tolerance.is_finite() || tolerance <= 0.0 {
+        return (0.0, dt);
+    }
+    let sign = dt.signum();
+    let requested = dt.abs();
+    let min_step = requested
+        .min((requested / f64::from(1u32 << ADAPTIVE_MAX_HALVINGS)).max(ADAPTIVE_MIN_STEP));
+
     let n = system.bodies.len();
-    let mut current_dt = dt;
-
-    // Pre-allocate scratch buffers once (avoids system.clone() per attempt)
-    let mut pos0 = vec![[0.0; 3]; n];
-    let mut vel0 = vec![[0.0; 3]; n];
+    // Initial state, saved once (avoids a system.clone() per attempt).
+    let pos0: Vec<[f64; 3]> = system.bodies.iter().map(|b| b.position).collect();
+    let vel0: Vec<[f64; 3]> = system.bodies.iter().map(|b| b.velocity).collect();
     let mut full_pos = vec![[0.0; 3]; n];
-    let mut full_vel = vec![[0.0; 3]; n];
 
-    // Iterative step reduction (max 30 halvings: dt/2^30 ≈ 1e-9 × dt)
-    for _ in 0..30 {
-        for i in 0..n {
-            pos0[i] = system.bodies[i].position;
-            vel0[i] = system.bodies[i].velocity;
-        }
+    let mut h = requested;
+    for attempt in 0..=ADAPTIVE_MAX_HALVINGS {
+        let at_floor = h <= min_step || attempt == ADAPTIVE_MAX_HALVINGS;
 
         // Full step with RK4, then save result
-        step_rk4(system, current_dt);
-        for i in 0..n {
-            full_pos[i] = system.bodies[i].position;
-            full_vel[i] = system.bodies[i].velocity;
+        step_rk4(system, sign * h);
+        let mut finite = true;
+        for (fp, b) in full_pos.iter_mut().zip(&system.bodies) {
+            *fp = b.position;
+            finite &= body_state_is_finite(b);
         }
 
         // Restore initial state and do two half steps
-        for i in 0..n {
-            system.bodies[i].position = pos0[i];
-            system.bodies[i].velocity = vel0[i];
-        }
-        step_rk4(system, current_dt / 2.0);
-        step_rk4(system, current_dt / 2.0);
+        restore_state(system, &pos0, &vel0);
+        step_rk4(system, sign * 0.5 * h);
+        step_rk4(system, sign * 0.5 * h);
 
-        // Error estimate: max position difference
+        // Error estimate: max position difference. Any non-finite value in
+        // either result makes the attempt a rejection (f64::max would
+        // silently drop a NaN difference).
         let mut max_err: f64 = 0.0;
-        for (body, fp) in system.bodies.iter().zip(full_pos.iter()) {
-            for (bp, &fp_k) in body.position.iter().zip(fp.iter()) {
-                let err = (bp - fp_k).abs();
-                max_err = max_err.max(err);
+        for (b, fp) in system.bodies.iter().zip(&full_pos) {
+            finite &= body_state_is_finite(b);
+            for (bp, fp_k) in b.position.iter().zip(fp) {
+                max_err = max_err.max((bp - fp_k).abs());
             }
         }
 
-        if max_err <= tolerance || current_dt <= 1e-6 {
-            // Accept — two-half-step result is already in system
-            let safety = 0.9;
-            let next_dt = if max_err > 1e-30 {
-                safety * current_dt * (tolerance / max_err).powf(0.2)
+        if finite && (max_err <= tolerance || at_floor) {
+            // Accept — two-half-step result is already in system.
+            let proposal = if max_err > 0.0 {
+                ADAPTIVE_SAFETY * h * (tolerance / max_err).powf(0.2)
             } else {
-                current_dt * 2.0
+                2.0 * h
             };
-            return (
-                current_dt,
-                next_dt.clamp(current_dt * 0.1, current_dt * 2.0),
-            );
+            // NaN-safe limits (no `clamp`, which panics on bad bounds).
+            let next = proposal.max(0.1 * h).min(2.0 * h).max(min_step);
+            return (sign * h, sign * next);
         }
 
-        // Reject — restore and halve
-        for i in 0..n {
-            system.bodies[i].position = pos0[i];
-            system.bodies[i].velocity = vel0[i];
+        // Reject — restore and halve (not below the floor).
+        restore_state(system, &pos0, &vel0);
+        if at_floor {
+            break;
         }
-        current_dt *= 0.5;
+        h = (0.5 * h).max(min_step);
     }
 
-    // Fallback: accept whatever we have at minimum dt
-    (current_dt, current_dt)
+    // Every attempt down to the floor produced a non-finite state: nothing
+    // was advanced and the system has been restored.
+    (0.0, dt)
 }
 
 // ── Multi-step integration ────────────────────────────────────────────────
 
-/// Integration method.
+/// Fixed-step integration method used by [`evolve`].
+///
+/// For adaptive step control use [`step_adaptive`] directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub enum Integrator {
-    /// Leapfrog (kick-drift-kick). Symplectic, 2nd order.
+    /// Leapfrog (kick-drift-kick, [`step_leapfrog`]). Symplectic, 2nd order.
     Leapfrog,
-    /// Classic Runge-Kutta 4. Non-symplectic, 4th order.
+    /// Classic fixed-step Runge-Kutta 4 ([`step_rk4`]). Non-symplectic, 4th order.
     Rk4,
 }
 
-/// Evolve a system for a given duration.
+/// Largest step count [`evolve`] accepts: 2⁵³. Beyond it `dt` is finer than
+/// f64 can resolve against `total_time` (any `dt < ulp(total_time) / 2` needs
+/// more steps than this), and step indices stop being exact in f64.
+const EVOLVE_MAX_STEPS: f64 = 9_007_199_254_740_992.0;
+
+/// Evolve a system for a given duration with fixed steps.
+///
+/// Takes `ceil(total_time / dt)` steps: all of size `dt` except the last,
+/// which is shortened so the steps sum to `total_time` (up to round-off).
+/// `total_time = 0.0` takes no steps.
 ///
 /// # Arguments
 ///
 /// * `system` — The N-body system (modified in place).
-/// * `total_time` — Total integration time (seconds).
-/// * `dt` — Time step (seconds).
+/// * `total_time` — Total integration time (seconds), finite and ≥ 0.
+/// * `dt` — Time step (seconds), finite and > 0.
 /// * `integrator` — Which integration method to use.
 ///
 /// # Errors
 ///
-/// Returns [`FalakError::InvalidParameter`] if `dt` is not positive or `total_time` is negative.
+/// - [`FalakError::NonFinite`] if `dt` or `total_time` is NaN or ±∞.
+/// - [`FalakError::InvalidParameter`] if `dt` is not positive, `total_time` is
+///   negative, or `total_time / dt` exceeds 2⁵³ steps (`dt` too small to
+///   resolve against `total_time` in f64).
 #[must_use = "returns Ok on success or an error"]
 #[instrument(level = "debug", skip(system))]
 pub fn evolve(system: &mut System, total_time: f64, dt: f64, integrator: Integrator) -> Result<()> {
+    require_finite(dt, "nbody::evolve: dt")?;
+    require_finite(total_time, "nbody::evolve: total_time")?;
     if dt <= 0.0 {
         return Err(FalakError::InvalidParameter(
             format!("time step must be positive, got {dt}").into(),
@@ -692,16 +913,30 @@ pub fn evolve(system: &mut System, total_time: f64, dt: f64, integrator: Integra
         ));
     }
 
+    // Both inputs are finite with dt > 0, so this is in [0, +∞] (never NaN);
+    // +∞ (overflow) is rejected with the other out-of-range counts.
+    let steps_f = (total_time / dt).ceil();
+    if steps_f > EVOLVE_MAX_STEPS {
+        return Err(FalakError::InvalidParameter(
+            format!("total_time / dt = {steps_f} steps is too many to integrate").into(),
+        ));
+    }
+    // Exact: steps_f is a non-negative integer ≤ 2^53.
+    let steps = steps_f as u64;
+
     let step_fn = match integrator {
         Integrator::Leapfrog => step_leapfrog,
         Integrator::Rk4 => step_rk4,
     };
 
-    let mut remaining = total_time;
-    while remaining > 0.0 {
-        let step_dt = dt.min(remaining);
-        step_fn(system, step_dt);
-        remaining -= step_dt;
+    for k in 0..steps {
+        // Time already covered is k·dt (not a running sum, so no drift).
+        let elapsed = k as f64 * dt;
+        let step_dt = dt.min(total_time - elapsed);
+        // Round-off in ceil(total/dt) can leave a non-positive last step.
+        if step_dt > 0.0 {
+            step_fn(system, step_dt);
+        }
     }
 
     Ok(())
@@ -1049,6 +1284,519 @@ mod tests {
         for k in 0..3 {
             let net = sys.bodies[0].mass * bh[0][k] + sys.bodies[1].mass * bh[1][k];
             assert!(net.abs() < 1e-3, "net force axis {k}: {net}");
+        }
+    }
+
+    // ── 1.0.1 regression tests ──────────────────────────────────────────
+
+    /// Deterministic uniform `[0, 1)` generator (SplitMix64).
+    fn uniform01(state: &mut u64) -> f64 {
+        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        (z >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn norm(v: [f64; 3]) -> f64 {
+        (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+    }
+
+    /// |a − b| / |b|
+    fn vec_rel_err(a: [f64; 3], b: [f64; 3]) -> f64 {
+        norm([a[0] - b[0], a[1] - b[1], a[2] - b[2]]) / norm(b)
+    }
+
+    /// Sun + Earth + Jupiter with every coordinate non-zero.
+    fn sun_earth_jupiter() -> System {
+        let au = 1.495_978_707e11;
+        System::new(
+            vec![
+                Body::new([1.0e6, -2.0e6, 3.0e5], [0.1, -0.2, 0.05], 1.989e30),
+                Body::new(
+                    [au * 0.8, au * 0.6, au * 0.01],
+                    [-17_870.0, 23_830.0, 300.0],
+                    5.972e24,
+                ),
+                Body::new(
+                    [-5.2 * au * 0.6, 5.2 * au * 0.8, 0.02 * au],
+                    [-10_464.0, -7_848.0, 100.0],
+                    1.898e27,
+                ),
+            ],
+            0.0,
+        )
+        .unwrap()
+    }
+
+    /// Analytic satellite position of `two_body_system` (circular orbit,
+    /// Earth's motion negligible) at time `t` (s).
+    fn circular_orbit_position(t: f64) -> [f64; 3] {
+        let r: f64 = 7e6;
+        let w = (MU_EARTH / (r * r * r)).sqrt();
+        [r * (w * t).cos(), r * (w * t).sin(), 0.0]
+    }
+
+    #[test]
+    fn barnes_hut_coincident_bodies_match_direct() {
+        // Two bodies at exactly the same position used to recurse forever in
+        // OctreeNode::insert (stack overflow). Reference: analytic direct sum
+        // with ε = 1e3 m: a0 = a1 = G·1e22·r/(r²+ε²)^1.5 ≈ 6.6743e-3 m/s²,
+        // a2 = −G·2e24·r/(r²+ε²)^1.5 ≈ −1.33486 m/s².
+        let sys = System::new(
+            vec![
+                Body::new([0.0; 3], [0.0; 3], 1e24),
+                Body::new([0.0; 3], [0.0; 3], 1e24),
+                Body::new([1e7, 0.0, 0.0], [0.0; 3], 1e22),
+            ],
+            1e3,
+        )
+        .unwrap();
+        let r: f64 = 1e7;
+        let s3 = (r * r + 1e6).powf(1.5);
+        let a_pair = G * 1e22 * r / s3;
+        let a_far = -G * 2e24 * r / s3;
+        assert!((a_pair - 6.6743e-3).abs() < 1e-8, "{a_pair}");
+        assert!((a_far + 1.33486).abs() < 1e-5, "{a_far}");
+        let expected = [[a_pair, 0.0, 0.0], [a_pair, 0.0, 0.0], [a_far, 0.0, 0.0]];
+
+        let direct = compute_accelerations(&sys);
+        for theta in [0.0, 0.5, 1.0, 2.0] {
+            let bh = compute_accelerations_barnes_hut(&sys, theta);
+            for i in 0..3 {
+                let e = vec_rel_err(bh[i], expected[i]);
+                assert!(e < 1e-12, "θ={theta} body {i}: bh={:?} err={e:.2e}", bh[i]);
+                let e = vec_rel_err(bh[i], direct[i]);
+                assert!(e < 1e-12, "θ={theta} body {i} vs direct: {e:.2e}");
+            }
+        }
+    }
+
+    #[test]
+    fn barnes_hut_degenerate_positions_terminate() {
+        // A clump of coincident bodies, bodies one ulp apart (near and far
+        // from the origin, the latter finer than the 64-level depth cap can
+        // separate) and ordinary bodies: θ = 0 must equal direct summation.
+        let p = [1e9, -2e9, 3e9];
+        let x = 1e11;
+        let big = 1e20;
+        let mut bodies: Vec<Body> = (0..5).map(|_| Body::new(p, [0.0; 3], 1e23)).collect();
+        bodies.push(Body::new([x, 0.0, 0.0], [0.0; 3], 1e22));
+        bodies.push(Body::new([x.next_up(), 0.0, 0.0], [0.0; 3], 2e22));
+        bodies.push(Body::new([big, 0.0, 0.0], [0.0; 3], 1e22));
+        bodies.push(Body::new([big.next_up(), 0.0, 0.0], [0.0; 3], 3e22));
+        bodies.push(Body::new([-big, 5e10, 0.0], [0.0; 3], 1e25));
+        bodies.push(Body::new([0.0, 0.0, -7e10], [0.0; 3], 1e24));
+        let sys = System::new(bodies, 1e3).unwrap();
+        let direct = compute_accelerations(&sys);
+        let bh = compute_accelerations_barnes_hut(&sys, 0.0);
+        for (i, (b, d)) in bh.iter().zip(&direct).enumerate() {
+            let e = vec_rel_err(*b, *d);
+            assert!(e < 1e-12, "body {i}: bh={b:?} direct={d:?} err={e:.2e}");
+        }
+        for theta in [0.5, 1.0] {
+            let bh = compute_accelerations_barnes_hut(&sys, theta);
+            assert!(bh.iter().flatten().all(|a| a.is_finite()), "θ={theta}");
+        }
+
+        // Non-finite positions written after construction: no hang, and the
+        // NaN pattern matches direct summation.
+        let mut sys = sun_earth_jupiter();
+        sys.bodies[0].position = [f64::NAN; 3];
+        sys.bodies[1].position = [f64::NAN; 3];
+        let bh = compute_accelerations_barnes_hut(&sys, 0.5);
+        let direct = compute_accelerations(&sys);
+        for (b, d) in bh.iter().flatten().zip(direct.iter().flatten()) {
+            assert_eq!(b.is_nan(), d.is_nan());
+        }
+        sys.bodies[0].position = [f64::INFINITY, 0.0, f64::NEG_INFINITY];
+        assert_eq!(compute_accelerations_barnes_hut(&sys, 0.5).len(), 3);
+    }
+
+    #[test]
+    fn barnes_hut_excludes_own_mass_at_large_theta() {
+        // The cell containing the query body was never forced open, so for
+        // θ > 1/√3 body 0's own mass went into the root monopole:
+        // |a0| = 2.746626e-4 instead of G·m1/(3L²) = 2.002290e-4 m/s² (+37 %).
+        let l: f64 = 1e9;
+        let sys = System::new(
+            vec![
+                Body::new([0.0; 3], [0.0; 3], 1e24),
+                Body::new([l, l, l], [0.0; 3], 9e24),
+            ],
+            0.0,
+        )
+        .unwrap();
+        let a0_ref = G * 9e24 / (3.0 * l * l);
+        let a1_ref = G * 1e24 / (3.0 * l * l);
+        assert!((a0_ref - 2.002_290e-4).abs() < 1e-10, "{a0_ref}");
+        for theta in [0.5, 0.65, 1.0, 2.0, 10.0] {
+            let bh = compute_accelerations_barnes_hut(&sys, theta);
+            let e0 = (norm(bh[0]) - a0_ref).abs() / a0_ref;
+            let e1 = (norm(bh[1]) - a1_ref).abs() / a1_ref;
+            assert!(e0 < 1e-12, "θ={theta}: |a0|={:e} err={e0:.2e}", norm(bh[0]));
+            assert!(e1 < 1e-12, "θ={theta}: |a1|={:e} err={e1:.2e}", norm(bh[1]));
+        }
+
+        // Any two-body system is all leaf-leaf interactions: exact for any θ.
+        let mut st = 7;
+        for _ in 0..200 {
+            let mut pos = [[0.0; 3]; 2];
+            for c in pos.iter_mut().flatten() {
+                *c = (uniform01(&mut st) - 0.5) * 2e10;
+            }
+            let m0 = 10f64.powf(20.0 + 6.0 * uniform01(&mut st));
+            let m1 = 10f64.powf(20.0 + 6.0 * uniform01(&mut st));
+            let theta = 0.3 + 2.7 * uniform01(&mut st);
+            let sys = System::new(
+                vec![
+                    Body::new(pos[0], [0.0; 3], m0),
+                    Body::new(pos[1], [0.0; 3], m1),
+                ],
+                0.0,
+            )
+            .unwrap();
+            let direct = compute_accelerations(&sys);
+            let bh = compute_accelerations_barnes_hut(&sys, theta);
+            for i in 0..2 {
+                let e = vec_rel_err(bh[i], direct[i]);
+                assert!(e < 1e-12, "θ={theta} body {i}: err={e:.2e}");
+            }
+        }
+    }
+
+    #[test]
+    fn barnes_hut_random_cluster_error_bounded() {
+        // 300 bodies (masses 1e23–1e25 kg) in a 2e11 m cube, uniform and with
+        // half of them in an off-centre clump. Per-body relative error vs
+        // direct summation; bounds are ~2× the measured values.
+        for clumpy in [false, true] {
+            let mut st = 12_345;
+            let mut bodies = Vec::new();
+            for i in 0..300 {
+                let mut p = [0.0; 3];
+                for c in &mut p {
+                    *c = (uniform01(&mut st) - 0.5) * 2e11;
+                }
+                if clumpy && i % 2 == 0 {
+                    for (c, off) in p.iter_mut().zip([3e10, -2e10, 1e10]) {
+                        *c = *c * 0.01 + off;
+                    }
+                }
+                let m = 10f64.powf(23.0 + 2.0 * uniform01(&mut st));
+                bodies.push(Body::new(p, [0.0; 3], m));
+            }
+            let sys = System::new(bodies, 0.0).unwrap();
+            let direct = compute_accelerations(&sys);
+
+            let errors = |theta: f64| -> Vec<f64> {
+                let bh = compute_accelerations_barnes_hut(&sys, theta);
+                let mut e: Vec<f64> = bh
+                    .iter()
+                    .zip(&direct)
+                    .map(|(b, d)| vec_rel_err(*b, *d))
+                    .collect();
+                e.sort_by(f64::total_cmp);
+                e
+            };
+
+            let exact = errors(0.0);
+            assert!(exact[exact.len() - 1] < 1e-12, "θ=0 max {:e}", exact[299]);
+
+            // (θ, rms bound, median bound); measured rms ≈ 0.009/0.04/0.09,
+            // median ≈ 0.005/0.019/0.038.
+            for (theta, rms_max, median_max) in
+                [(0.5, 0.02, 0.01), (0.75, 0.08, 0.04), (1.0, 0.2, 0.08)]
+            {
+                let e = errors(theta);
+                assert!(e.iter().all(|x| x.is_finite()), "θ={theta}");
+                let rms = (e.iter().map(|x| x * x).sum::<f64>() / e.len() as f64).sqrt();
+                let median = e[e.len() / 2];
+                let max = e[e.len() - 1];
+                assert!(rms < rms_max, "clumpy={clumpy} θ={theta}: rms {rms:.3e}");
+                assert!(
+                    median < median_max,
+                    "clumpy={clumpy} θ={theta}: median {median:.3e}"
+                );
+                assert!(max < 1.0, "clumpy={clumpy} θ={theta}: max {max:.3e}");
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_exhaustion_reports_time_actually_taken() {
+        // After 30 rejections the old code restored the initial state but
+        // returned (dt/2^30, dt/2^30) = (2.414e-3, 2.414e-3) as if it had
+        // advanced. Now the minimum step is taken and reported.
+        let mut sys = sun_earth_jupiter();
+        let dt = 2.592e6;
+        let (actual, next) = step_adaptive(&mut sys, dt, 1e-10);
+        let h_min = dt / f64::from(1u32 << 30);
+        assert_eq!(actual, h_min);
+        assert!(next >= h_min && next <= 2.0 * h_min, "{next}");
+        assert_ne!(sys, sun_earth_jupiter(), "state must have advanced");
+        // Independent computation: two RK4 half steps of `actual`.
+        let mut reference = sun_earth_jupiter();
+        step_rk4(&mut reference, 0.5 * actual);
+        step_rk4(&mut reference, 0.5 * actual);
+        assert_eq!(sys, reference);
+    }
+
+    #[test]
+    fn adaptive_step_floored_when_tolerance_below_round_off() {
+        // tol = 1e-9 m is below the round-off of AU-scale positions; the old
+        // code let next_dt shrink geometrically (dt ≈ 2.3e-10 s after 400
+        // calls). Now it stays at the 1e-6 s floor and the reported time
+        // matches the state: compare with plain RK4 over the summed time.
+        let mut sys = sun_earth_jupiter();
+        let mut dt = 86_400.0;
+        let mut t = 0.0;
+        for _ in 0..400 {
+            let (actual, next) = step_adaptive(&mut sys, dt, 1e-9);
+            assert!(actual >= ADAPTIVE_MIN_STEP, "{actual}");
+            assert!(next >= ADAPTIVE_MIN_STEP, "{next}");
+            t += actual;
+            dt = next;
+        }
+        assert!(t >= 400.0 * ADAPTIVE_MIN_STEP, "{t}");
+        let mut reference = sun_earth_jupiter();
+        step_rk4(&mut reference, t);
+        for (b, r) in sys.bodies.iter().zip(&reference.bodies) {
+            let d = norm([
+                b.position[0] - r.position[0],
+                b.position[1] - r.position[1],
+                b.position[2] - r.position[2],
+            ]);
+            assert!(d < 0.05, "position mismatch {d} m after t = {t} s");
+        }
+        // Earth moved ≈ 30 km/s × t ≈ 14 m ≫ 0.05 m, so the check is meaningful.
+        let start = sun_earth_jupiter().bodies[1].position;
+        let p = sys.bodies[1].position;
+        assert!(norm([p[0] - start[0], p[1] - start[1], p[2] - start[2]]) > 1.0);
+    }
+
+    #[test]
+    fn adaptive_negative_dt_integrates_backward() {
+        // next_dt.clamp(current_dt*0.1, current_dt*2.0) panicked for dt < 0.
+        let mut sys = two_body_system();
+        let (actual, next) = step_adaptive(&mut sys, -10.0, 1.0);
+        assert!((-10.0..0.0).contains(&actual), "{actual}");
+        assert!(next < 0.0, "{next}");
+        // Analytic circular orbit at t = actual (< 0).
+        let expected = circular_orbit_position(actual);
+        let sat = sys.bodies[1].position;
+        let earth = sys.bodies[0].position;
+        let rel = [sat[0] - earth[0], sat[1] - earth[1], sat[2] - earth[2]];
+        let err = norm([
+            rel[0] - expected[0],
+            rel[1] - expected[1],
+            rel[2] - expected[2],
+        ]);
+        assert!(err < 1e-3, "backward step off analytic orbit by {err} m");
+        assert!(rel[1] < 0.0, "satellite must be behind its start (y < 0)");
+        // Time-reversal symmetry: the velocity-reversed system stepped forward
+        // is the exact mirror image.
+        let mut rev = two_body_system();
+        for b in &mut rev.bodies {
+            b.velocity = b.velocity.map(|v| -v);
+        }
+        let (actual_rev, next_rev) = step_adaptive(&mut rev, 10.0, 1.0);
+        assert_eq!(actual_rev, -actual);
+        assert_eq!(next_rev, -next);
+        for (b, r) in sys.bodies.iter().zip(&rev.bodies) {
+            assert_eq!(b.position, r.position);
+            assert_eq!(b.velocity, r.velocity.map(|v| -v));
+        }
+    }
+
+    #[test]
+    fn adaptive_invalid_inputs_leave_system_untouched() {
+        // NaN dt/tolerance used to panic in f64::clamp; negative tolerance
+        // gave a NaN next_dt.
+        let cases = [
+            (f64::NAN, 1.0),
+            (f64::INFINITY, 1.0),
+            (f64::NEG_INFINITY, 1.0),
+            (0.0, 1.0),
+            (10.0, f64::NAN),
+            (10.0, f64::INFINITY),
+            (10.0, -1.0),
+            (10.0, 0.0),
+            (-10.0, -1.0),
+        ];
+        for (dt, tol) in cases {
+            let mut sys = two_body_system();
+            let (actual, next) = step_adaptive(&mut sys, dt, tol);
+            assert_eq!(actual, 0.0, "dt={dt} tol={tol}");
+            assert!(next == dt || (next.is_nan() && dt.is_nan()), "dt={dt}");
+            assert_eq!(sys, two_body_system(), "dt={dt} tol={tol}");
+        }
+    }
+
+    #[test]
+    fn adaptive_never_accepts_non_finite_state() {
+        // Two coincident bodies with zero softening give NaN accelerations.
+        // f64::max dropped the NaN error, so the old code returned (10, 20)
+        // with NaN positions. Now: nothing taken, state restored.
+        let orig = System::new(
+            vec![
+                Body::new([0.0; 3], [0.0; 3], 1e24),
+                Body::new([0.0; 3], [0.0; 3], 1e24),
+                Body::new([1e7, 0.0, 0.0], [0.0, 1e3, 0.0], 1e22),
+            ],
+            0.0,
+        )
+        .unwrap();
+        assert!(compute_accelerations(&orig)[0][0].is_nan());
+        for dt in [10.0, -10.0] {
+            let mut sys = orig.clone();
+            let (actual, next) = step_adaptive(&mut sys, dt, 1.0);
+            assert_eq!((actual, next), (0.0, dt));
+            assert_eq!(sys, orig);
+        }
+    }
+
+    #[test]
+    fn evolve_rejects_non_finite_and_unresolvable_inputs() {
+        // total_time = ∞ used to hang, NaN returned Ok after 0 steps, dt = NaN
+        // took one giant step, and dt < ulp(remaining)/2 never terminated.
+        let mut sys = two_body_system();
+        let non_finite = [
+            (f64::INFINITY, 10.0),
+            (f64::NAN, 10.0),
+            (100.0, f64::NAN),
+            (100.0, f64::INFINITY),
+            (100.0, f64::NEG_INFINITY),
+        ];
+        for (total, dt) in non_finite {
+            let r = evolve(&mut sys, total, dt, Integrator::Leapfrog);
+            assert!(
+                matches!(r, Err(FalakError::NonFinite { .. })),
+                "{total} {dt}: {r:?}"
+            );
+        }
+        let invalid = [
+            (100.0, 0.0),
+            (100.0, -1.0),
+            (-1.0, 10.0),
+            (1e17, 4.0), // ulp(1e17) = 16 > 2·dt: old loop never terminated
+            (1e300, 1e-300),
+        ];
+        for (total, dt) in invalid {
+            let r = evolve(&mut sys, total, dt, Integrator::Rk4);
+            assert!(
+                matches!(r, Err(FalakError::InvalidParameter(_))),
+                "{total} {dt}: {r:?}"
+            );
+        }
+        assert_eq!(sys, two_body_system(), "rejected calls must not step");
+        evolve(&mut sys, 0.0, 10.0, Integrator::Rk4).unwrap();
+        assert_eq!(sys, two_body_system(), "zero duration takes no steps");
+    }
+
+    #[test]
+    fn evolve_covers_exact_total_time() {
+        // Free particle at 1 m/s: final x equals the summed step lengths.
+        // 95 s at dt = 10 → 9 full steps + one 5 s step, all exact.
+        let free = || System::new(vec![Body::new([0.0; 3], [1.0, 0.0, 0.0], 1.0)], 0.0).unwrap();
+        let mut sys = free();
+        evolve(&mut sys, 95.0, 10.0, Integrator::Leapfrog).unwrap();
+        assert_eq!(sys.bodies[0].position[0], 95.0);
+        let mut sys = free();
+        evolve(&mut sys, 0.3, 0.1, Integrator::Rk4).unwrap();
+        assert!((sys.bodies[0].position[0] - 0.3).abs() < 1e-15);
+
+        // Circular orbit vs analytic after 95 s of RK4.
+        let mut sys = two_body_system();
+        evolve(&mut sys, 95.0, 10.0, Integrator::Rk4).unwrap();
+        let expected = circular_orbit_position(95.0);
+        let p = sys.bodies[1].position;
+        let e = sys.bodies[0].position;
+        let err = norm([
+            p[0] - e[0] - expected[0],
+            p[1] - e[1] - expected[1],
+            p[2] - e[2] - expected[2],
+        ]);
+        assert!(err < 1e-3, "orbit error {err} m");
+    }
+
+    #[test]
+    fn system_new_validates_inputs() {
+        let with = |b: Body, softening: f64| {
+            System::new(
+                vec![Body::new([1e7, 0.0, 0.0], [0.0; 3], 1.0), b],
+                softening,
+            )
+        };
+        let origin = [0.0; 3];
+        let non_finite = [
+            with(Body::new(origin, origin, f64::NAN), 0.0),
+            with(Body::new(origin, origin, f64::INFINITY), 0.0),
+            with(Body::new(origin, origin, f64::NEG_INFINITY), 0.0),
+            with(Body::new([0.0, f64::NAN, 0.0], origin, 1.0), 0.0),
+            with(Body::new(origin, [0.0, 0.0, f64::INFINITY], 1.0), 0.0),
+            with(Body::with_mu(origin, origin, 1.0, f64::NAN), 0.0),
+            with(Body::with_mu(origin, origin, 1.0, f64::INFINITY), 0.0),
+            with(Body::new(origin, origin, 1.0), f64::NAN),
+            with(Body::new(origin, origin, 1.0), f64::INFINITY),
+            with(Body::new(origin, origin, 1.0), 1e200), // softening² overflows
+        ];
+        for (k, r) in non_finite.iter().enumerate() {
+            assert!(
+                matches!(r, Err(FalakError::NonFinite { .. })),
+                "case {k}: {r:?}"
+            );
+        }
+        let invalid = [
+            with(Body::new(origin, origin, 0.0), 0.0),
+            with(Body::new(origin, origin, -1.0), 0.0),
+            with(Body::with_mu(origin, origin, 1.0, 0.0), 0.0),
+            with(Body::with_mu(origin, origin, 1.0, -MU_EARTH), 0.0),
+            with(Body::new(origin, origin, 1.0), -1.0),
+        ];
+        for (k, r) in invalid.iter().enumerate() {
+            assert!(
+                matches!(r, Err(FalakError::InvalidParameter(_))),
+                "case {k}: {r:?}"
+            );
+        }
+        let ok = with(Body::with_mu(origin, origin, M_EARTH, MU_EARTH), 1e3).unwrap();
+        assert_eq!(ok.softening_sq, 1e6);
+    }
+
+    #[test]
+    fn system_deserialize_validates_and_keeps_format() {
+        let sys = two_body_system();
+        let json = serde_json::to_string(&sys).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let keys: Vec<&String> = value.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["bodies", "softening_sq"]);
+        let back: System = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, sys);
+
+        let rejected = |path: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = value.clone();
+            path(&mut v);
+            serde_json::from_value::<System>(v).is_err()
+        };
+        assert!(rejected(
+            &|v| v["bodies"][1]["mass"] = serde_json::json!(-1.0)
+        ));
+        assert!(rejected(&|v| v["bodies"][0]["mu"] = serde_json::json!(0.0)));
+        assert!(rejected(&|v| v["softening_sq"] = serde_json::json!(-1.0)));
+        assert!(rejected(&|v| v["bodies"] = serde_json::json!([])));
+        assert!(!rejected(&|v| v["softening_sq"] = serde_json::json!(4.0)));
+    }
+
+    #[test]
+    fn accelerations_into_resizes_buffer() {
+        let sys = two_body_system();
+        let expected = compute_accelerations(&sys);
+        for start_len in [0, 1, 5] {
+            let mut buf = vec![[9.0; 3]; start_len];
+            compute_accelerations_into(&sys, &mut buf);
+            assert_eq!(buf, expected, "start_len={start_len}");
         }
     }
 }
