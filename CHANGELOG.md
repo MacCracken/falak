@@ -34,6 +34,7 @@ Implements the follow-ups deferred from the 1.0.1 audit because they needed new 
   - Longitudes change by up to 0.22° (Mercury), 0.14° (Jupiter) and 0.53° (Saturn) over 1950–2050, distances by up to 0.039 AU (Saturn).
   - JPL's nominal accuracy is 15″–600″ in longitude. Meeus Example 32.a (Venus, VSOP87) is matched to 21″ in longitude, 1″ in latitude and 1100 km in distance.
   - `Planet::Earth` is documented as the Earth–Moon barycentre.
+- CI: macOS jobs (tests and the release build) pinned to `macos-15` (arm64). `macos-latest` is migrating to macOS 26 and its jobs sat unassigned long enough to block the 1.0.1 release's CI gate.
 - Version 1.1.0. The roadmap's planned "Precision & Interoperability" milestone becomes v1.2.0 and "Mission Design & Operations" becomes v1.3.0. SECURITY.md lists 1.1.x.
 - Docs: module and `MeanElements` / `propagate_mean_elements` / `encke` docs cross-reference the Brouwer and rectified variants. `drag_acceleration` points to `atmosphere_relative_velocity`, which the integration test now uses.
 

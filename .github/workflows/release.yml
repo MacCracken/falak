@@ -28,7 +28,7 @@ jobs:
             artifact: linux-arm64
             cross: true
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-15 # arm64; pinned, see ci.yml
             artifact: macos-arm64
     steps:
       - uses: actions/checkout@v7
