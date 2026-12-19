@@ -1,6 +1,6 @@
 # 011 — The shape of a perturbation callback
 
-**Status**: Accepted (D10). P1 runs the three forms on the three targets; its result is appended here.
+**Status**: Accepted (D10). P1 ran every form on 2026-12-18 (below)
 **Date**: 2026-12-18
 
 ## Context
@@ -34,3 +34,13 @@ that is not finite ends in `FALAK_ERR_MATH`, as in 1.1.0. A null `cb` is Rust's 
 - **`cb(position, velocity, time, out)`.** Rejected: four parameters, so a capturing closure would not compile for Windows.
 - **`cb(call)`, with the context in the record.** Rejected: the record is falak's and changes at every call, while the context is the
   caller's and does not; keeping them apart keeps each one's owner clear.
+
+## Update (P1, 2026-12-18)
+
+A null callback, a plain function, a function that writes to its context, a capturing closure, and one returned by the function
+that made it all work, with the same bits on x86_64 ELF, aarch64 and PE ([`port-parity.md`](../development/port-parity.md)).
+Through the record a stage of Cowell's method took about one and a half times what it takes with the perturbation written in,
+on a busy host; P6 times it again.
+
+A callee that wants one of falak's own functions on a vector inside the record passes `call + offsetof(FalakPerturbCall,
+position)`: Cyrius does not take the address of a field.

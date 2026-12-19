@@ -16,9 +16,9 @@ Decisions about falak: what we chose, the context, and the consequences we accep
 | [006](006-cyrius-port-rust-spec-accuracy-reference.md) | Port to Cyrius as 2.0.0: Rust 1.1.0 is the functional spec, accuracy is the reference | Accepted |
 | [007](007-port-api-divergences.md) | The divergence register from Rust 1.1.0 | Accepted (rows appended as the port finds them) |
 | [008](008-two-gates-truth-and-bits.md) | Two gates: the truth and the bits | Accepted (P4 fixes K) |
-| [009](009-correct-rounding-and-rust-float-semantics.md) | Correct rounding, and Rust's float semantics | Accepted (P2 pending) |
+| [009](009-correct-rounding-and-rust-float-semantics.md) | Correct rounding, and Rust's float semantics | Accepted |
 | [010](010-json-byte-compatible-with-1x.md) | JSON byte-compatible with 1.x | Accepted (P5 pending) |
-| [011](011-perturbation-callbacks.md) | The shape of a perturbation callback | Accepted (P1 pending) |
+| [011](011-perturbation-callbacks.md) | The shape of a perturbation callback | Accepted |
 
 001–005 were written for the Rust crate and moved here from `docs/architecture/adr/` on 2026-12-18. The plan of record is
 the [port plan](../development/falak-port-plan.md). Why a decision was made lives here; what is non-obvious about the code

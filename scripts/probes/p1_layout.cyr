@@ -1,0 +1,318 @@
+# P1's cost half (D9, D10, §1.2 row 12): what records, helper calls, a run-time flag and a callback cost against f64
+# locals, in the shapes falak has: the N-body pair loop, the tree walk's opening test, and one stage of Cowell's method.
+# Run by scripts/probes/run.sh --timing, alone on one pinned core. Every form of a shape must give the same bits.
+
+include "lib/chrono.cyr"
+
+struct P1Vec3 { x: f64; y: f64; z: f64; }
+struct P1Body { position: P1Vec3; velocity: P1Vec3; mass: f64; mu: f64; }
+struct P1Call { position: P1Vec3; velocity: P1Vec3; time: f64; acceleration: P1Vec3; }
+
+const BODIES = 64;
+const BODY = sizeof(P1Body);
+const MU = offsetof(P1Body, mu);
+
+# A raw address as a body.
+fn as_body(p): *P1Body { return p; }
+# A raw address as a vector.
+fn as_vec(p): *P1Vec3 { return p; }
+# A raw address as a call record.
+fn as_call(p): *P1Call { return p; }
+
+# The pair loop through raw loads and f64 locals.
+fn pairs_raw(b, acc): i64 {
+    var i = 0;
+    while (i < BODIES) {
+        var pi = b + i * BODY;
+        var ai = acc + i * 24;
+        var mi: f64 = load64(pi + MU);
+        var j = i + 1;
+        while (j < BODIES) {
+            var pj = b + j * BODY;
+            var aj = acc + j * 24;
+            var xi: f64 = load64(pi);
+            var yi: f64 = load64(pi + 8);
+            var zi: f64 = load64(pi + 16);
+            var xj: f64 = load64(pj);
+            var yj: f64 = load64(pj + 8);
+            var zj: f64 = load64(pj + 16);
+            var dx: f64 = xj - xi;
+            var dy: f64 = yj - yi;
+            var dz: f64 = zj - zi;
+            var r2: f64 = dx * dx + dy * dy + dz * dz;
+            var r: f64 = f64_sqrt(r2);
+            var r3: f64 = r2 * r;
+            var mj: f64 = load64(pj + MU);
+            var fj: f64 = mj / r3;
+            var fi: f64 = mi / r3;
+            var t: f64 = load64(ai);
+            t = t + fj * dx;
+            store64(ai, load64(&t));
+            t = load64(ai + 8);
+            t = t + fj * dy;
+            store64(ai + 8, load64(&t));
+            t = load64(ai + 16);
+            t = t + fj * dz;
+            store64(ai + 16, load64(&t));
+            t = load64(aj);
+            t = t - fi * dx;
+            store64(aj, load64(&t));
+            t = load64(aj + 8);
+            t = t - fi * dy;
+            store64(aj + 8, load64(&t));
+            t = load64(aj + 16);
+            t = t - fi * dz;
+            store64(aj + 16, load64(&t));
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The same through typed records: b.position.x.
+fn pairs_record(b, acc): i64 {
+    var i = 0;
+    while (i < BODIES) {
+        var bi: *P1Body = as_body(b + i * BODY);
+        var ai: *P1Vec3 = as_vec(acc + i * 24);
+        var j = i + 1;
+        while (j < BODIES) {
+            var bj: *P1Body = as_body(b + j * BODY);
+            var aj: *P1Vec3 = as_vec(acc + j * 24);
+            var dx: f64 = bj.position.x - bi.position.x;
+            var dy: f64 = bj.position.y - bi.position.y;
+            var dz: f64 = bj.position.z - bi.position.z;
+            var r2: f64 = dx * dx + dy * dy + dz * dz;
+            var r: f64 = f64_sqrt(r2);
+            var r3: f64 = r2 * r;
+            var fj: f64 = bj.mu / r3;
+            var fi: f64 = bi.mu / r3;
+            ai.x = ai.x + fj * dx;
+            ai.y = ai.y + fj * dy;
+            ai.z = ai.z + fj * dz;
+            aj.x = aj.x - fi * dx;
+            aj.y = aj.y - fi * dy;
+            aj.z = aj.z - fi * dz;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# c = a + s·b.
+fn axpy(a: *P1Vec3, s: f64, b: *P1Vec3, c: *P1Vec3): i64 {
+    c.x = a.x + s * b.x;
+    c.y = a.y + s * b.y;
+    c.z = a.z + s * b.z;
+    return 0;
+}
+
+# The same with a vector helper called twice a pair.
+fn pairs_helper(b, acc): i64 {
+    var d: P1Vec3;
+    var i = 0;
+    while (i < BODIES) {
+        var bi: *P1Body = as_body(b + i * BODY);
+        var ai: *P1Vec3 = as_vec(acc + i * 24);
+        var j = i + 1;
+        while (j < BODIES) {
+            var bj: *P1Body = as_body(b + j * BODY);
+            var aj: *P1Vec3 = as_vec(acc + j * 24);
+            d.x = bj.position.x - bi.position.x;
+            d.y = bj.position.y - bi.position.y;
+            d.z = bj.position.z - bi.position.z;
+            var r2: f64 = d.x * d.x + d.y * d.y + d.z * d.z;
+            var r: f64 = f64_sqrt(r2);
+            var r3: f64 = r2 * r;
+            var fj: f64 = bj.mu / r3;
+            var fi: f64 = -(bi.mu / r3);
+            axpy(ai, fj, &d, ai);
+            axpy(aj, fi, &d, aj);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The tree walk's opening test with the criterion as a run-time flag.
+fn open_flag(barnes, size: f64, d2: f64, t2: f64, rb2: f64): i64 {
+    if (barnes == 1) { return d2 > rb2; }
+    return size * size < t2 * d2;
+}
+# The same with one criterion compiled in.
+fn open_fixed(size: f64, d2: f64, t2: f64, rb2: f64): i64 {
+    return size * size < t2 * d2;
+}
+
+# A perturbation, called through D10's record.
+fn drag_cb(ctx, call): i64 {
+    var c: *P1Call = as_call(call);
+    var k: f64 = -0.001;
+    c.acceleration.x = k * c.velocity.x;
+    c.acceleration.y = k * c.velocity.y;
+    c.acceleration.z = k * c.velocity.z;
+    return 0;
+}
+
+# One stage's acceleration with the perturbation written in.
+fn stage_inline(p: *P1Vec3, v: *P1Vec3, out: *P1Vec3): i64 {
+    var r2: f64 = p.x * p.x + p.y * p.y + p.z * p.z;
+    var r: f64 = f64_sqrt(r2);
+    var m: f64 = -(398600441800000.0 / (r2 * r));
+    var k: f64 = -0.001;
+    out.x = m * p.x + k * v.x;
+    out.y = m * p.y + k * v.y;
+    out.z = m * p.z + k * v.z;
+    return 0;
+}
+
+# The same through the callback.
+fn stage_callback(p: *P1Vec3, v: *P1Vec3, out: *P1Vec3, cb: *fn, ctx): i64 {
+    var r2: f64 = p.x * p.x + p.y * p.y + p.z * p.z;
+    var r: f64 = f64_sqrt(r2);
+    var m: f64 = -(398600441800000.0 / (r2 * r));
+    var c: P1Call;
+    c.position = *p;
+    c.velocity = *v;
+    c.time = 0.0;
+    c.acceleration.x = 0.0;
+    c.acceleration.y = 0.0;
+    c.acceleration.z = 0.0;
+    callptr(cb, ctx, &c);
+    out.x = m * p.x + c.acceleration.x;
+    out.y = m * p.y + c.acceleration.y;
+    out.z = m * p.z + c.acceleration.z;
+    return 0;
+}
+
+const FORMS = 8;
+const ROUNDS = 101;                           # the forms alternate within a round, so a busy host slows them alike
+
+# One round of one form: (nanoseconds, a digest of its results, operations timed).
+fn round_of(form, b, acc): (i64, i64, i64) {
+    var k = 0;
+    while (k < BODIES * 3) {
+        store64(acc + k * 8, 0);
+        k = k + 1;
+    }
+    var digest = 0;
+    var ops = 0;
+    var t0 = clock_now_ns();
+    if (form < 3) {
+        ops = BODIES * (BODIES - 1) / 2 * 8;
+        var n = 0;
+        while (n < 8) {
+            if (form == 0) { pairs_raw(b, acc); }
+            if (form == 1) { pairs_record(b, acc); }
+            if (form == 2) { pairs_helper(b, acc); }
+            n = n + 1;
+        }
+    } elif (form < 6) {
+        ops = 20000;
+        var i = 0;
+        while (i < ops) {
+            var d2: f64 = f64_from(i & 1023) + 0.5;
+            if (form == 3) { digest = digest + open_flag(0, 8.0, d2, 0.25, 9.0); }
+            if (form == 4) { digest = digest + open_fixed(8.0, d2, 0.25, 9.0); }
+            if (form == 5) { digest = digest + (d2 > 256.0); }
+            i = i + 1;
+        }
+    } else {
+        ops = 20000;
+        var p: P1Vec3;
+        var v: P1Vec3;
+        var o: P1Vec3;
+        p.y = 1000.0;
+        p.z = -2000.0;
+        v.x = 10.0;
+        v.y = 7500.0;
+        v.z = 1.0;
+        var j = 0;
+        while (j < ops) {
+            p.x = 7000000.0 + f64_from(j & 1023);
+            if (form == 6) { stage_inline(&p, &v, &o); }
+            if (form == 7) { stage_callback(&p, &v, &o, &drag_cb, 0); }
+            digest = digest ^ (load64(&o) + j);
+            j = j + 1;
+        }
+    }
+    var t1 = clock_now_ns();
+    k = 0;
+    while (k < BODIES * 3) {
+        digest = digest ^ (load64(acc + k * 8) + k);
+        k = k + 1;
+    }
+    return (t1 - t0, digest, ops);
+}
+
+# The form's name.
+fn form_name(form): i64 {
+    if (form == 0) { return "pairs_raw"; }
+    if (form == 1) { return "pairs_record"; }
+    if (form == 2) { return "pairs_helper"; }
+    if (form == 3) { return "open_flag"; }
+    if (form == 4) { return "open_fixed"; }
+    if (form == 5) { return "open_floor"; }
+    if (form == 6) { return "stage_inline"; }
+    return "stage_callback";
+}
+
+# Runs the rounds and prints each form's least time in picoseconds an operation.
+fn main(): i64 {
+    alloc_init();
+    var b = alloc(BODIES * BODY);
+    var acc = alloc(BODIES * 24);
+    var i = 0;
+    while (i < BODIES) {
+        var q: *P1Body = as_body(b + i * BODY);
+        q.position.x = f64_from(i * 37 % 101);
+        q.position.y = f64_from(i * 53 % 103) * 1.5;
+        q.position.z = f64_from(i * 71 % 107) * 0.75;
+        q.velocity.x = 0.0;
+        q.velocity.y = 0.0;
+        q.velocity.z = 0.0;
+        q.mass = 1.0;
+        q.mu = 1.0 + f64_from(i);
+        i = i + 1;
+    }
+    var least: i64[8];
+    var seen: i64[8];
+    var f = 0;
+    while (f < FORMS) {
+        least[f] = 0x7FFFFFFFFFFFFFFF;
+        f = f + 1;
+    }
+    var n = 0;
+    while (n < ROUNDS) {
+        f = 0;
+        while (f < FORMS) {
+            var ns, d, ops = round_of(f, b, acc);
+            var ps = ns * 1000 / ops;
+            if (ps < least[f]) { least[f] = ps; }
+            seen[f] = d;
+            f = f + 1;
+        }
+        n = n + 1;
+    }
+    f = 0;
+    while (f < FORMS) {
+        var s = form_name(f);
+        print(s, strlen(s));
+        print(" min_ps ", 8);
+        print_num(least[f]);
+        println("");
+        f = f + 1;
+    }
+    if (seen[0] != seen[1] || seen[0] != seen[2] || seen[3] != seen[4] || seen[3] != seen[5] || seen[6] != seen[7]) {
+        println("the forms of a shape differ");
+        return 1;
+    }
+    println("every form of a shape gives the same bits");
+    return 0;
+}
+
+var layout_status = main();
+sys_exit_group(layout_status);

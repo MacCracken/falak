@@ -1,0 +1,2 @@
+f2f6b69fa86e0bc47030be73d3657459beda6e1ff281b0dd8da2c773c1608ad4  tests/golden/math.tsv
+29ef559dc6ab1de8fbc8c07403103b2c74d81c2edf2ec15a214ff78b37419f29  tests/golden/text.tsv

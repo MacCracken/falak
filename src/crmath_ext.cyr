@@ -1,0 +1,449 @@
+# crmath_ext.cyr — correctly rounded sinh, cosh, asinh and atanh (D12, ADR 009): the four functions falak calls that
+# ganita's correctly rounded tier does not have yet (port plan §10, L1). UPSTREAM(L1): delete this file and
+# src/crmath_data.cyr when the pinned ganita has them.
+# own: the correctly rounded kernels; their literals are exact binary64 values
+#
+# Each returns round-to-nearest-even of the exact value for every binary64 argument, from + − × ÷, f64_sqrt and
+# integer operations only, so the bits are the same on every target. They stand on ganita 1.5.0's private kernels
+# (`_gcr_*`, in the stdlib at the pin): the double-double and triple-double steps, exp's and ln's two cores, expm1
+# as a double-double and a triple-double. A ganita that renames one of those stops this file from compiling; it
+# cannot change a result in silence, because scripts/oracle/cr_verify.py holds all four to MPFR.
+#
+# Ziv's strategy, as in ganita. `_falak_cr_<f>_fast` gives (RN(f), 1) when both ends of a proven error bound round
+# alike, and (0, 0) when they do not; the accurate path is a triple-double within 2^-144 of the result (measured by
+# cr_verify.py before its rounding: 2^-146 at worst), rounded once; `_falak_cr_<f>` is the function. sinh, cosh, asinh
+# and atanh are transcendental at every algebraic x ≠ 0 (Lindemann–Weierstrass), so no argument but 0 (and atanh's
+# ±1) is exact or a tie. 2^-144 is past the hardest case expected for 2^64 arguments, about 2^-(53 + 64); no table of
+# worst cases was found, so that is argued, not enumerated.
+#
+# With a = |x|:
+# - a is returned as it is below 2^-26 (atanh: 2^-27): the next term, a³/6 or a³/3, is then under half the gap to
+#   a's neighbour on its side. cosh is 1 there: a²/2 < 2^-53.
+# - sinh, cosh, a < 64: E = expm1(a), D = E + 1. 2·sinh a = E + E/D and 2·cosh a = D + 1/D: sums of positive
+#   terms, so nothing cancels, and E's error enters at most twice (dE·(1 + 1/D²), D ≥ 1).
+# - sinh, cosh, a ≥ 64: e^a/2. The e^-a/2 left out is below 2^-184 of it.
+# - asinh, atanh, a < 2^-10: the odd series, exact first term. The tables hold seven more terms; what is dropped is
+#   below 2^-160 of the result.
+# - asinh, a < 2^80: ln(a + √(1 + a²)). From 2^80: ln a + ln 2; the 1/(4a²) left out is below 2^-162.
+# - atanh, a ≥ 2^-10: ln((1 + a)/(1 − a))/2, with 1 + a and 1 − a exact as double-doubles.
+
+# x with a signalling NaN quieted: bit 51 set, sign and payload kept. For a NaN x only.
+#must_use
+fn _falak_cr_quiet(x: f64): f64 {
+    var q: f64 = load64(&x) | 0x0008000000000000;
+    return q;
+}
+
+# y with the sign of x, for y ≥ 0.
+#must_use
+fn _falak_cr_signed(y: f64, x: f64): f64 {
+    var r: f64 = load64(&y) | (load64(&x) & 0x8000000000000000);
+    return r;
+}
+
+# The rounding test: (RN(hi + lo), 1) when hi + (lo ∓ err) round alike, or (0, 0).
+#must_use
+fn _falak_cr_test(hi: f64, lo: f64, err: f64): (f64, i64) {
+    var u: f64 = hi + (lo - err);
+    var v: f64 = hi + (lo + err);
+    if (u == v) { return (u, 1); }
+    return (0.0, 0);
+}
+
+# ── sinh and cosh ────────────────────────────
+
+# 2·sinh a (`odd` = 1) or 2·cosh a (`odd` = 0) for 2^-26 ≤ a < 64, as (hi, lo, err). err is expm1's bound twice,
+# widened by 2^-10 for its own rounding, and 2^-99 of the sum for the division (below 2^-101) and the roundings of
+# lo.
+#must_use
+fn _falak_cr_hyp_core(a: f64, odd): (f64, f64, f64) {
+    var e0, e1, err = _gcr_expm1_dd(a);
+    var eh, el = _gcr_fast_two_sum(e0, e1);       # E, normalised
+    var dh, dt = _gcr_two_sum(1.0, eh);
+    var dl: f64 = dt + el;                        # D = E + 1 = e^a
+    var nh: f64 = 1.0;
+    var nl: f64 = 0.0;
+    var fh: f64 = dh;
+    var fl: f64 = dl;
+    if (odd == 1) {
+        nh = eh;
+        nl = el;
+        fh = eh;
+        fl = el;
+    }
+    var qh: f64 = nh / dh;                        # (E or 1)/D by one corrected division
+    var p, pe = _gcr_two_prod(qh, dh);
+    var r: f64 = (((nh - p) - pe) + nl) - (qh * dl);
+    var ql: f64 = r / dh;
+    var sh, st = _gcr_two_sum(fh, qh);
+    var sl: f64 = st + (fl + ql);
+    var slack: f64 = 2.001953125;                 # 2·(1 + 2^-10)
+    var k99: f64 = 0x39C0000000000000;            # 2^-99
+    var bound: f64 = (err * slack) + (sh * k99);
+    return (sh, sl, bound);
+}
+
+# The same by the accurate path: 2·sinh a or 2·cosh a for 2^-26 ≤ a < 64, as a triple-double at out[0..2].
+fn _falak_cr_hyp_td(a: f64, odd, out): i64 {
+    var e: f64[3];
+    var q: f64[3];
+    _gcr_expm1_td(a, &e);
+    var dh, dm, dl = _gcr_td_add_d(e[0], e[1], e[2], 1.0);
+    var fh: f64 = dh;
+    var fm: f64 = dm;
+    var fl: f64 = dl;
+    if (odd == 1) {
+        _gcr_td_div(e[0], e[1], e[2], dh, dm, dl, &q);
+        fh = e[0];
+        fm = e[1];
+        fl = e[2];
+    } else {
+        _gcr_td_div(1.0, 0.0, 0.0, dh, dm, dl, &q);
+    }
+    var sh, sm, sl = _gcr_td_add(fh, fm, fl, q[0], q[1], q[2]);
+    store64(out, load64(&sh));
+    store64(out + 8, load64(&sm));
+    store64(out + 16, load64(&sl));
+    return 0;
+}
+
+# What sinh and cosh answer without a core: (value, 1) for a NaN, an infinity, an overflow or a tiny x, or (0, 0).
+# 710.4758600739439 is the last double whose sinh and cosh round to a finite value.
+#must_use
+fn _falak_cr_hyp_special(x: f64, odd): (f64, i64) {
+    if (x != x) {
+        var q: f64 = _falak_cr_quiet(x);
+        return (q, 1);
+    }
+    var ax = load64(&x) & 0x7FFFFFFFFFFFFFFF;
+    if (ax < 0x3E50000000000000) {                # |x| < 2^-26, ±0 and the subnormals among them
+        if (odd == 1) { return (x, 1); }
+        return (1.0, 1);
+    }
+    if (ax > 0x408633CE8FB9F87D) {                # |x| > 710.4758600739439, ±∞ among them
+        var inf: f64 = _GCR_INF;
+        if (odd == 1) { inf = _falak_cr_signed(inf, x); }
+        return (inf, 1);
+    }
+    return (0.0, 0);
+}
+
+# sinh x (`odd` = 1) or cosh x by the fast path: (the result, 1), or (0, 0) when the rounding test fails.
+#must_use
+fn _falak_cr_hyp_fast(x: f64, odd): (f64, i64) {
+    var sv, sp = _falak_cr_hyp_special(x, odd);
+    if (sp == 1) { return (sv, 1); }
+    var a: f64 = f64_abs(x);
+    var y: f64 = 0.0;
+    var ok = 0;
+    if (a < 64.0) {
+        var hi, lo, err = _falak_cr_hyp_core(a, odd);
+        var t, t1 = _falak_cr_test(hi, lo, err);
+        y = t * 0.5;
+        ok = t1;
+    } else {
+        var eh, el, e = _gcr_exp_core(a, 0.0);
+        var k69: f64 = 0x3BA0000000000000;        # 2^-69, exp's own bound
+        var ok2, y2 = _gcr_exp_fin(eh, el, e - 1, k69);
+        y = y2;
+        ok = ok2;
+    }
+    if (ok == 0) { return (0.0, 0); }
+    if (odd == 1) { y = _falak_cr_signed(y, x); }
+    return (y, 1);
+}
+
+# sinh x (`odd` = 1) or cosh x by the accurate path alone, for every x.
+#must_use
+fn _falak_cr_hyp_slow(x: f64, odd): f64 {
+    var sv, sp = _falak_cr_hyp_special(x, odd);
+    if (sp == 1) { return sv; }
+    var a: f64 = f64_abs(x);
+    var y: f64 = 0.0;
+    var buf: f64[3];
+    if (a < 64.0) {
+        _falak_cr_hyp_td(a, odd, &buf);
+        y = _gcr_rn3(buf[0], buf[1], buf[2]);
+        y = y * 0.5;                              # exact: y ≥ 2^-25
+    } else {
+        var e = _gcr_exp_acc_core(a, 0.0, 0.0, &buf);
+        y = _gcr_cr_finish(e - 1, buf[0], buf[1], buf[2]);
+    }
+    if (odd == 1) { y = _falak_cr_signed(y, x); }
+    return y;
+}
+
+# sinh x, correctly rounded. sinh(±0) = ±0, sinh(±∞) = ±∞, a NaN comes back quiet. Mirrors `f64::sinh`.
+#must_use
+fn _falak_cr_sinh(x: f64): f64 {
+    var y, ok = _falak_cr_hyp_fast(x, 1);
+    if (ok == 1) { return y; }
+    var z: f64 = _falak_cr_hyp_slow(x, 1);
+    return z;
+}
+
+# cosh x, correctly rounded. cosh(±0) = 1, cosh(±∞) = +∞, a NaN comes back quiet. Mirrors `f64::cosh`.
+#must_use
+fn _falak_cr_cosh(x: f64): f64 {
+    var y, ok = _falak_cr_hyp_fast(x, 0);
+    if (ok == 1) { return y; }
+    var z: f64 = _falak_cr_hyp_slow(x, 0);
+    return z;
+}
+
+# ── asinh and atanh ────────────────────────────
+
+# ln(yh + yl) for a normal yh > 0 and |yl| ≤ 2^-51·yh, as (hi, lo, err): ln yh + τ with τ = yl/yh. err is ln's
+# bound, the rounding of lo + τ, and 2^-99 for τ's own rounding, the τ²/2 left out (below 2^-103) and the
+# argument's error.
+#must_use
+fn _falak_cr_ln_dd(yh: f64, yl: f64): (f64, f64, f64) {
+    var hi, lo, err = _gcr_ln_core(load64(&yh), 0);
+    var lo2: f64 = lo + (yl / yh);
+    var k52: f64 = 0x3CB0000000000000;            # 2^-52
+    var k99: f64 = 0x39C0000000000000;            # 2^-99
+    var err2: f64 = (err + (f64_abs(lo2) * k52)) + k99;
+    return (hi, lo2, err2);
+}
+
+# ln(y0 + y1 + y2) for a normalised triple-double y ≥ 1 + 2^-10, as a triple-double at out[0..2]: ln y0 by its
+# accurate path, plus τ − τ²/2 with τ = (y1 + y2)/y0 as a double-double. The τ³/3 left out is below 2^-157.
+fn _falak_cr_ln_td(y0: f64, y1: f64, y2: f64, out): i64 {
+    var buf: f64[3];
+    _gcr_ln_acc_td(y0, &buf);
+    var th: f64 = y1 / y0;
+    var p, pe = _gcr_two_prod(th, y0);
+    var d: f64 = ((y1 - p) - pe) + y2;
+    var tl: f64 = (d / y0) - ((0.5 * th) * th);
+    var zh, zm, zl = _gcr_td_add(buf[0], buf[1], buf[2], th, tl, 0.0);
+    store64(out, load64(&zh));
+    store64(out + 8, load64(&zm));
+    store64(out + 16, load64(&zl));
+    return 0;
+}
+
+# x + x³·(c1 + c2·x² + …) for 2^-27 ≤ |x| < 2^-10, the coefficients c1 … c7 as triple-doubles at `table`,
+# by the fast path: (the result, 1) or (0, 0). Four terms (the fifth is below 2^-100 of x); t carries at most seven
+# roundings.
+#must_use
+fn _falak_cr_odd_fast(x: f64, table): (f64, i64) {
+    var c1: f64 = load64(table);
+    var c2: f64 = load64(table + 24);
+    var c3: f64 = load64(table + 48);
+    var c4: f64 = load64(table + 72);
+    var z: f64 = x * x;
+    var s: f64 = c1 + (z * (c2 + (z * (c3 + (z * c4)))));
+    var t: f64 = (z * x) * s;
+    var k49: f64 = 0x3CE0000000000000;            # 2^-49
+    var err: f64 = f64_abs(t) * k49;
+    var y, ok = _falak_cr_test(x, t, err);
+    return (y, ok);
+}
+
+# The same by the accurate path, as a triple-double at out[0..2]: Horner on the exact x², all seven terms.
+fn _falak_cr_odd_td(x: f64, table, out): i64 {
+    var p, pe = _gcr_two_prod(x, x);
+    var sh: f64 = load64(table + 144);
+    var sm: f64 = load64(table + 152);
+    var sl: f64 = load64(table + 160);
+    var k = 5;
+    while (k >= 0) {
+        var ah, am, al = _gcr_td_mul(sh, sm, sl, p, pe, 0.0);
+        var at = table + k * 24;
+        var ch: f64 = load64(at);
+        var cm: f64 = load64(at + 8);
+        var cl: f64 = load64(at + 16);
+        var bh, bm, bl = _gcr_td_add(ch, cm, cl, ah, am, al);
+        sh = bh;
+        sm = bm;
+        sl = bl;
+        k = k - 1;
+    }
+    var uh, um, ul = _gcr_td_mul(sh, sm, sl, p, pe, 0.0);
+    var vh, vm, vl = _gcr_td_mul_d(uh, um, ul, x);
+    var wh, wm, wl = _gcr_td_add_d(vh, vm, vl, x);
+    store64(out, load64(&wh));
+    store64(out + 8, load64(&wm));
+    store64(out + 16, load64(&wl));
+    return 0;
+}
+
+# What asinh answers without a core: (value, 1) for a NaN, ±∞ or a tiny x, or (0, 0).
+#must_use
+fn _falak_cr_asinh_special(x: f64): (f64, i64) {
+    if (x != x) {
+        var q: f64 = _falak_cr_quiet(x);
+        return (q, 1);
+    }
+    var ax = load64(&x) & 0x7FFFFFFFFFFFFFFF;
+    if (ax < 0x3E50000000000000 || ax == 0x7FF0000000000000) { return (x, 1); }    # |x| < 2^-26, ±∞
+    return (0.0, 0);
+}
+
+# asinh x by the fast path: (the result, 1), or (0, 0) when the rounding test fails.
+#must_use
+fn _falak_cr_asinh_fast(x: f64): (f64, i64) {
+    var sv, sp = _falak_cr_asinh_special(x);
+    if (sp == 1) { return (sv, 1); }
+    var a: f64 = f64_abs(x);
+    var ax = load64(&a);
+    if (ax < 0x3F50000000000000) {                # |x| < 2^-10
+        var y0, ok0 = _falak_cr_odd_fast(x, &_FALAK_CR_ASINH);
+        return (y0, ok0);
+    }
+    var hi: f64 = 0.0;
+    var lo: f64 = 0.0;
+    var err: f64 = 0.0;
+    if (ax < 0x44F0000000000000) {                # |x| < 2^80
+        var p, pe = _gcr_two_prod(a, a);
+        var wh, wt = _gcr_two_sum(p, 1.0);
+        var wl: f64 = wt + pe;                    # 1 + a²
+        var s: f64 = f64_sqrt(wh);
+        var q, qe = _gcr_two_prod(s, s);
+        var sl: f64 = (((wh - q) - qe) + wl) / (2.0 * s);
+        var yh, yt = _gcr_two_sum(a, s);
+        var yl: f64 = yt + sl;                    # a + √(1 + a²)
+        var h1, l1, e1 = _falak_cr_ln_dd(yh, yl);
+        hi = h1;
+        lo = l1;
+        err = e1;
+    } else {
+        var h2, l2, e2 = _gcr_ln_core(ax, 1);     # ln(2a): one more power of 2
+        hi = h2;
+        lo = l2;
+        err = e2;
+    }
+    var y, ok = _falak_cr_test(hi, lo, err);
+    if (ok == 0) { return (0.0, 0); }
+    var z: f64 = _falak_cr_signed(y, x);
+    return (z, 1);
+}
+
+# asinh a for a finite a ≥ 2^-26, as a triple-double at out[0..2].
+fn _falak_cr_asinh_td(a: f64, out): i64 {
+    var ax = load64(&a);
+    if (ax < 0x3F50000000000000) { return _falak_cr_odd_td(a, &_FALAK_CR_ASINH, out); }
+    var b: f64[3];
+    if (ax < 0x44F0000000000000) {
+        var p, pe = _gcr_two_prod(a, a);
+        var w0, w1, w2 = _gcr_td_add_d(p, pe, 0.0, 1.0);
+        _gcr_td_sqrt(w0, w1, w2, &b);
+        var ta, tb, tc = _gcr_td_add_d(b[0], b[1], b[2], a);
+        var y0, y1, y2 = _gcr_td_norm(ta, tb, tc);
+        return _falak_cr_ln_td(y0, y1, y2, out);
+    }
+    _gcr_ln_acc_td(a, &b);
+    var lh: f64 = _GCR_CR_LN_LN2H;
+    var lm: f64 = _GCR_CR_LN_LN2M;
+    var ll: f64 = _GCR_CR_LN_LN2L;
+    var h, m = _gcr_fast_two_sum(lh, lm);
+    var z0, z1, z2 = _gcr_td_add(b[0], b[1], b[2], h, m, ll);
+    store64(out, load64(&z0));
+    store64(out + 8, load64(&z1));
+    store64(out + 16, load64(&z2));
+    return 0;
+}
+
+# asinh x by the accurate path alone, for every x.
+#must_use
+fn _falak_cr_asinh_acc(x: f64): f64 {
+    var sv, sp = _falak_cr_asinh_special(x);
+    if (sp == 1) { return sv; }
+    var a: f64 = f64_abs(x);
+    var b: f64[3];
+    _falak_cr_asinh_td(a, &b);
+    var y: f64 = _gcr_rn3(b[0], b[1], b[2]);
+    var r: f64 = _falak_cr_signed(y, x);
+    return r;
+}
+
+# asinh x, correctly rounded. asinh(±0) = ±0, asinh(±∞) = ±∞, a NaN comes back quiet. Mirrors `f64::asinh`.
+#must_use
+fn _falak_cr_asinh(x: f64): f64 {
+    var y, ok = _falak_cr_asinh_fast(x);
+    if (ok == 1) { return y; }
+    var z: f64 = _falak_cr_asinh_acc(x);
+    return z;
+}
+
+# What atanh answers without a core: (value, 1) for a NaN, |x| ≥ 1 or a tiny x, or (0, 0).
+#must_use
+fn _falak_cr_atanh_special(x: f64): (f64, i64) {
+    if (x != x) {
+        var q: f64 = _falak_cr_quiet(x);
+        return (q, 1);
+    }
+    var ax = load64(&x) & 0x7FFFFFFFFFFFFFFF;
+    if (ax < 0x3E40000000000000) { return (x, 1); }                 # |x| < 2^-27
+    if (ax > 0x3FF0000000000000) {
+        var nan: f64 = _gcr_nan();                # the same quiet NaN on every target
+        return (nan, 1);
+    }
+    if (ax == 0x3FF0000000000000) {
+        var inf: f64 = _falak_cr_signed(_GCR_INF, x);
+        return (inf, 1);
+    }
+    return (0.0, 0);
+}
+
+# atanh x by the fast path: (the result, 1), or (0, 0) when the rounding test fails.
+#must_use
+fn _falak_cr_atanh_fast(x: f64): (f64, i64) {
+    var sv, sp = _falak_cr_atanh_special(x);
+    if (sp == 1) { return (sv, 1); }
+    var a: f64 = f64_abs(x);
+    if (load64(&a) < 0x3F50000000000000) {        # |x| < 2^-10
+        var y0, ok0 = _falak_cr_odd_fast(x, &_FALAK_CR_ATANH);
+        return (y0, ok0);
+    }
+    var nh, nl = _gcr_fast_two_sum(1.0, a);
+    var mh, ml = _gcr_fast_two_sum(1.0, -a);
+    var q: f64 = nh / mh;                         # (1 + a)/(1 − a) by one corrected division
+    var p, pe = _gcr_two_prod(q, mh);
+    var ql: f64 = ((((nh - p) - pe) + nl) - (q * ml)) / mh;
+    var yh, yl = _gcr_fast_two_sum(q, ql);
+    var hi, lo, err = _falak_cr_ln_dd(yh, yl);
+    var y, ok = _falak_cr_test(hi, lo, err);
+    if (ok == 0) { return (0.0, 0); }
+    var z: f64 = _falak_cr_signed(y * 0.5, x);
+    return (z, 1);
+}
+
+# atanh a for 2^-27 ≤ a < 1, as a triple-double at out[0..2] and how many times atanh a it is: 1 from the series, 2
+# from the logarithm.
+fn _falak_cr_atanh_td(a: f64, out): i64 {
+    if (load64(&a) < 0x3F50000000000000) {
+        _falak_cr_odd_td(a, &_FALAK_CR_ATANH, out);
+        return 1;
+    }
+    var nh, nl = _gcr_fast_two_sum(1.0, a);
+    var mh, ml = _gcr_fast_two_sum(1.0, -a);
+    var q: f64[3];
+    _gcr_td_div(nh, nl, 0.0, mh, ml, 0.0, &q);
+    _falak_cr_ln_td(q[0], q[1], q[2], out);
+    return 2;
+}
+
+# atanh x by the accurate path alone, for every x.
+#must_use
+fn _falak_cr_atanh_acc(x: f64): f64 {
+    var sv, sp = _falak_cr_atanh_special(x);
+    if (sp == 1) { return sv; }
+    var a: f64 = f64_abs(x);
+    var b: f64[3];
+    var times = _falak_cr_atanh_td(a, &b);
+    var y: f64 = _gcr_rn3(b[0], b[1], b[2]);
+    if (times == 2) { y = y * 0.5; }
+    var r: f64 = _falak_cr_signed(y, x);
+    return r;
+}
+
+# atanh x, correctly rounded. atanh(±0) = ±0, atanh(±1) = ±∞, NaN outside [−1, 1], a NaN comes back quiet.
+# Mirrors `f64::atanh`.
+#must_use
+fn _falak_cr_atanh(x: f64): f64 {
+    var y, ok = _falak_cr_atanh_fast(x);
+    if (ok == 1) { return y; }
+    var z: f64 = _falak_cr_atanh_acc(x);
+    return z;
+}

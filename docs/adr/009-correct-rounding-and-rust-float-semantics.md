@@ -1,6 +1,6 @@
 # 009 — Correct rounding, and Rust's float semantics
 
-**Status**: Accepted (D12). P2 verifies the functions over falak's arguments before M1; its result is appended here.
+**Status**: Accepted (D12). P2 verified the functions on 2026-12-18 (below)
 **Date**: 2026-12-18
 
 ## Context
@@ -37,3 +37,17 @@ grows.
 
 - **ganita's plain hyperbolics.** Rejected: not correctly rounded, and `cosh` and `asinh` differ between targets.
 - **Wait for ganita's G-6.** Rejected: it would block M1, and upstream requests never block the port.
+
+## Update (P2, 2026-12-18)
+
+`scripts/oracle/cr_verify.py` compared 7,249,229 arguments with MPFR on each of the three targets: 0 mismatches, and the same
+bits everywhere ([`port-parity.md`](../development/port-parity.md)).
+
+The accurate paths of falak's four are within 2^-144 of the result before their rounding, measured at 400 bits; the hardest
+case expected for 2^64 arguments needs about 2^-117.
+
+falak's four stand on ganita's **private** kernels (`_gcr_*`): the double-double and triple-double steps, the cores of `exp`
+and `ln`, and `expm1` in both precisions. Copying those kernels and their tables under falak's names would have made the file
+self-contained, at the price of a second copy of ganita's exp and ln tables to keep. The coupling is safe at the pin, which
+`cyrius.lock` holds. A consumer on a later toolchain whose ganita has renamed a kernel gets a compile error, never a wrong
+value, and by then ganita may have the four functions itself.

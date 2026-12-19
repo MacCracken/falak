@@ -13,15 +13,15 @@ output = "build/falak"
 dce = true
 
 # stdlib leaves, vendored into lib/ by `cyrius deps` and prepended to every compile. A leaf joins with its first caller,
-# so the list never names a module nothing uses. Today's set is what the scaffold (src/main.cyr and the test, bench and
-# fuzz stubs) needs. Planned (port plan §5 step 3):
-#   math        src/mathx.cyr: Rust's f64 min / max / clamp / rem_euclid / copysign / total_cmp / is_finite (D12; M1)
-#   ganita      src/mathx.cyr: the correctly rounded transcendentals, and cbrt (D12; probe P2, then M1)
+# so the list never names a module nothing uses. Beyond the scaffold's set:
+#   math        Rust's f64 min / max / clamp / rem_euclid / copysign / total_cmp / is_finite (D12)
+#   ganita      src/crmath_ext.cyr: the kernels under falak's own sinh, cosh, asinh and atanh (D12, ADR 009)
+# Planned (port plan §5 step 3):
 #   bayan       src/json.cyr and src/error.cyr: the JSON tree, serde_json's and Rust `{}`'s float text (D7, D8; M1)
 #   freelist    src/owned.cyr: owned record arrays with `_drop` (D11; M1)
 #   sakshi      src/logging.cyr, under -D FALAK_LOGGING (D14; M1)
 [deps]
-stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io"]
+stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "math", "ganita"]
 
 # [lib] (dist/falak.cyr) is added when the first module lands (M1): one bundle, its modules in dependency order, and no
 # src/ file includes another (D6).

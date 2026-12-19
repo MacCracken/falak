@@ -1,0 +1,299 @@
+# P1 (port plan §5 step 5): the language forms falak needs, on every target. Each check compares raw bits, so the
+# output is the same text everywhere; scripts/probes/run.sh runs it on x86_64 ELF, aarch64 (qemu) and PE (wine).
+
+var p1_checks = 0;
+var p1_failed = 0;
+
+# Counts one check; names it when it fails.
+fn p1_eq(got, want, what): i64 {
+    p1_checks = p1_checks + 1;
+    if (got == want) { return 0; }
+    p1_failed = p1_failed + 1;
+    print("FAIL ", 5);
+    print(what, strlen(what));
+    print(": got ", 6);
+    fmt_hex(got);
+    print(", want ", 7);
+    fmt_hex(want);
+    println("");
+    return 0;
+}
+
+# p1_eq on an f64's bits.
+fn p1_bits(x: f64, want: f64, what): i64 {
+    return p1_eq(load64(&x), load64(&want), what);
+}
+
+# D9's records, and D10's call record, which holds three of them inline.
+struct P1Vec3 { x: f64; y: f64; z: f64; }
+struct P1State { position: P1Vec3; velocity: P1Vec3; }
+struct P1Call { position: P1Vec3; velocity: P1Vec3; time: f64; acceleration: P1Vec3; }
+# An element map's six values: more than the three a call returns.
+struct P1Six { a: f64; e: f64; i: f64; raan: f64; argp: f64; m: f64; }
+# A callback's context (a drag model's parameters).
+struct P1Drag { k: f64; calls: i64; }
+# An octree node in an arena: child indices, −1 for none, and the body it holds.
+struct P1Node { mass: f64; body: i64; child_0: i64; child_1: i64; }
+
+enum P1Planet { P1_MERCURY = 0; P1_VENUS = 1; P1_EARTH = 2; }
+
+# A raw address as a call record: assigning one to a *T directly warns.
+fn p1_call(p): *P1Call { return p; }
+# A raw address as a context.
+fn p1_drag(p): *P1Drag { return p; }
+# A raw address as a node.
+fn p1_node(p): *P1Node { return p; }
+
+# A raw address as a vector. The address of a record's inner vector is `&s + offsetof(T, field)`: `&s.field` is refused.
+fn p1_vec(p): *P1Vec3 { return p; }
+
+# c = a + s·b, results through an out-pointer, which may be an input.
+fn p1_axpy(a: *P1Vec3, s: f64, b: *P1Vec3, c: *P1Vec3): i64 {
+    var x: f64 = a.x + s * b.x;
+    var y: f64 = a.y + s * b.y;
+    var z: f64 = a.z + s * b.z;
+    c.x = x;
+    c.y = y;
+    c.z = z;
+    return 0;
+}
+
+# The dot product.
+fn p1_dot(a: *P1Vec3, b: *P1Vec3): f64 {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+# A callback that takes no context.
+fn p1_cb_plain(ctx, call): i64 {
+    var c: *P1Call = p1_call(call);
+    c.acceleration.x = 0.5 * c.velocity.x;
+    c.acceleration.y = c.time;
+    c.acceleration.z = 0.0;
+    return 0;
+}
+
+# A callback with a context, which it also writes.
+fn p1_cb_drag(ctx, call): i64 {
+    var d: *P1Drag = p1_drag(ctx);
+    var c: *P1Call = p1_call(call);
+    var k: f64 = -d.k;
+    c.acceleration.x = k * c.velocity.x;
+    c.acceleration.y = k * c.velocity.y;
+    c.acceleration.z = k * c.velocity.z;
+    d.calls = d.calls + 1;
+    return 0;
+}
+
+# What a stage of Cowell's method does with a callback held in a parameter: fills the record, zeroes the acceleration,
+# calls when there is a callback, and adds what came back.
+fn p1_stage(s: *P1State, t: f64, cb: *fn, ctx, out: *P1Vec3): i64 {
+    var call: P1Call;
+    call.position = s.position;
+    call.velocity = s.velocity;
+    call.time = t;
+    call.acceleration.x = 0.0;
+    call.acceleration.y = 0.0;
+    call.acceleration.z = 0.0;
+    if (cb != 0) { callptr(cb, ctx, &call); }
+    out.x = 1.0 + call.acceleration.x;
+    out.y = 2.0 + call.acceleration.y;
+    out.z = 3.0 + call.acceleration.z;
+    return 0;
+}
+
+# A capturing closure made in one fn, returned, and called in another.
+fn p1_make_thrust(thrust: f64): i64 {
+    var f = |ctx, call| {
+        var c: *P1Call = p1_call(call);
+        c.acceleration.z = thrust * 2.0;
+        return 0;
+    };
+    return f;
+}
+
+# (year, month, day of month): mixed integer and float results.
+fn p1_date(): (i64, i64, f64) {
+    return (-4712, 1, 1.5);
+}
+
+# Six results through an out-record.
+fn p1_six(x: f64, out: *P1Six): i64 {
+    out.a = x;
+    out.e = x * 2.0;
+    out.i = x * 3.0;
+    out.raan = x * 4.0;
+    out.argp = x * 5.0;
+    out.m = x * 6.0;
+    return 0;
+}
+
+# The total mass under node `at` of the arena, by recursion.
+fn p1_mass(arena, at): f64 {
+    if (at < 0) { return 0.0; }
+    var n: *P1Node = p1_node(arena + at * sizeof(P1Node));
+    var left: f64 = p1_mass(arena, n.child_0);
+    var right: f64 = p1_mass(arena, n.child_1);
+    return n.mass + left + right;
+}
+
+# A planet's letter, or '?' for a number that is no planet.
+fn p1_letter(p): i64 {
+    match p {
+        P1_MERCURY => { return 77; }
+        P1_VENUS => { return 86; }
+        P1_EARTH => { return 69; }
+        _ => { return 63; }
+    }
+    return 63;
+}
+
+# D9: records, their sizes, copies and out-pointers.
+fn p1_records(): i64 {
+    p1_eq(sizeof(P1Vec3), 24, "a vector's size");
+    p1_eq(sizeof(P1Call), 80, "a call record's size");
+    p1_eq(offsetof(P1Call, time), 48, "time's offset");
+    p1_eq(offsetof(P1Call, acceleration), 56, "acceleration's offset");
+    var a: P1Vec3;
+    a.x = 1.0;
+    a.y = -2.0;
+    a.z = 3.0;
+    var b = a;
+    b.x = 10.0;
+    p1_bits(a.x, 1.0, "a copy is a copy");
+    p1_axpy(&a, 0.5, &b, &a);
+    p1_bits(a.x, 6.0, "axpy x, output over an input");
+    p1_bits(a.y, -3.0, "axpy y");
+    var d: f64 = p1_dot(&a, &b);
+    p1_bits(d, 79.5, "dot");
+    var s: P1State;
+    s.position = a;
+    s.velocity = b;
+    p1_bits(s.velocity.z, 3.0, "a record inside a record");
+    var sp: *P1Vec3 = p1_vec(&s + offsetof(P1State, position));
+    p1_axpy(sp, 2.0, p1_vec(&s + offsetof(P1State, velocity)), sp);
+    p1_bits(s.position.x, 26.0, "the address of an inner record");
+    var six: P1Six;
+    p1_six(1.25, &six);
+    p1_bits(six.m, 7.5, "a sixth result");
+    var y, m, day = p1_date();
+    p1_eq(y, 0 - 4712, "a year");
+    p1_eq(m, 1, "a month");
+    p1_bits(day, 1.5, "a day");
+    return 0;
+}
+
+# D10: the three kinds of callback, and none.
+fn p1_callbacks(): i64 {
+    var s: P1State;
+    s.position.x = 7.0;
+    s.position.y = 8.0;
+    s.position.z = 9.0;
+    s.velocity.x = 2.0;
+    s.velocity.y = 4.0;
+    s.velocity.z = -6.0;
+    var out: P1Vec3;
+    p1_stage(&s, 0.25, 0, 0, &out);
+    p1_bits(out.x, 1.0, "no callback");
+    p1_stage(&s, 0.25, &p1_cb_plain, 0, &out);
+    p1_bits(out.x, 2.0, "a plain function reads the velocity");
+    p1_bits(out.y, 2.25, "a plain function reads the time");
+    var drag: P1Drag;
+    drag.k = 0.125;
+    drag.calls = 0;
+    p1_stage(&s, 0.0, &p1_cb_drag, &drag, &out);
+    p1_stage(&s, 0.0, &p1_cb_drag, &drag, &out);
+    p1_bits(out.z, 3.75, "a function with a context");
+    p1_eq(drag.calls, 2, "a context is written to");
+    # Captures: an f64, a record's address and an integer.
+    var k: f64 = 0.375;
+    var where = &drag;
+    var times = 3;
+    var closure = |ctx, call| {
+        var c: *P1Call = p1_call(call);
+        var d: *P1Drag = p1_drag(where);
+        c.acceleration.x = k * c.position.x;
+        c.acceleration.y = d.k * 8.0;
+        d.calls = d.calls + times;
+        return 0;
+    };
+    p1_stage(&s, 0.0, closure, 0, &out);
+    p1_bits(out.x, 3.625, "a closure's captured f64");
+    p1_bits(out.y, 3.0, "a closure's captured address");
+    p1_eq(drag.calls, 5, "a closure's captured integer");
+    var f = p1_make_thrust(1.5);
+    p1_stage(&s, 0.0, f, 0, &out);
+    p1_bits(out.z, 6.0, "a closure that outlived its maker");
+    return 0;
+}
+
+# D11: recursion over an arena, deeper than the octree's cap of 64.
+fn p1_arena(): i64 {
+    var depth = 80;
+    var arena = alloc(depth * sizeof(P1Node));
+    var i = 0;
+    while (i < depth) {
+        var n: *P1Node = p1_node(arena + i * sizeof(P1Node));
+        n.mass = 0.5;
+        n.body = i;
+        n.child_0 = i + 1;
+        n.child_1 = 0 - 1;
+        if (i == depth - 1) { n.child_0 = 0 - 1; }
+        i = i + 1;
+    }
+    var m: f64 = p1_mass(arena, 0);
+    p1_bits(m, 40.0, "80 levels of recursion");
+    return 0;
+}
+
+# §1.2 rows 7 to 9: Rust's float rules on the stdlib's helpers, and the casts.
+fn p1_floats(): i64 {
+    var tau: f64 = 6.283185307179586;
+    var r: f64 = f64_rem_euclid(-1.0, tau);
+    p1_bits(r, 5.283185307179586, "rem_euclid of a negative");
+    var tiny: f64 = 0x8000000000000001;
+    r = f64_rem_euclid(tiny, tau);
+    p1_bits(r, tau, "rem_euclid can give the divisor itself");
+    r = f64_rem_euclid(-0.0, tau);
+    p1_eq(load64(&r), 0x8000000000000000, "rem_euclid keeps -0");
+    r = f64_copysign(2.5, -0.0);
+    p1_bits(r, -2.5, "copysign");
+    var nan: f64 = 0x7FF8000000000000;
+    r = f64_max(nan, 1.0);
+    p1_bits(r, 1.0, "max ignores a NaN on the left");
+    r = f64_min(1.0, nan);
+    p1_bits(r, 1.0, "min ignores a NaN on the right");
+    r = f64_clamp(nan, -1.0, 1.0);
+    p1_eq(f64_is_nan(load64(&r)), 1, "clamp passes a NaN");
+    p1_eq(f64_total_cmp(-0.0, 0.0), 0 - 1, "total_cmp puts -0 first");
+    p1_eq(f64_to_i32_sat(10000000000.0), 2147483647, "a cast to i32 saturates");
+    p1_eq(f64_to_u32_sat(-3.0), 0, "a cast to u32 saturates at 0");
+    p1_eq(f64_to_i32_sat(nan), 0, "a cast of a NaN is 0");
+    var g: f64 = 0.0000000000667430;
+    p1_eq(load64(&g), 0x3DD2589EFFED8ACC, "a positional literal, G");
+    var mu: f64 = 132712440018000000000.0;
+    p1_eq(load64(&mu), 0x441CC705343910E7, "a positional literal, the Sun's mu");
+    var minus: f64 = -mu;
+    p1_eq(load64(&minus), 0xC41CC705343910E7, "unary minus");
+    p1_eq(p1_letter(P1_EARTH), 69, "an enum member");
+    p1_eq(p1_letter(8), 63, "a number that is no member");
+    return 0;
+}
+
+# Runs the groups and prints the verdict.
+fn main(): i64 {
+    alloc_init();
+    p1_records();
+    p1_callbacks();
+    p1_arena();
+    p1_floats();
+    print("p1_lang: ", 9);
+    print_num(p1_checks);
+    print(" checks, ", 9);
+    print_num(p1_failed);
+    println(" failed");
+    if (p1_failed > 0) { return 1; }
+    return 0;
+}
+
+var p1_status = main();
+sys_exit_group(p1_status);

@@ -1,0 +1,217 @@
+# numtext.cyr — Rust's `{:.N}` and `{:.Ne}` of an f64 (D8): three of 1.1.0's messages print a number so. `{}` is bayan's
+# bayan_f64_to_display. UPSTREAM(L3): delete this file when the stdlib has a fixed-precision printer with Rust's text.
+#
+# The text is the exact value rounded once, half to even. A finite x is m·2^k with an integer m < 2^53, which is a whole
+# number of 10^-s with s = max(0, −k): m·2^k, or m·5^s. Those digits are written out in full, at most 767 of them, so
+# nothing is estimated. They are held nine to a word, the lowest word first.
+
+const _FALAK_NT_WORDS = 88;                  # nine digits each: 792, over the 767 the smallest subnormals reach
+const _FALAK_NT_BASE = 1000000000;
+
+# d[0..n) = d·f + c for a small f; the new count of words.
+fn _falak_nt_scale(d, n, f, c): i64 {
+    var i = 0;
+    while (i < n) {
+        var t = load64(d + i * 8) * f + c;
+        store64(d + i * 8, t % _FALAK_NT_BASE);
+        c = t / _FALAK_NT_BASE;
+        i = i + 1;
+    }
+    if (c > 0) {
+        store64(d + n * 8, c);
+        n = n + 1;
+    }
+    return n;
+}
+
+# Decimal digit i of d, the units digit being 0; 0 past the last word.
+#must_use
+fn _falak_nt_digit(d, n, i): i64 {
+    if (i < 0 || i / 9 >= n) { return 0; }
+    var w = load64(d + i / 9 * 8);
+    var j = i % 9;
+    while (j > 0) {
+        w = w / 10;
+        j = j - 1;
+    }
+    return w % 10;
+}
+
+# How many decimal digits d has (0 for zero).
+#must_use
+fn _falak_nt_count(d, n): i64 {
+    if (n == 0) { return 0; }
+    var w = load64(d + (n - 1) * 8);
+    var c = (n - 1) * 9;
+    while (w > 0) {
+        w = w / 10;
+        c = c + 1;
+    }
+    return c;
+}
+
+# 1 when rounding d at digit `cut` (that digit and those above it are kept) goes up: more than half is cut off, or
+# half and the kept digit is odd.
+#must_use
+fn _falak_nt_up(d, n, cut): i64 {
+    if (cut <= 0) { return 0; }
+    var first = _falak_nt_digit(d, n, cut - 1);
+    if (first != 5) { return first > 5; }
+    var i = cut - 2;
+    while (i >= 0) {
+        if (_falak_nt_digit(d, n, i) != 0) { return 1; }
+        i = i - 1;
+    }
+    return _falak_nt_digit(d, n, cut) & 1;
+}
+
+# The exact decimal of |x|, x finite: its words at d, and (how many, the digits after the point).
+fn _falak_nt_exact(x: f64, d): (i64, i64) {
+    var b = load64(&x) & 0x7FFFFFFFFFFFFFFF;
+    var e = b >> 52;
+    var m = b & 0x000FFFFFFFFFFFFF;
+    if (e == 0) { e = 1; } else { m = m | 0x0010000000000000; }
+    var k = e - 1075;
+    while (m != 0 && k < 0 && (m & 1) == 0) {
+        m = m >> 1;
+        k = k + 1;
+    }
+    var n = 0;
+    while (m > 0) {
+        store64(d + n * 8, m % _FALAK_NT_BASE);
+        m = m / _FALAK_NT_BASE;
+        n = n + 1;
+    }
+    if (n == 0) { return (0, 0); }
+    var f = 2;
+    var left = k;
+    if (k < 0) {
+        f = 5;
+        left = 0 - k;
+    }
+    while (left > 0) {
+        var by = f;
+        var took = 1;
+        while (took < 12 && took < left) {   # 5^12 · 10^9 stays inside an i64
+            by = by * f;
+            took = took + 1;
+        }
+        n = _falak_nt_scale(d, n, by, 0);
+        left = left - took;
+    }
+    if (k < 0) { return (n, 0 - k); }
+    return (n, 0);
+}
+
+# Writes the sign, and a NaN or an infinity whole: (bytes written, 1 when that was all). A NaN has no sign.
+fn _falak_nt_head(x: f64, out): (i64, i64) {
+    if (x != x) {
+        memcpy(out, "NaN", 3);
+        return (3, 1);
+    }
+    var at = 0;
+    if (load64(&x) < 0) {
+        store8(out, 45);
+        at = 1;
+    }
+    if ((load64(&x) & 0x7FFFFFFFFFFFFFFF) == 0x7FF0000000000000) {
+        memcpy(out + at, "inf", 3);
+        return (at + 3, 1);
+    }
+    return (at, 0);
+}
+
+# Rust's `{:.N}` of x at `out`, N = places from 0 to 40; the length, at most 351 bytes: a sign, 309 digits, the point
+# and N.
+fn _falak_fixed(x: f64, places, out): i64 {
+    var at, whole = _falak_nt_head(x, out);
+    if (whole == 1) { return at; }
+    var d: i64[88];
+    var n, scale = _falak_nt_exact(x, &d);
+    var cut = scale - places;                # the digit that becomes the last one printed
+    if (_falak_nt_up(&d, n, cut) == 1) { n = _falak_nt_add(&d, n, cut); }
+    var i = _falak_nt_count(&d, n) - 1;
+    if (i < scale) { i = scale; }            # at least the units digit
+    while (i >= scale) {
+        store8(out + at, 48 + _falak_nt_digit(&d, n, i));
+        at = at + 1;
+        i = i - 1;
+    }
+    if (places == 0) { return at; }
+    store8(out + at, 46);
+    at = at + 1;
+    while (i >= cut) {
+        store8(out + at, 48 + _falak_nt_digit(&d, n, i));
+        at = at + 1;
+        i = i - 1;
+    }
+    return at;
+}
+
+# d += 10^i; the new count of words.
+fn _falak_nt_add(d, n, i): i64 {
+    var w = i / 9;
+    var p = 1;
+    var j = i % 9;
+    while (j > 0) {
+        p = p * 10;
+        j = j - 1;
+    }
+    while (n <= w) {
+        store64(d + n * 8, 0);
+        n = n + 1;
+    }
+    var c = p;
+    while (c > 0) {
+        if (w == n) {
+            store64(d + n * 8, 0);
+            n = n + 1;
+        }
+        var t = load64(d + w * 8) + c;
+        store64(d + w * 8, t % _FALAK_NT_BASE);
+        c = t / _FALAK_NT_BASE;
+        w = w + 1;
+    }
+    return n;
+}
+
+# Rust's `{:.Ne}` of x at `out`, N = places from 0 to 40; the length, at most 48 bytes: a sign, N + 1 digits, the point
+# and the exponent, which has no plus sign and no padding.
+fn _falak_lower_exp(x: f64, places, out): i64 {
+    var at, whole = _falak_nt_head(x, out);
+    if (whole == 1) { return at; }
+    var d: i64[88];
+    var n, scale = _falak_nt_exact(x, &d);
+    var top = _falak_nt_count(&d, n) - 1;    # the leading digit's place
+    if (_falak_nt_up(&d, n, top - places) == 1) {
+        n = _falak_nt_add(&d, n, top - places);
+        top = _falak_nt_count(&d, n) - 1;    # 9.9996 becomes 10.000: the cut digits that follow are not printed
+    }
+    var exponent = 0;
+    if (top < 0) { top = 0; } else { exponent = top - scale; }
+    var i = 0;
+    while (i <= places) {
+        if (i == 1) {
+            store8(out + at, 46);
+            at = at + 1;
+        }
+        store8(out + at, 48 + _falak_nt_digit(&d, n, top - i));
+        at = at + 1;
+        i = i + 1;
+    }
+    store8(out + at, 101);
+    at = at + 1;
+    if (exponent < 0) {
+        store8(out + at, 45);
+        at = at + 1;
+        exponent = 0 - exponent;
+    }
+    var p = 100;
+    while (p > 1 && exponent < p) { p = p / 10; }
+    while (p > 0) {
+        store8(out + at, 48 + exponent / p % 10);
+        at = at + 1;
+        p = p / 10;
+    }
+    return at;
+}

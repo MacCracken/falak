@@ -1,0 +1,175 @@
+# falak's own correctly rounded sinh, cosh, asinh and atanh (src/crmath_ext.cyr), on fixed bits.
+#
+# The wide check is scripts/oracle/cr_verify.py, about a million arguments a function on each target. These rows
+# keep the special values, the ends of every branch, and arguments where the fast path declines, in the suite every
+# target runs. The expected bits are MPFR 4.2.2's.
+
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+
+# One row: function `which` (0 sinh, 1 cosh, 2 asinh, 3 atanh) at the f64 of bits xw gives the bits `want`, on the
+# function itself and on its accurate path alone. Two NaNs are equal.
+fn row(which, xw, want): i64 {
+    var x: f64 = xw;
+    var r: f64 = 0.0;
+    var a: f64 = 0.0;
+    if (which == 0) {
+        r = _falak_cr_sinh(x);
+        a = _falak_cr_hyp_slow(x, 1);
+    }
+    if (which == 1) {
+        r = _falak_cr_cosh(x);
+        a = _falak_cr_hyp_slow(x, 0);
+    }
+    if (which == 2) {
+        r = _falak_cr_asinh(x);
+        a = _falak_cr_asinh_acc(x);
+    }
+    if (which == 3) {
+        r = _falak_cr_atanh(x);
+        a = _falak_cr_atanh_acc(x);
+    }
+    var nan = 0x7FF0000000000000;
+    if ((want & 0x7FFFFFFFFFFFFFFF) > nan) {
+        assert_eq((load64(&r) & 0x7FF8000000000000) == 0x7FF8000000000000, 1, "a quiet NaN");
+        assert_eq((load64(&a) & 0x7FF8000000000000) == 0x7FF8000000000000, 1, "a quiet NaN, accurate path");
+        return 0;
+    }
+    assert_eq(load64(&r), want, "the correctly rounded value");
+    assert_eq(load64(&a), want, "the same by the accurate path");
+    return 0;
+}
+
+# sinh: the special values, each branch's ends, and arguments the fast path declines.
+fn sinh_rows(): i64 {
+    row(0, 0x0000000000000000, 0x0000000000000000);   # 0.0
+    row(0, 0x8000000000000000, 0x8000000000000000);   # -0.0
+    row(0, 0x7FF0000000000000, 0x7FF0000000000000);   # inf
+    row(0, 0xFFF0000000000000, 0xFFF0000000000000);   # -inf
+    row(0, 0x7FF8000000000AAA, 0x7FF8000000000000);   # a NaN
+    row(0, 0xFFF0000000000001, 0x7FF8000000000000);   # a NaN
+    row(0, 0x0000000000000001, 0x0000000000000001);   # 5e-324
+    row(0, 0x8000000000000001, 0x8000000000000001);   # -5e-324
+    row(0, 0x7FEFFFFFFFFFFFFF, 0x7FF0000000000000);   # 1.7976931348623157e+308
+    row(0, 0x3FF0000000000000, 0x3FF2CD9FC44EB982);   # 1.0
+    row(0, 0xBFF0000000000000, 0xBFF2CD9FC44EB982);   # -1.0
+    row(0, 0x3E4FFFFFFFFFFFFF, 0x3E4FFFFFFFFFFFFF);   # 1.4901161193847655e-08
+    row(0, 0x3E50000000000000, 0x3E50000000000000);   # 1.4901161193847656e-08
+    row(0, 0x3F8FFFFFFFFFFFFF, 0x3F90002AAACCCCD9);   # 0.015624999999999998
+    row(0, 0x3F90000000000000, 0x3F90002AAACCCCDA);   # 0.015625
+    row(0, 0x3FE0000000000000, 0x3FE0ACD00FE63B97);   # 0.5
+    row(0, 0xC00D99999999999A, 0xC034361720F61B9F);   # -3.7
+    row(0, 0x404FFFFFFFFFFFFF, 0x45A425982CF597A5);   # 63.99999999999999
+    row(0, 0x4050000000000000, 0x45A425982CF597CD);   # 64.0
+    row(0, 0x40862C0000000000, 0x7FD81E9B4B52D0C9);   # 709.5
+    row(0, 0x408633CE8FB9F87D, 0x7FEFFFFFFFFFFD3B);   # 710.4758600739439
+    row(0, 0xC08633CE8FB9F87D, 0xFFEFFFFFFFFFFD3B);   # -710.4758600739439
+    row(0, 0x408633CE8FB9F87E, 0x7FF0000000000000);   # 710.475860073944
+    row(0, 0x3E57137449123EF6, 0x3E57137449123EF6);   # 2.149119332890821e-08
+    row(0, 0xBE64F747439B348A, 0xBE64F747439B348B);   # -3.905208996249581e-08
+    return 0;
+}
+
+# cosh: the special values, each branch's ends, and arguments the fast path declines.
+fn cosh_rows(): i64 {
+    row(1, 0x0000000000000000, 0x3FF0000000000000);   # 0.0
+    row(1, 0x8000000000000000, 0x3FF0000000000000);   # -0.0
+    row(1, 0x7FF0000000000000, 0x7FF0000000000000);   # inf
+    row(1, 0xFFF0000000000000, 0x7FF0000000000000);   # -inf
+    row(1, 0x7FF8000000000AAA, 0x7FF8000000000000);   # a NaN
+    row(1, 0xFFF0000000000001, 0x7FF8000000000000);   # a NaN
+    row(1, 0x0000000000000001, 0x3FF0000000000000);   # 5e-324
+    row(1, 0x8000000000000001, 0x3FF0000000000000);   # -5e-324
+    row(1, 0x7FEFFFFFFFFFFFFF, 0x7FF0000000000000);   # 1.7976931348623157e+308
+    row(1, 0x3FF0000000000000, 0x3FF8B07551D9F550);   # 1.0
+    row(1, 0xBFF0000000000000, 0x3FF8B07551D9F550);   # -1.0
+    row(1, 0x3E4FFFFFFFFFFFFF, 0x3FF0000000000000);   # 1.4901161193847655e-08
+    row(1, 0x3E50000000000000, 0x3FF0000000000001);   # 1.4901161193847656e-08
+    row(1, 0x3E50000000000001, 0x3FF0000000000001);   # 1.490116119384766e-08
+    row(1, 0xBE50000000000000, 0x3FF0000000000001);   # -1.4901161193847656e-08
+    row(1, 0x3FE0000000000000, 0x3FF20AC1862AE8D0);   # 0.5
+    row(1, 0xC00D99999999999A, 0x40343C6B68E7BD63);   # -3.7
+    row(1, 0x404FFFFFFFFFFFFF, 0x45A425982CF597A5);   # 63.99999999999999
+    row(1, 0x4050000000000000, 0x45A425982CF597CD);   # 64.0
+    row(1, 0x40862C0000000000, 0x7FD81E9B4B52D0C9);   # 709.5
+    row(1, 0x408633CE8FB9F87D, 0x7FEFFFFFFFFFFD3B);   # 710.4758600739439
+    row(1, 0xC08633CE8FB9F87D, 0x7FEFFFFFFFFFFD3B);   # -710.4758600739439
+    row(1, 0x408633CE8FB9F87E, 0x7FF0000000000000);   # 710.475860073944
+    return 0;
+}
+
+# asinh: the special values, each branch's ends, and arguments the fast path declines.
+fn asinh_rows(): i64 {
+    row(2, 0x0000000000000000, 0x0000000000000000);   # 0.0
+    row(2, 0x8000000000000000, 0x8000000000000000);   # -0.0
+    row(2, 0x7FF0000000000000, 0x7FF0000000000000);   # inf
+    row(2, 0xFFF0000000000000, 0xFFF0000000000000);   # -inf
+    row(2, 0x7FF8000000000AAA, 0x7FF8000000000000);   # a NaN
+    row(2, 0xFFF0000000000001, 0x7FF8000000000000);   # a NaN
+    row(2, 0x0000000000000001, 0x0000000000000001);   # 5e-324
+    row(2, 0x8000000000000001, 0x8000000000000001);   # -5e-324
+    row(2, 0x7FEFFFFFFFFFFFFF, 0x408633CE8FB9F87E);   # 1.7976931348623157e+308
+    row(2, 0x3FF0000000000000, 0x3FEC34366179D427);   # 1.0
+    row(2, 0xBFF0000000000000, 0xBFEC34366179D427);   # -1.0
+    row(2, 0x3E4FFFFFFFFFFFFF, 0x3E4FFFFFFFFFFFFF);   # 1.4901161193847655e-08
+    row(2, 0x3E50000000000000, 0x3E50000000000000);   # 1.4901161193847656e-08
+    row(2, 0x3F4FFFFFFFFFFFFF, 0x3F4FFFFFAAAAAD10);   # 0.0009765624999999999
+    row(2, 0x3F50000000000000, 0x3F4FFFFFAAAAAD11);   # 0.0009765625
+    row(2, 0x3FE0000000000000, 0x3FDECC2CAEC5160A);   # 0.5
+    row(2, 0xC00D99999999999A, 0xC0002772218247CC);   # -3.7
+    row(2, 0x44EFFFFFFFFFFFFF, 0x404C128CCAB4B153);   # 1.208925819614629e+24
+    row(2, 0x44F0000000000000, 0x404C128CCAB4B153);   # 1.2089258196146292e+24
+    row(2, 0xFFE0000000000000, 0xC0862E42FEFA39EF);   # -8.98846567431158e+307
+    row(2, 0x3E57137449123EF6, 0x3E57137449123EF6);   # 2.149119332890821e-08
+    row(2, 0xBE64F747439B348A, 0xBE64F747439B3489);   # -3.905208996249581e-08
+    return 0;
+}
+
+# atanh: the special values, each branch's ends, and arguments the fast path declines.
+fn atanh_rows(): i64 {
+    row(3, 0x3E5A6A58D55E307B, 0x3E5A6A58D55E307D);   # 2.460127509306838e-08
+    row(3, 0xBE5F51A62037E954, 0xBE5F51A62037E957);   # -2.9168036886817686e-08
+    row(3, 0x3E4FFFFFFFFFFFFF, 0x3E50000000000000);   # 1.4901161193847655e-08
+    row(3, 0x3E50000000000000, 0x3E50000000000000);   # 1.4901161193847656e-08
+    row(3, 0x0000000000000000, 0x0000000000000000);   # 0.0
+    row(3, 0x8000000000000000, 0x8000000000000000);   # -0.0
+    row(3, 0x7FF0000000000000, 0x7FF8000000000000);   # inf
+    row(3, 0xFFF0000000000000, 0x7FF8000000000000);   # -inf
+    row(3, 0x7FF8000000000AAA, 0x7FF8000000000000);   # a NaN
+    row(3, 0xFFF0000000000001, 0x7FF8000000000000);   # a NaN
+    row(3, 0x0000000000000001, 0x0000000000000001);   # 5e-324
+    row(3, 0x8000000000000001, 0x8000000000000001);   # -5e-324
+    row(3, 0x7FEFFFFFFFFFFFFF, 0x7FF8000000000000);   # 1.7976931348623157e+308
+    row(3, 0x3FF0000000000000, 0x7FF0000000000000);   # 1.0
+    row(3, 0xBFF0000000000000, 0xFFF0000000000000);   # -1.0
+    row(3, 0x3E3FFFFFFFFFFFFF, 0x3E3FFFFFFFFFFFFF);   # 7.450580596923827e-09
+    row(3, 0x3E40000000000000, 0x3E40000000000000);   # 7.450580596923828e-09
+    row(3, 0x3F4FFFFFFFFFFFFF, 0x3F50000055555888);   # 0.0009765624999999999
+    row(3, 0x3F50000000000000, 0x3F50000055555889);   # 0.0009765625
+    row(3, 0x3FE0000000000000, 0x3FE193EA7AAD030B);   # 0.5
+    row(3, 0xBFE8000000000000, 0xBFEF2272AE325A57);   # -0.75
+    row(3, 0x3FEFFFFFFFFFFFFF, 0x4032B708872320E2);   # 0.9999999999999999
+    row(3, 0x3FF0000000000001, 0x7FF8000000000000);   # 1.0000000000000002
+    row(3, 0xC000000000000000, 0x7FF8000000000000);   # -2.0
+    row(3, 0x3E5250BFE1B082F5, 0x3E5250BFE1B082F6);   # 1.7057571449180422e-08
+    row(3, 0xBE5A6A58D55E307C, 0xBE5A6A58D55E307E);   # -2.4601275093068382e-08
+    return 0;
+}
+
+# Runs the groups; returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    test_group("sinh");
+    sinh_rows();
+    test_group("cosh");
+    cosh_rows();
+    test_group("asinh");
+    asinh_rows();
+    test_group("atanh");
+    atanh_rows();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

@@ -15,15 +15,32 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 
 | Part | Status |
 |---|---|
-| M0 part 1: steps 0–3 (freeze, scaffold, documents, ADRs 006–011, manifest) | done 2026-12-18, awaiting the maintainer's commit |
-| M0 part 2: the oracle core (`mpfr_ref`, `golden`, `rustsrc`, `spec_facts`, `gen`, `literals`, `cr_verify`); P1, P2, P7 | next |
-| M0 part 3: the constants audit P3 against its sources, and ERFA with P8 | — |
+| M0 part 1: steps 0–3 (freeze, scaffold, documents, ADRs 006–011, manifest) | done 2026-12-18 (5f48449) |
+| M0 part 2: the oracle core (`mpfr_ref`, `golden`, `rustsrc`, `spec_facts`, `gen`, `literals`, `cr_verify`); falak's four functions; P1, P2, P7 | done 2026-12-18, awaiting the maintainer's commit |
+| M0 part 3: the constants audit P3 against its sources, and ERFA with P8 | next |
 | M0 part 4: the truth model and the conflict sweep P4, which fixes K; P5, P6 | — |
 | M0 part 5: `gates.sh`, the ledgers, the upstream review; CI runs the gates | — |
 | M1–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M0 part 2, 2026-12-18
+
+- **The spec's record.** `rustsrc.py` reads 1.1.0's text and `spec_facts.txt` holds its 197 answers. Before they were recorded
+  the counts were compared with the plan's, which had been made another way: 154 public functions, 28 structs, 5 enums, 18
+  constants, 32 serde types, 41 spans, 42 benches and 9 doc tests agreed, and the tests did not (392 against 394). Two have an
+  attribute between `#[test]` and `fn`; the reader now walks past it, and raises on anything else. With `rust-old/` moved away
+  every tool still answers.
+- **The generator** writes the golden modules `math` (6,184 rows) and `text` (2,946), and the series tables of
+  `src/crmath_ext.cyr`. The constants and the nutation table wait for P3.
+- **`src/crmath_ext.cyr`**: correctly rounded `sinh`, `cosh`, `asinh` and `atanh` (D12), and **`src/numtext.cyr`**: Rust's
+  `{:.N}` and `{:.Ne}` (D8). The plan had both at M1; P2 and P7 could not run without them. They are in no bundle yet.
+- **P1, P2 and P7 pass on three targets** ([`port-parity.md`](port-parity.md)). P1 found that Cyrius does not take the address
+  of a field. P2's first run never made asinh's fast path decline, so arguments that must are now constructed.
+- **Planted faults**: 17, all caught. The first run missed two: an error inside an accurate path, which only its unrounded
+  value shows and P2 now measures, and a number just above a tie, which the suite has now.
+- **P1's costs are an order, not figures**: the host's load average was 42 on 16 threads. P6 repeats them.
 
 ### M0 part 1, 2026-12-18
 
@@ -63,20 +80,21 @@ before any module is written** (plan §5).
 ## Toolchain
 
 - **Cyrius pin**: 6.7.21 (`cyrius.cyml` `[package].cyrius`)
-- **Reference tooling** (from M0 part 2): Python 3, MPFR 4.2.2 through ctypes, and gcc 16.2.1. No Rust.
+- **Reference tooling** ([`scripts/oracle/`](../../scripts/oracle/README.md)): Python 3 and MPFR 4.2.2 through ctypes; gcc 16.2.1
+  from part 3. No Rust.
 
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: the scaffold only (`src/main.cyr` and the test, bench and fuzz stubs).
+- **Cyrius port**: the scaffold, `crmath_ext.cyr` with its generated `crmath_data.cyr`, and `numtext.cyr`.
 
 ## Tests
 
-The smoke suite has 2 assertions. The Rust test ledger stands at 0 of 403 (389 unit, 5 integration, 9 doc).
+254 assertions in three suites, the same on the three targets: smoke 2, `crmath` 192, `numtext` 60. The Rust test ledger stands at 0 of 403 (389 unit, 5 integration, 9 doc).
 
 ## Dependencies
 
-stdlib only: string, fmt, alloc, vec, str, syscalls, io; for tests, assert and bench.
+stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita; for tests, assert and bench.
 
 ## Consumers
 
@@ -85,5 +103,5 @@ the repairs are done (plan §12).
 
 ## Next
 
-M0 part 2: the oracle core, then P1 (language forms, records and callbacks), P2 (ganita's tier over falak's arguments, and
-falak's own four functions) and P7 (Rust's number text).
+M0 part 3: every constant and table against its published source (P3), and the simplified models against ERFA (P8). It needs
+the network once, for ERFA 2.0.1 and the sources. The list of corrected constants then goes to the maintainer.
