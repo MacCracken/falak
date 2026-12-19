@@ -574,6 +574,22 @@ fn sys_chdir(path): i64 { return 0 - 38; }
 # Declines with -ENOSYS (-38). CHANGELOG [6.7.20]
 fn sys_fchdir(fd): i64 { return 0 - 38; }
 
+# symlinkat — no Windows equivalent: a descriptor here names no directory to resolve a path against.
+# sys_symlink makes a link by path. Declines with -ENOSYS (-38). CHANGELOG [6.7.22]
+fn sys_symlinkat(target, dirfd, linkpath): i64 { return 0 - 38; }
+
+# readlinkat — declines with -ENOSYS (-38), writing nothing: lib/io.cyr's xreadlink has the same
+# answer here (no route reads a reparse point). CHANGELOG [6.7.22]
+fn sys_readlinkat(dirfd, path, buf, bufsize): i64 { return 0 - 38; }
+
+# getcwd — NOT WIRED on Windows, for sys_chdir's reason (no GetCurrentDirectoryW reroute).
+# Declines with -ENOSYS (-38), writing nothing. CHANGELOG [6.7.22]
+fn sys_getcwd(buf, size): i64 { return 0 - 38; }
+
+# fchmodat2 — no Windows equivalent (no POSIX mode bits). Declines with -ENOSYS (-38).
+# CHANGELOG [6.7.22]
+fn sys_fchmodat2(dirfd, path, mode, flags): i64 { return 0 - 38; }
+
 # fchownat — no Windows equivalent (no POSIX uid/gid model). Declines with -ENOSYS (-38), as
 # sys_chdir does (6.7.20's D17). CHANGELOG [6.7.20]
 fn sys_fchownat(dirfd, path, uid, gid, flags): i64 { return 0 - 38; }

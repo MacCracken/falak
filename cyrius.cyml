@@ -5,7 +5,7 @@ description = "Falak — orbital mechanics engine: Keplerian orbits, transfers, 
 license = "GPL-3.0-only"
 repository = "https://github.com/MacCracken/falak"
 language = "cyrius"
-cyrius = "6.7.21"
+cyrius = "6.7.22"
 
 [build]
 entry = "src/main.cyr"

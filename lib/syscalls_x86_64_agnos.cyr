@@ -32,9 +32,9 @@
 # doc is the bug. Return convention: rax >= 0 on success, -1 on error (NOT
 # Linux -errno).
 #
-# ⚠ #96 / #97 (agnos, assigned by operator ruling 2026-08-05). Both are MINTED; the kernel's
-# highest arm is #111 (fd_kind, agnos 1.57.13; #109 sock_send_dl and #110 console_mode came
-# with it), so the next free number is #112.
+# ⚠ #96 / #97 (agnos, assigned by operator ruling 2026-08-05). Both are MINTED. The highest number
+# here is #115 (fsync, agnos 1.57.18; #111 fd_kind came with 1.57.13). #116 (boot_kernel) is
+# agnos 1.57.20's: its peer waits on that tag, so a new number is agnos's to assign past it.
 #   #97 = chan_op — MINTED at cyrius 6.5.8. The kernel arm shipped in agnos 1.56.40
 #                   (`kernel/core/syscall.cyr`, `if (num == 97)`), with all five
 #                   ops CAPS/MINT/SEND/RECV/CLOSE dispatching and `CH_OP_SUPPORTED`
@@ -78,9 +78,11 @@ enum SysNrAgnos {
     SYS_KILL = 16;                 # kill(pid, sig [| AGNOS_KILL_TREE]) → 0 / -1 / -2 (tree STOP skipped one)
     SYS_SIGPROCMASK = 17;          # sigprocmask(how, set_ptr, oldset_ptr) → 0 / -1
     SYS_SIGNALFD = 18;             # signalfd(fd, mask_ptr, flags) → fd / -1
-    SYS_EPOLL_CREATE = 19;         # epoll_create() → fd / -1
-    SYS_EPOLL_CTL = 20;            # epoll_ctl(epfd, op, fd) → 0 / -1 (op: 1=ADD, 2=clear)
-    SYS_EPOLL_WAIT = 21;           # epoll_wait(epfd, events_ptr, max) → nready
+    SYS_EPOLL_CREATE = 19;         # epoll_create() → fd / -1; its watch list is never freed
+    SYS_EPOLL_CTL = 20;            # epoll_ctl(epfd, op, target, events=a4) → 0 / -1 (op: 1=ADD for input,
+    #   2=clear ALL, 3=SET the target's events, 0 deletes it: agnos 1.57.17, the one op that reads a4)
+    SYS_EPOLL_WAIT = 21;           # epoll_wait(epfd, events_ptr, max[, timeout_ms=a4 under EPW_TIMED])
+    #   → nready / 0 / -4 a signal came / -1 (the timed form: agnos 1.57.17) — see sys_epoll_wait
     SYS_TIMERFD_CREATE = 22;       # timerfd_create() → fd / -1
     SYS_TIMERFD_SETTIME = 23;      # timerfd_settime(fd, flags, val_ptr) → 0 / -1
     SYS_UMOUNT = 24;               # umount() → 0 (stub)
@@ -99,6 +101,13 @@ enum SysNrAgnos {
     SYS_FD_KIND = 111;             # fd_kind(fd) → FdKind (≥ 1) / -1 (agnos 1.57.13): fstat's S_IFMT and
     #   isatty(3) in one register — see sys_fd_kind, which answers a tagged socket fd itself.
     #   CHANGELOG [6.7.11]
+    SYS_CHDIR = 112;               # chdir(path, pathlen) → 0 / -1: the caller's working directory (agnos 1.57.18)
+    SYS_GETCWD = 113;              # getcwd(buf, size) → length, the NUL NOT counted / -1 (agnos 1.57.18).
+    #   Linux's numbers are 80 / 79, over a NUL-terminated path: see sys_chdir. CHANGELOG [6.7.22]
+    SYS_POWER_SOURCE = 114;        # power_source() → answer word (≥ 0) / -1 (a kernel before agnos 1.57.18);
+    #   no arguments — see PowerSrc and sys_power_source. CHANGELOG [6.7.22]
+    SYS_FSYNC = 115;               # fsync(fd) → 0 / -1: ONE file made durable (agnos 1.57.18) — see
+    #   sys_fsync; SYS_SYNC = 12 is the whole system. CHANGELOG [6.7.22]
     SYS_STATFS = 103;              # statfs(path, pathlen, buf) → 0 / -1; fills a FROZEN 32-byte record (1.56.56/.57)
     SYS_MOUNTLIST = 104;           # mountlist(buf, max) → record count / -1; 80-byte records (1.56.59)
     # ⛔ SYS_BLKSTATS = 105 WAS HERE AND IS WITHDRAWN (v6.5.45). agnos minted it in the
@@ -115,7 +124,7 @@ enum SysNrAgnos {
     SYS_UNAME = 34;                # uname(buf, len=64) → 0; 4×16-byte fields (§4.3)
     SYS_SYSINFO = 35;             # sysinfo(buf, len=40) → 0; 5×u64, byte-direct (§4.4)
     SYS_LSEEK = 58;               # lseek(fd, offset, whence) → new pos / -1; whence 0=SET/1=CUR/2=END
-    #   (agnos 1.46.x — repositions the VFS_EXT2_FILE cursor). Linux peer = 8.
+    #   (agnos 1.46.x; an AO_DIRECTORY fd too since 1.57.18 — see sys_lseek). Linux peer = 8.
     SYS_FLOCK = 59;               # flock(fd, op) → 0 / -1 / -2 (table full); op SH=1/EX=2/UN=8 (+NB=4);
     #   inode-keyed advisory lock; SH/EX WAIT since agnos 1.57.7 (was non-blocking); owner = the PID;
     #   released on close#6 + exit. Linux peer = 73.
@@ -123,9 +132,9 @@ enum SysNrAgnos {
     #   NOTE: #60 == the Linux exit number, so `_agnos_emit_gate` was reworked to verify
     #   the actual program-exit syscall (#0) rather than scan for any `mov eax,60`.
     SYS_CONSOLE_MODE = 110;       # console_mode(set, clear) → the console's flags BEFORE the call / -1
-    #   (agnos 1.57.13). Bits: AgnosConsoleMode below — CM_NOECHO a mode, CM_FLUSH a set-only action;
-    #   see sys_console_mode. A new number, not an arity widen: unused argument registers carry
-    #   stale values on this ABI. CHANGELOG [6.7.11]
+    #   (agnos 1.57.13). Bits: AgnosConsoleMode below — CM_NOECHO a mode, CM_FLUSH a set-only action,
+    #   CM_NOSERIAL per process (1.57.18); see sys_console_mode. A new number, not an arity widen: unused
+    #   argument registers carry stale values on this ABI. CHANGELOG [6.7.11]
     SYS_SYMLINK = 63;             # symlink(target, targetlen, linkpath, linkpathlen) → 0 / -1 (a4=r10).
     #   target/targetlen = the link's TEXT contents (1..4096 B; NOT a path the kernel resolves);
     #   linkpath/linkpathlen = where the link is created (ext2 only). agnos #63 — the next free
@@ -144,7 +153,8 @@ enum SysNrAgnos {
     SYS_SND_AVAIL  = 69;          # snd_avail(slot) → free frames / -1; non-blocking
     SYS_READLINK   = 70;          # readlink(path, pathlen, buf, buflen) → target bytes / -1 (a4=r10).
     #   Symlink-INTROSPECTION peer of SYS_SYMLINK=63: reads the link's TEXT target NO-FOLLOW into
-    #   buf (≤ buflen, NOT NUL-terminated); -1 if path absent / not a symlink / target > buflen / non-ext2.
+    #   buf, cut to buflen since agnos 1.57.18 (NOT NUL-terminated); -1 if path absent / not a symlink —
+    #   see sys_readlink.
     SYS_SHM_CREATE = 71;          # shm_create(size) → id (>=1) / -1 — kernel-owned COPY-based shared buffer
     SYS_SHM_WRITE  = 72;          # shm_write(id, user_src, size) → 0 / -1
     SYS_SHM_READ   = 73;          # shm_read(id, user_dst, size)  → 0 / -1
@@ -185,10 +195,30 @@ enum SysNrAgnos {
     SYS_READDIR_AT       = 101;   # readdir_at(path, buf, max, &cursor) → count / <0 (agnos 1.56.50)
 }
 
-# console_mode#110's bits (SYS_CONSOLE_MODE above; agnos 1.57.13). CHANGELOG [6.7.11]
+# epoll_wait#21 reads its a4 as a timeout only when `max` carries this bit (agnos 1.57.17): a
+# 3-argument call must go on meaning "poll". sys_epoll_wait sets it. CHANGELOG [6.7.22]
+var EPW_TIMED = 0x100000000;
+# An epoll target that is no fd: EP_TCP | a kernel TCP conn or listen id 0..7 the caller owns
+# (agnos 1.57.17). A tagged socket fd names an id, never a kernel fd. CHANGELOG [6.7.22]
+var EP_TCP = 0x10000;
+# epoll_ctl#20's SET and the event bits. EPOLLIN / OUT / ERR / HUP are the Linux and macOS peers'
+# values; ERR and HUP are always reported. There is no EPOLL_CTL_DEL here: Linux's 2 clears EVERY
+# watch on agnos, and one is deleted by SET with no events. CHANGELOG [6.7.22]
+enum AgnosEpoll {
+    EPOLL_CTL_SET = 3;
+    EPOLLIN = 0x001;      # conn: bytes or EOF · listener: sock_accept#57 would return a conn
+    EPOLLOUT = 0x004;     # conn: no segment waits for its ACK, so the next send goes out at once
+    EPOLLERR = 0x008;     # with EPOLLIN and EPOLLHUP: the conn died (a reset, or its retries ran out)
+    EPOLLHUP = 0x010;
+    EPOLLRDHUP = 0x2000;  # conn: the peer's FIN
+}
+
+# console_mode#110's bits (SYS_CONSOLE_MODE above; agnos 1.57.13). CHANGELOG [6.7.11] [6.7.22]
 enum AgnosConsoleMode {
     CM_NOECHO = 1;   # a MODE: cooked-line reads of the console store and edit but echo nothing
     CM_FLUSH = 2;    # an ACTION (set only): discard typeahead + the NB reader's partial line
+    CM_NOSERIAL = 4; # the CALLER's own, not the console's: its console writes are not mirrored to
+    #   COM1 (agnos 1.57.18) — see sys_console_mode
 }
 
 # fd_kind#111's answers (SYS_FD_KIND above; agnos 1.57.13) — agnos's own enum, not S_IFMT values,
@@ -205,6 +235,31 @@ enum FdKind {
     FDK_EPOLL = 8;
     FDK_TIMERFD = 9;
     FDK_DEVICE = 10;    # another character device (none is registered today)
+}
+
+# A readdir#81 / readdir_at#101 record: 64 bytes, the NUL-terminated name at +0 and FLAGS in its last
+# byte, +63. ⚠ Mask the flags, never compare the byte: from agnos 1.57.18 a directory whose name was
+# cut reads 3, and `== 1` calls it a file. CHANGELOG [6.7.22]
+enum RdRec {
+    RD_NAME_MAX = 62;   # the longest name a record holds; a longer one is cut
+    RD_DIR = 1;         # byte 63, bit 0: a directory
+    RD_CUT = 2;         # byte 63, bit 1: the name was over 62 bytes and is cut, on a UTF-8 boundary
+    RD_REC_SZ = 64;
+}
+
+# power_source#114's answer word (SYS_POWER_SOURCE above; agnos 1.57.18). The low byte is the STATE,
+# the bits above it FLAGS that ride on every answer: read the state as `w & 0xFF`, never
+# `w == PSRC_MAINS` (a machine on mains answers 0x1101). CHANGELOG [6.7.22]
+enum PowerSrc {
+    PSRC_UNKNOWN = 0;            # cannot say: a battery may be present, or the ACPI tables did not answer
+    PSRC_MAINS = 1;              # no battery declared, or every declared one declared absent
+    PSRC_BATTERY = 2;            # reserved: agnos 1.57.18 never answers it
+    PSRC_F_TABLES = 0x100;       # the DSDT was found and passed its checks
+    PSRC_F_BATTERY = 0x200;      # a battery (PNP0C0A / ACPI0002) is declared
+    PSRC_F_PRESENT = 0x400;      # a declared battery is not ruled absent (why the state is 0)
+    PSRC_F_AC = 0x800;           # an AC adapter (ACPI0003) is declared
+    PSRC_F_INFERRED = 0x1000;    # inferred from declarations, not evaluated (every state 1 in 1.57.18)
+    PSRC_F_MALFORMED = 0x2000;   # a table failed a bound check (the state is then 0)
 }
 
 # ── Pointer band (agnos 1.56.42, `#98 ptrscan`) ─────────────────────
@@ -374,6 +429,9 @@ enum ChanOp {
     # (The kernel's own enum comment at syscall.cyr:4588 still says "-> 0"; the ARM at :7898
     # does `return tfd` and the design note at :4615 says the fd. Code wins — reported back.)
     CH_ENDOW  = 0x05;   # (fd) → the fd index the CHILD will hold, or negative CH_E_*
+    # 6.7.22 (agnos 1.57.17): a terminal channel's window size — see sys_chan_winsz_set / sys_chan_winsz.
+    CH_WINSZ_SET = 0x06;   # (fd, (xpix<<48)|(ypix<<32)|(cols<<16)|rows) → 0 / negative CH_E_*
+    CH_WINSZ_GET = 0x07;   # (fd, 0) → (cols<<16)|rows · (fd, 1) → (xpix<<16)|ypix · -1 no size / no terminal
 }
 
 # ⚠ WOULDBLOCK and PEERGONE are per-RECORD RESULTS, not failures — a poll batch that
@@ -390,8 +448,9 @@ enum ChanErr {
 }
 
 # ⚠ `CH_OP_SUPPORTED` is 0x3F on a 1.56.40 kernel (bits 0-5, ENDOW included) — it was 0x1F
-# when 6.5.8 minted this band. A client that negotiates on the mask sees bit 5; the peer
-# having no name for it was the gap this release closes.
+# when 6.5.8 minted this band, and is 0xFF from agnos 1.57.17 (bits 6 and 7, the WINSZ pair). A
+# client that negotiates on the mask sees bit 5; the peer having no name for it was the gap 6.5.9
+# closed.
 # ⛔ NEGOTIATE ON THE CAPS MASK, DO NOT ASSUME. One bit per IMPLEMENTED op; a merely
 # reserved op reads 0. Advertising an op the kernel cannot run is exactly how a client
 # "works" against a kernel that cannot serve it, so a client that skips CAPS and calls
@@ -464,6 +523,33 @@ fn sys_chan_endow_disarm(): i64 {
     return syscall(SYS_CHAN_OP, CH_ENDOW, 0 - 1, 0, 0);
 }
 
+# ── A terminal channel's window size (agnos 1.57.17; sys_chan_caps bits 6 and 7 say it is there) ──
+# The size belongs to the TERMINAL end — the endpoint sys_chan_endow_stdio made a child's 0/1/2 — and
+# dies with it. Every argument is passed: CH_WINSZ_GET's selector is a3, where anything but 0 or 1 is
+# refused, so a short raw call with a stale rdx can fail. CHANGELOG [6.7.22]
+
+# Size the terminal at the other end of `fd`, the end the caller kept: `cols` x `rows` cells (1..65535
+# each) and `xpix` x `ypix` pixels (0 = unknown). Set before sys_chan_endow_stdio + spawn, the size is
+# there when the child is born. Returns 0 or a negative CH_E_*: -5 fd is no such end, -6 a bad size,
+# -9 the terminal end is closed. A size that differs from the stored one, pixels included, raises
+# SIGWINCH to the terminal's holders that watch it; the same size again is silent.
+# ⛔ A field outside 0..65535 is refused here (-CH_E_ARG, the op's own answer to a size it cannot
+# take): the four share one word, and a larger value would run into its neighbour — cols 65536 as
+# one ypix more and 0 cols. The kernel itself refuses cols or rows 0.
+fn sys_chan_winsz_set(fd, cols, rows, xpix, ypix): i64 {
+    if (cols < 0 || cols > 0xFFFF || rows < 0 || rows > 0xFFFF) { return 0 - CH_E_ARG; }
+    if (xpix < 0 || xpix > 0xFFFF || ypix < 0 || ypix > 0xFFFF) { return 0 - CH_E_ARG; }
+    return syscall(SYS_CHAN_OP, CH_WINSZ_SET, fd, (xpix << 48) | (ypix << 32) | (cols << 16) | rows, 0);
+}
+
+# The grid of the terminal `fd` is: (cols << 16) | rows, winsize#60's packing — or -1 when `fd` is no
+# terminal channel end the caller may use, or was never sized. That -1 is also the answer to "is this
+# FDK_CHAN fd a terminal?": sys_fd_kind answers 5 for a display channel too. Re-read it on SIGWINCH.
+fn sys_chan_winsz(fd): i64 { return syscall(SYS_CHAN_OP, CH_WINSZ_GET, fd, 0, 0); }
+
+# Its size in pixels: (xpix << 16) | ypix, 0 when the emulator gave none, or -1 as sys_chan_winsz.
+fn sys_chan_winsz_px(fd): i64 { return syscall(SYS_CHAN_OP, CH_WINSZ_GET, fd, 1, 0); }
+
 # ── GPU recovery arms (agnos 3D arc RUNG 5) ────────────────────
 # Exported so consumers stop hand-rolling the arm numbers, per the same rule that
 # put PWR_MAGIC1/PWR_HALT here at v6.4.68. Values mirror kernel/core/syscall.cyr
@@ -492,6 +578,8 @@ enum AgnosOpenFlag {
     # listed as "the cyrius peer is still owed". Both return -1 (never -errno) on refusal.
     AO_NOFOLLOW = 0x1000; # refuse if the FINAL component is a symlink (1.56.53)
     AO_EXCL = 0x2000;     # with AO_CREAT, refuse a final component that already resolves (1.56.56)
+    AO_MODE = 0x4000;     # bits 32..63 of the flags are a CREATE's mode, 0..07777 (1.57.18) — see
+    AO_MODE_SHIFT = 32;   # sys_open_mode, which builds the word. CHANGELOG [6.7.22]
 }
 
 # Standard fds.
@@ -548,7 +636,8 @@ enum SysNrAgnosTimer {
 enum SysNrAgnosNet {
     SYS_GETRANDOM = 45;    # getrandom(buf, len, flags) → bytes / 0 (len<=0) / -1 (bad range)
     SYS_TIME_UNIX = 46;    # time_unix() → unix seconds UTC / 0 if RTC unreadable
-    SYS_SOCK_CONNECT = 47; # sock_connect(dst_ip, dst_port, src_port) → conn_id 0..7 / -1; BLOCKS ~8s
+    SYS_SOCK_CONNECT = 47; # sock_connect(dst_ip, dst_port, src_port[, ms=a4 under SC_TIMED]) → conn_id
+    #   0..7 / -1; BLOCKS ~8s, or at most `ms` (agnos 1.57.18) — see sys_sock_connect_dl
     SYS_SOCK_SEND = 48;    # sock_send(conn_id, buf, len) → len / committed count (maybe 0) after ~8 s
     #   with no ACK progress (1.57.7) / -1 (nothing committed, conn gone, or not the caller's); BLOCKS
     SYS_SOCK_RECV = 49;    # sock_recv(conn_id, buf, maxlen) → bytes / 0=WOULD_BLOCK / -1=EOF (inverted from Linux)
@@ -730,9 +819,10 @@ var _agnos_sock_sndto_us: i64[8];
 # there — measured by mutation, 6.6.10. It stays as belt and braces, not as a guarantee.
 # CHANGELOG [6.6.8] [6.6.10]
 var _agnos_accept_from: i64[8];
-# 6.6.19: the READINESS STASH behind async_await_readable_ms (lib/async_agnos.cyr). agnos has no
-# probe that leaves data in place — sock_accept#57 and sock_recv#49 both CONSUME, and epoll#21
-# sees no conn — so the probe takes the item and parks it here until the consumer asks:
+# 6.6.19: the READINESS STASH behind async_await_readable_ms (lib/async_agnos.cyr) on a kernel before
+# agnos 1.57.18, whose only probes — sock_accept#57 and sock_recv#49 — both CONSUME. So the probe
+# takes the item and parks it here until the consumer asks (a later kernel is waited on with
+# epoll_wait#21, which takes nothing: _agnos_fd_wait, 6.7.22):
 #   _agnos_listen_pend  per LISTEN fd slot: a conn the probe pre-accepted (conn_id + 1; 0 = none).
 #                       sys_sock_accept hands it out before issuing #57; sys_close of the listener
 #                       closes it if nobody did (a LISTEN close reaps only UN-accepted children).
@@ -765,21 +855,47 @@ fn sys_exit(code): i64 { return syscall(SYS_EXIT, code); }
 # CHANGELOG [6.5.6]
 fn sys_exit_group(code): i64 { return syscall(SYS_EXIT, code); }
 
-# Change the working directory — NOT IMPLEMENTED on agnos.
-#
-# This peer names no chdir number, so this returns -ENOSYS (-38) rather than
-# mis-dispatching to whatever occupies the Linux number. (agnos 1.57.18 gives
-# ring-3 a working directory with chdir #112 / getcwd #113; minting them here
-# waits on that tag: issues/2026-11-08-agnos-sys-chdir-getcwd-112-113-peer.md.)
-# An EXPLICIT stub is the point: without it a consumer calling sys_chdir gets
-# a link error on agnos only, which surfaces as "the stdlib does not build for
-# agnos" rather than "this call is unavailable here". CHANGELOG [6.5.7]
-fn sys_chdir(path): i64 { return 0 - 38; }
+# Change the working directory to the directory `path` names (a NUL-terminated string, as on every
+# target; agnos takes its length, which this counts). Returns 0, or -1 with the directory unchanged:
+# a missing path, a name that is no directory, an empty path, a result over 4095 bytes. Every
+# relative path a syscall takes resolves from it, and a child inherits it. The kernel keeps the path
+# CLEANED lexically, as a shell's logical `cd` does: `..` drops the component before it, and a final
+# link to a directory keeps the link's name.
+# A NULL path is -14 (-EFAULT), as Linux answers it, and a kernel before agnos 1.57.18, which has no
+# working directory, is -38 (-ENOSYS), this wrapper's only answer through 6.7.21.
+# ⚠ Never a raw `syscall(SYS_CHDIR, path)`: on agnos it hands the kernel a stale length.
+# CHANGELOG [6.5.7] [6.7.22]
+fn sys_chdir(path): i64 {
+    if (path == 0) { return 0 - 14; }
+    if (_agnos_has_1718() == 0) { return 0 - 38; }
+    var n = 0;
+    while (load8(path + n) != 0) { n = n + 1; }
+    return syscall(SYS_CHDIR, path, n, 0, 0);
+}
 
-# fchdir — agnos mints no fd-based fchdir number (its cwd calls are chdir #112 / getcwd #113 from
-# agnos 1.57.18, by path), so this declines with -ENOSYS (-38): an explicit stub so portable source
+# Write the working directory and a NUL into `buf` (`size` bytes; 4096 always holds it). Returns the
+# path's length, or -1 with nothing written when it does not fit or `buf` is no address of the
+# caller's. A kernel before agnos 1.57.18 is -38. ⚠ The length does NOT count the NUL, where Linux's
+# getcwd(2) counts it: "/etc" is 4 here and 5 there. Read the string at its NUL, or test `> 0`.
+# CHANGELOG [6.7.22]
+fn sys_getcwd(buf, size): i64 {
+    if (_agnos_has_1718() == 0) { return 0 - 38; }
+    return syscall(SYS_GETCWD, buf, size, 0, 0);
+}
+
+# fchdir — agnos mints no fd-based fchdir number (its cwd calls are sys_chdir / sys_getcwd above, by
+# path), so this declines with -ENOSYS (-38): an explicit stub so portable source
 # naming it compiles for agnos. CHANGELOG [6.7.20]
 fn sys_fchdir(fd): i64 { return 0 - 38; }
+
+# symlinkat / readlinkat / fchmodat2 — agnos has no at-family and no flag-taking chmod: explicit
+# -ENOSYS (-38) stubs so portable source naming them compiles for agnos (sys_symlink#63 and
+# sys_readlink#70 are the by-path calls). readlinkat writes nothing. CHANGELOG [6.7.22]
+fn sys_symlinkat(target, dirfd, linkpath): i64 { return 0 - 38; }
+# Read a symlink relative to a directory fd. Declines, as sys_symlinkat. CHANGELOG [6.7.22]
+fn sys_readlinkat(dirfd, path, buf, bufsize): i64 { return 0 - 38; }
+# Change a mode with flags. Declines, as sys_symlinkat. CHANGELOG [6.7.22]
+fn sys_fchmodat2(dirfd, path, mode, flags): i64 { return 0 - 38; }
 
 # fchownat — NOT IMPLEMENTED on agnos. Returns -ENOSYS (-38).
 #
@@ -829,18 +945,26 @@ fn sys_socketpair(domain, type, protocol, fds): i64 { return 0 - 38; }
 fn sys_recvfrom(fd, buf, len, flags, srcaddr, srcaddrlen): i64 { return 0 - 38; }
 # Receive a message (a msghdr). agnos has no msghdr surface — sys_sendmsg's twin. -ENOSYS.
 fn sys_recvmsg(fd, msghdr, flags): i64 { return 0 - 38; }
-# Change a file's mode by descriptor: a no-op success, exactly as sys_chmod — agnos has no
-# permission model, so there is no mode to change.
+# Change a file's mode by descriptor: a no-op success, exactly as sys_chmod — agnos has no call that
+# changes a mode. A file gets its mode when it is created (sys_open_mode).
 fn sys_fchmod(fd, mode): i64 { return 0; }
 # The real group id: 0. agnos has no groups (and every process is uid 0 — sys_getuid).
 fn sys_getgid(): i64 { return 0; }
 # The effective group id: 0, as sys_getgid.
 fn sys_getegid(): i64 { return 0; }
-# Flush `fd`'s data and metadata to disk. agnos has no per-file flush; sync#12 flushes every
-# mounted filesystem, a superset, so this is sync's answer (0).
-fn sys_fsync(fd): i64 { return syscall(SYS_SYNC); }
-# Flush `fd`'s data to disk: sync#12, as sys_fsync.
-fn sys_fdatasync(fd): i64 { return syscall(SYS_SYNC); }
+# Make what `fd`'s file holds durable, and nothing else: fsync#115 (agnos 1.57.18), as fsync(2).
+# Returns 0, or -1 for a failed flush, a closed fd, and an fd that is no file (the console, a pipe, a
+# socket). A read-only fd syncs its file too, and a directory fd is 0. A kernel before 1.57.18 has no
+# per-file flush: there it is sync#12, every mounted filesystem, a superset, whose answer is 0.
+# ⛔ The kernel is picked by its version, never by falling back on a -1: #115 answers -1 for a flush
+# that FAILED too (a ZFS commit's late EIO), and a retry through sync#12 would report it as done.
+# CHANGELOG [6.7.22]
+fn sys_fsync(fd): i64 {
+    if (_agnos_has_1718() == 1) { return syscall(SYS_FSYNC, fd); }
+    return syscall(SYS_SYNC);
+}
+# Make `fd`'s data durable: as sys_fsync (agnos has no data-only flush).
+fn sys_fdatasync(fd): i64 { return sys_fsync(fd); }
 
 # ── v6.6.8: agnos peers for the namespace / root / capability / cross-process-memory /
 # mknodat wrappers. ⛔ Same rule as the block above — NO `SYS_*` Linux constant is minted
@@ -919,17 +1043,26 @@ fn sys_fcntl(fd, cmd, arg): i64 { return 0 - 38; }
 fn fd_set_nonblocking(fd): i64 { return 0 - 38; }
 # Restore saved fd status flags. agnos has no fd status flags.
 fn fd_restore_flags(fd, saved): i64 { return 0 - 38; }
-# Wait for an fd to be ready. Declines (-38): agnos has no poll, and its socket reads are
-# already deadline-bounded inside the peer (_agnos_sock_recv_block / _agnos_sock_send_dl take
-# the wait in µs). CHANGELOG [6.6.13]
-fn fd_wait_ready(fd, want_write, timeout_ms): i64 { return 0 - 38; }
+# Wait until `fd` is readable (`want_write` == 0) or writable, at most `timeout_ms` (0 one look, < 0 no
+# limit), taking nothing from it: every peer's contract, on epoll_wait#21 (agnos 1.57.18). 1 ready (an
+# error or a hang-up included: the next call reports it), 0 the time passed, -4 a signal came first,
+# -9 an fd agnos cannot watch — it watches sockets, channel ends, signalfds and timerfds; a pipe, a
+# file and the console it does not, and their reads block — or -12, no epoll instance. ⛔ On an older
+# kernel -38, never -9: "no wait here" is what makes a caller bound the next call by the socket's own
+# timeout instead (lib/http.cyr). CHANGELOG [6.7.22]
+fn fd_wait_ready(fd, want_write, timeout_ms): i64 {
+    var m = _agnos_fd_wait(fd, want_write, timeout_ms);
+    if (m > 0) { return 1; }
+    return m;
+}
 # ── 6.7.9: agnos peers for three linux_common wrappers this peer lacked, so portable source
 # naming them failed to COMPILE here ("reachable undefined function") and yukti `#ifdef`'d
 # every call. ⛔ Same rule as the blocks above — no Linux `SYS_*` constant is minted: Linux 16
 # (ioctl) is agnos `kill` (SYS_KILL above), and 262 (newfstatat) / 271 (ppoll) are no agnos
 # call, so they would fall through the dispatch chain. Each declines with -38/-ENOSYS.
 # CHANGELOG [6.7.9]
-# Wait on an array of pollfd entries. agnos has no poll (fd_wait_ready's reason above).
+# Wait on an array of pollfd entries. agnos has no poll(2): wait on one fd with fd_wait_ready, on
+# several with sys_epoll_set / sys_epoll_wait.
 fn sys_ppoll(fds, nfds, tsp, sigmask, sigsetsize): i64 { return 0 - 38; }
 # Device control. agnos has no ioctl; its devices are reached through their own calls
 # (blk_open / blk_read, the gpu band).
@@ -1022,6 +1155,9 @@ fn sys_read_nb(fd, buf, count): i64 {
 # conn (#50) and frees the table slot (even if never connected).
 # A negative fd (a failed open's -1) is -1 here, agnos's own answer for an fd that does not
 # exist, and touches no socket slot. CHANGELOG [6.7.11]
+# The fd of the one-fd waits' epoll instance (_agnos_ep_inst) may be closed too, as a daemon closes
+# 3..31: the next wait makes a new one, where it waited on a closed fd, or on whatever the program
+# opened at that number. CHANGELOG [6.7.22]
 fn sys_close(fd): i64 {
     if (fd < 0) { return 0 - 1; }
     if (_agnos_is_sock_fd(fd) == 1) {
@@ -1051,11 +1187,12 @@ fn sys_close(fd): i64 {
         if (v > 0) { return syscall(SYS_SOCK_CLOSE, v - 1); }     # client/accepted conn: FIN
         return 0;
     }
+    if (fd == _agnos_ep_fd - 1) { _agnos_ep_fd = 0; }
     return syscall(SYS_CLOSE, fd);
 }
 
-# v6.0.55: chmod no-op. agnos has no chmod in the frozen 0-33 syscall
-# surface (permissions aren't modeled the POSIX way); returning 0 (success)
+# v6.0.55: chmod no-op. agnos has no chmod call (a file's mode is the one it was
+# created with — sys_open_mode); returning 0 (success)
 # is the pre-authorized stub so consumers that chmod (agnsh history.cyr)
 # build + run without a ud2. See the agnos args+io gap issue / CHANGELOG.
 fn sys_chmod(path, mode): i64 { return 0; }
@@ -1066,8 +1203,24 @@ fn sys_chmod(path, mode): i64 { return 0; }
 # compatible (kernel ignores a3 until then). Explicit length, no NUL.
 fn sys_open(name, namelen, flags): i64 { return syscall(SYS_OPEN, name, namelen, flags); }
 
-# lseek(fd, offset, whence) — reposition a VFS_EXT2_FILE cursor (agnos 1.46.x).
+# sys_open with the mode a CREATE gives the file: `mode` 0..07777 (rwx bits, set-id, sticky), stored
+# as given — agnos has no umask, so a caller that wants one applies it. An existing file keeps its
+# mode. Returns a fd, or -1; a mode outside 0..07777 is -1 with nothing created, the kernel's own
+# answer, never cut to a mode the caller did not ask for. Without this a create is 0644.
+# ⚠ ext2 and ZFS keep the mode; FAT and exFAT have none to keep, and a kernel before agnos 1.57.18
+# ignores it and creates 0644 (sys_power_source() < 0 is that kernel). A caller that must not claim
+# a mode it did not get reads it back with sys_stat. CHANGELOG [6.7.22]
+fn sys_open_mode(name, namelen, flags, mode): i64 {
+    if (mode < 0 || mode > 0xFFF) { return 0 - 1; }
+    return syscall(SYS_OPEN, name, namelen, flags | AO_MODE | (mode << AO_MODE_SHIFT));
+}
+
+# lseek(fd, offset, whence) — reposition an open file (agnos 1.46.x).
 # whence 0=SEEK_SET / 1=SEEK_CUR / 2=SEEK_END. Returns the new absolute pos / -1.
+# A DIRECTORY fd (AO_DIRECTORY, ext2 and ZFS) is taken too since agnos 1.57.18, and its position is
+# an opaque cookie: (fd, 0, SEEK_CUR) is telldir, (fd, cookie, SEEK_SET) is seekdir — good across a
+# close and reopen of the same directory. SEEK_END there, and a negative result, are -1.
+# CHANGELOG [6.7.22]
 # Same arg order as Linux lseek (the agnos kernel handler reads a1/a2/a3), so a
 # raw `syscall(SYS_LSEEK, fd, off, whence)` is ABI-correct on agnos too.
 fn sys_lseek(fd, off, whence): i64 { return syscall(SYS_LSEEK, fd, off, whence); }
@@ -1316,6 +1469,30 @@ fn sys_reboot(magic1, magic2, cmd, arg): i64 {
     return syscall(SYS_REBOOT, magic1, magic2, cmd, arg);
 }
 
+# What the machine runs on: one word the kernel computed at boot (#114, agnos 1.57.18) — no argument,
+# no pointer, no lock, so polling it costs nothing. `w & 0xFF` is the state (PSRC_UNKNOWN /
+# PSRC_MAINS / PSRC_BATTERY) and the PSRC_F_* bits say why; a negative answer is a kernel before
+# 1.57.18. Typical words: 0x1101 a desktop or QEMU, 0x700 a laptop (0xF00 with its AC adapter),
+# 0 no ACPI. CHANGELOG [6.7.22]
+fn sys_power_source(): i64 { return syscall(SYS_POWER_SOURCE); }
+
+# 1 iff this kernel has what agnos 1.57.18 added (chdir#112, getcwd#113, fsync#115, an epoll watch on
+# a channel, sock_connect#47's deadline — and the timed epoll_wait#21 of 1.57.17), else 0. Asked of
+# #114 ONCE per process, and only when a wrapper needs it: #114 reads no argument and writes
+# nothing, and its filing (2026-11-08) says its word is never negative and that a kernel before
+# 1.57.18 answers -1, its answer to an unknown number — so the sign is the version, where #112,
+# #113 and #115 each answer -1 for a refusal too. CHANGELOG [6.7.22]
+var _agnos_k1718 = 0;   # 0 = not asked yet, 1 = agnos 1.57.18 or later, 2 = an older kernel
+fn _agnos_has_1718(): i64 {
+    if (_agnos_k1718 == 0) {
+        var v = 2;
+        if (sys_power_source() >= 0) { v = 1; }
+        _agnos_k1718 = v;   # one store: a second thread reads 0 and asks again, or the answer
+    }
+    if (_agnos_k1718 == 1) { return 1; }
+    return 0;
+}
+
 # Create directory `path` (length `pathlen`). Returns 0.
 fn sys_mkdir(path, pathlen): i64 { return syscall(SYS_MKDIR, path, pathlen); }
 
@@ -1365,7 +1542,9 @@ fn sys_fsconfig(fd, cmd, key, value, aux): i64 { return 0 - 38; }
 fn sys_fsmount(fd, flags, attr_flags): i64 { return 0 - 38; }
 
 # Read directory entries from `dir_fd` into `buf` (cap `bufsize`),
-# packed AgnosDirent records. Returns bytes written, 0 at end, or -1.
+# packed AgnosDirent records. Returns bytes written, 0 at end, or -1 — since agnos 1.57.18 also when
+# `bufsize` cannot hold the next record, 8 bytes and a name of up to 255 (ext2 answered 0, the end).
+# CHANGELOG [6.7.22]
 fn sys_getdents(dir_fd, buf, bufsize): i64 { return syscall(SYS_GETDENTS, dir_fd, buf, bufsize); }
 
 # Stat `path` (length `pathlen`) into `statbuf` (AgnosStat, ≥0x200000).
@@ -1566,13 +1745,32 @@ fn sys_symlink(target, targetlen, linkpath, linkpathlen): i64 {
 }
 
 # Read the TEXT target of the symlink at `path` (len `pathlen`) into `buf` (cap `buflen`),
-# returning the target byte count (≤ buflen, NOT NUL-terminated) or -1. 4-arg, a4 in r10. The
+# returning the byte count copied (≤ buflen, NOT NUL-terminated) or -1. 4-arg, a4 in r10. The
 # no-follow INTROSPECTION peer of sys_symlink#63 (agnos readlink#70) — resolves the FINAL path
 # component WITHOUT following it, so a `--agnos` symlink manager (hapi) can SEE an existing link +
-# read its target (there is no lstat peer, and path-based sys_stat#33 FOLLOWS the final symlink).
-# -1 on: path absent / not a symlink / target > buflen / non-ext2. (issue 2026-07-08.)
+# read its target (path-based sys_stat#33 FOLLOWS the final symlink; sys_lstat#102 does not).
+# Since agnos 1.57.18 a target longer than `buflen` is CUT to it, as on Linux: an answer equal to
+# `buflen` may be a cut one. Through 1.57.17 it was -1, so a short buffer is no test for a link there —
+# _agnos_is_link below asks lstat. -1 on: path absent / not a symlink / buflen < 1 / a corrupt link /
+# a mount that is neither ext2 nor ZFS. (issue 2026-07-08.) CHANGELOG [6.7.22]
 fn sys_readlink(path, pathlen, buf, buflen): i64 {
     return syscall(SYS_READLINK, path, pathlen, buf, buflen);
+}
+
+# 1 iff the final component of `path` (`pathlen` bytes) is a symlink, dangling or not, else 0: the
+# link test of lib/fs.cyr's is_symlink and lib/io.cyr's write containment. lstat#102 answers it on
+# every kernel since 1.56.53. Both asked readlink with 8 bytes through 6.7.21, which a kernel before
+# 1.57.18 refuses for a longer target: the link read as no link, and a tree walk or a contained write
+# went through it. Where lstat refuses — a kernel before 1.56.53, a missing name, a mount it does not
+# cover — readlink is still asked. CHANGELOG [6.7.22]
+fn _agnos_is_link(path, pathlen): i64 {
+    var st[48];   # STAT_BUFSZ
+    if (sys_lstat(path, pathlen, &st) == 0) {
+        if ((load64(&st + STAT_MODE) & 0xF000) == 0xA000) { return 1; }
+        return 0;
+    }
+    if (sys_readlink(path, pathlen, &st, 8) >= 0) { return 1; }
+    return 0;
 }
 
 # ---- agnos shm band (#71-74): COPY-based, kernel-owned shared buffer (agnos 1.53.9). A writer
@@ -1614,8 +1812,11 @@ fn sys_blk_close(h): i64                 { return syscall(SYS_BLK_CLOSE, h); }
 # on Linux x86_64 #81 is `fchdir`, so this band lives only in the agnos syscall stdlib (included
 # under #ifdef CYRIUS_TARGET_AGNOS). (issue 2026-07-10-agnos-sys-readdir-wrapper.)
 # readdir(path, buf, max) — list `path` into `buf` as `max` fixed 64-byte records (name NUL-term
-# at +0, type at +63: 1=dir/0=file; `.`/`..` omitted) → entry count (>=0), or <0 (-1 bad ptr/not
-# ext2, -2 not found, -4 not a dir).
+# at +0, FLAGS at +63 — RdRec's RD_DIR and, since agnos 1.57.18, RD_CUT; `.`/`..` omitted) → entry
+# count (>=0), or <0 (-1 bad ptr/not ext2, -2 not found, -4 not a dir). ⚠ Test `byte & RD_DIR`:
+# through 6.7.21 this line read "type at +63: 1=dir/0=file", and `== 1` takes a directory with a cut
+# name (3) for a file. A name over 62 bytes is cut here; sys_getdents gives it whole.
+# CHANGELOG [6.7.22]
 fn sys_readdir(path, buf, max): i64      { return syscall(SYS_READDIR, path, buf, max); }
 
 # ---- agnos RESUMABLE directory listing (#101, agnos 1.56.50; kernel `ext2_readdir_at_sys`).
@@ -1627,14 +1828,16 @@ fn sys_readdir(path, buf, max): i64      { return syscall(SYS_READDIR, path, buf
 #   in   0 to start at the top of the directory
 #   out  the byte offset to resume from, or -1 when the directory is exhausted
 # → entry count (>=0), or <0 (-1 bad ptr/not ext2, -2 not found, -4 not a dir, -5 misaligned cursor).
+# The records are sys_readdir's (RdRec): mask byte 63.
 #
 # ⚠ THE CURSOR IS A BYTE OFFSET INTO THE DIRECTORY FILE — POSIX `telldir`'s cookie, and the only
 # value that survives ext2 directories being a chain of variable-length records. It is NOT an entry
 # index; do not compute one from it.
 # ⚠ Callers loop `while (cur != -1)`. Passing -1 back in returns 0 and changes nothing, so a loop
 # that overruns by one is harmless rather than an infinite restart from the top.
-# ⛔ THE CURSOR MUST BE 4-BYTE ALIGNED and inside the directory, or the kernel returns -5. ext2
-# records are 4-byte aligned; an offset inside a record would parse a header out of a filename.
+# ⛔ THE CURSOR MUST BE 4-BYTE ALIGNED, or the kernel returns -5 — its only meaning since agnos
+# 1.57.18. There an aligned cursor inside a record moves to the next record (an older kernel answered
+# -5), and one at or past the end is exhausted: 0 entries, cursor -1. CHANGELOG [6.7.22]
 #
 # ⛔ DO NOT IMPLEMENT THIS BY GIVING `sys_readdir` A 4th ARGUMENT. That is what agnos refused to do
 # kernel-side, for the cyrius fact measured on 6.5.35 and recorded against #100: the compiler pops
@@ -2042,15 +2245,62 @@ fn sys_sigprocmask(how, set_ptr, oldset_ptr): i64 { return syscall(SYS_SIGPROCMA
 # Allocate a signalfd watching `mask_ptr`. Returns a fd, or -1.
 fn sys_signalfd(fd, mask_ptr, flags): i64 { return syscall(SYS_SIGNALFD, fd, mask_ptr, flags); }
 
-# Create an epoll instance (8-watch list). Returns a fd, or -1.
+# Create an epoll instance (128 watches; 8 before agnos 1.57.17). Returns a fd, or -1. ⚠ agnos
+# never frees an instance's watch list, whoever closes the fd: keep one per process, never one per
+# wait. A forked or spawned child that inherits the fd shares the SAME list: make its own.
 fn sys_epoll_create(): i64 { return syscall(SYS_EPOLL_CREATE); }
 
-# Control epoll watches (`op`: 1=ADD, 2=clear; max 8). Returns 0/-1.
+# Control epoll watches, agnos's own form: `op` 1 watches `fd` for input, 2 clears EVERY watch of the
+# instance (not Linux's DEL). Returns 0/-1. Op 3 is sys_epoll_set's: without its events it deletes.
 fn sys_epoll_ctl(epfd, op, fd): i64 { return syscall(SYS_EPOLL_CTL, epfd, op, fd); }
 
-# Wait for epoll events into `events_ptr` ({u32 mask; u64 data} @12 B,
-# `max`≤16). Returns the number ready.
-fn sys_epoll_wait(epfd, events_ptr, max): i64 { return syscall(SYS_EPOLL_WAIT, epfd, events_ptr, max); }
+# Watch `target` for `events` (EPOLLIN / EPOLLOUT / EPOLLRDHUP), replacing what it was watched for;
+# 0 events deletes the watch. `target` is a signalfd, a timerfd or a kernel socket's fd 0..31 — a
+# channel's since agnos 1.57.18 — or EP_TCP | id for a TCP conn or listener the caller owns. Returns 0,
+# or -1: a target the kernel cannot watch, a delete with nothing to delete, or agnos before 1.57.17.
+# A record's data is the target as given here (agnos keeps no user data). CHANGELOG [6.7.22]
+fn sys_epoll_set(epfd, target, events): i64 {
+    return syscall(SYS_EPOLL_CTL, epfd, EPOLL_CTL_SET, target, events);
+}
+
+# Wait for epoll events, Linux's four arguments: up to `max` records (128 at most) into `events_ptr`,
+# 12 bytes each, {u32 mask; u64 target}, for at most `timeout` ms (never less; 0 polls, < 0 no limit).
+# Returns the number ready, 0 when the time passed, -4 (EINTR) when a signal came first, or -1 for a
+# bad argument, a `max` below 1 among them. On a kernel before agnos 1.57.18 it polls and sleeps in
+# turn: the same answers, but no -4, and at most 16 records. CHANGELOG [6.7.22]
+fn sys_epoll_wait(epfd, events_ptr, max, timeout): i64 {
+    var m = max & (~EPW_TIMED);
+    if (m < 1) { return 0 - 1; }
+    if (_agnos_has_1718() == 1) { return syscall(SYS_EPOLL_WAIT, epfd, events_ptr, m | EPW_TIMED, timeout); }
+    return _agnos_epoll_poll(epfd, events_ptr, m, timeout);
+}
+
+# sys_epoll_wait on a kernel that may not have the timed #21. ⛔ The flag is not tried there: before
+# 1.57.17 `max | EPW_TIMED` reads as 16, so the kernel could write more records than the buffer
+# holds. Polls with the caller's own `max`, sleeping 1, 2, 4 … 32 ms between tries. The time spent is
+# the larger of the monotonic clock and the sleeps taken (each lasts at least its ms), so a clock that
+# is refused or stands still still reaches the timeout. CHANGELOG [6.7.22]
+fn _agnos_epoll_poll(epfd, events_ptr, max, timeout): i64 {
+    var t0 = syscall(SYS_UPTIME_US);
+    var slept = 0;
+    var nap = 1;
+    while (1 == 1) {
+        var r = syscall(SYS_EPOLL_WAIT, epfd, events_ptr, max);
+        if (r != 0) { return r; }
+        if (timeout >= 0) {
+            var el = slept;
+            var t = syscall(SYS_UPTIME_US);
+            if (t0 >= 0 && t >= 0 && (t - t0) / 1000 > el) { el = (t - t0) / 1000; }   # -1: refused
+            if (el >= timeout) { return 0; }
+            if (nap > timeout - el) { nap = timeout - el; }
+        }
+        sys_sleep_ms(nap);
+        slept = slept + nap;
+        nap = nap * 2;
+        if (nap > 32) { nap = 32; }
+    }
+    return 0;
+}
 
 # Create a timerfd. Returns a fd, or -1.
 fn sys_timerfd_create(): i64 { return syscall(SYS_TIMERFD_CREATE); }
@@ -2074,7 +2324,8 @@ fn is_err(ret): i64 {
 # Wall-clock seconds since the Unix epoch (UTC), or 0 if the RTC is
 # unreadable (treat 0 as "unknown", NOT epoch). RTC granularity →
 # whole seconds, no sub-second. Wired into chrono.cyr's clock_epoch_secs
-# + tls_native's cert-window check on AGNOS.
+# + tls_native's cert-window check on AGNOS, where a 0 fails a verifying
+# handshake TLS_ERR_CLOCK (6.7.22; it skipped the date check).
 fn sys_time_unix(): i64 { return syscall(SYS_TIME_UNIX); }
 
 # Monotonic milliseconds since boot (#40). No args, no fault surface. Since agnos 1.57.7 it is
@@ -2095,6 +2346,9 @@ fn sys_nanosleep(req, rem): i64 {
     return syscall(SYS_SLEEP_MS, ms);
 }
 
+# #47's src_port bit 32: a4 is the connect's deadline in ms (agnos 1.57.18). CHANGELOG [6.7.22]
+var SC_TIMED = 0x100000000;
+
 # Raw TCP. sock_connect(#47) does socket()+connect() in one and BLOCKS
 # ~8s; dst_ip is the kernel ip4() form (oct1<<24)|…|oct4 (net.cyr byte-
 # swaps its network-order addr before calling). conn_id 0..7, or -1.
@@ -2103,6 +2357,17 @@ fn sys_sock_connect(dst_ip, dst_port, src_port): i64 {
     var c = syscall(SYS_SOCK_CONNECT, dst_ip, dst_port, src_port);
     _agnos_accept_mark(c, 0);
     _agnos_peek_clear(c);          # 6.6.19: a recycled conn id never inherits a peeked byte
+    return c;
+}
+# sys_sock_connect bounded by `ms` (agnos 1.57.18): > 0 waits at most that long (the kernel's ~8 s at
+# most), < 0 the ~8 s alone; -1 refused or out of time, with the conn released. 0 does not wait: the id
+# comes back with the SYN out, and EPOLLOUT on EP_TCP | id says connected, EPOLLERR / EPOLLHUP refused
+# or given up (close it then, sys_sock_close). `src_port` 0 = auto. ⚠ An older kernel ignores `ms` and
+# takes its ~8 s; sys_power_source() < 0 is one. net_connect_nb (lib/net.cyr) asks. CHANGELOG [6.7.22]
+fn sys_sock_connect_dl(dst_ip, dst_port, src_port, ms): i64 {
+    var c = syscall(SYS_SOCK_CONNECT, dst_ip, dst_port, SC_TIMED | (src_port & 0xFFFFFFFF), ms);
+    _agnos_accept_mark(c, 0);
+    _agnos_peek_clear(c);
     return c;
 }
 # Send `len` bytes over an ESTABLISHED conn (#48). BLOCKS only the caller (agnos 1.57.7) and
@@ -2244,26 +2509,95 @@ fn sys_sock_accept(listen_id): i64 {
 # those BLOCK, so for them the read itself is the wait. Never blocks.
 fn _agnos_fd_ready(fd): i64 {
     if (_agnos_is_sock_fd(fd) == 0) { return 0 - 1; }
-    _agnos_conn_init();
-    var slot = fd & 7;
+    if (_agnos_stash_ready(fd) == 1) { return 1; }
     var lid = _agnos_fd_listen(fd);
     if (lid >= 0) {
-        if (load64(&_agnos_listen_pend + slot * 8) > 0) { return 1; }
         var c = sys_sock_accept(lid);                 # #57: non-blocking; marks the conn
         if (c < 0) { return 0; }
-        store64(&_agnos_listen_pend + slot * 8, c + 1);
+        store64(&_agnos_listen_pend + (fd & 7) * 8, c + 1);
         return 1;
     }
     var cid = _agnos_fd_conn(fd);
     if (cid < 0) { return 0 - 1; }
     if (cid > 7) { return 0 - 1; }
-    if (load64(&_agnos_peek + cid * 8) != 0) { return 1; }
     var b[8];
     store64(&b, 0);
     var r = syscall(SYS_SOCK_RECV, cid, &b, 1);      # #49: non-blocking, at most ONE byte
     if (r > 0) { store64(&_agnos_peek + cid * 8, 0x100 | (load8(&b) & 0xFF)); return 1; }
     if (r < 0) { store64(&_agnos_peek + cid * 8, 0x200); return 1; }   # EOF: ready, read says 0
     return 0;
+}
+
+# 1 iff the probe above left tagged socket `fd` a conn, a byte or an EOF that nobody has taken yet,
+# else 0. No kernel call, and it takes nothing. CHANGELOG [6.7.22]
+fn _agnos_stash_ready(fd): i64 {
+    if (_agnos_fd_listen(fd) >= 0) {
+        if (load64(&_agnos_listen_pend + (fd & 7) * 8) > 0) { return 1; }
+        return 0;
+    }
+    var cid = _agnos_fd_conn(fd);
+    if (cid < 0 || cid > 7) { return 0; }
+    if (load64(&_agnos_peek + cid * 8) != 0) { return 1; }
+    return 0;
+}
+
+# The process's one epoll instance for single-fd waits: its fd + 1 (0 = none yet, or sys_close closed
+# it) and the pid that made it. CHANGELOG [6.7.22]
+var _agnos_ep_fd = 0;
+var _agnos_ep_pid = 0;
+
+# That instance, made on first use, or -1 (no free fd). ⛔ Not one per wait: agnos never frees a watch
+# list, so each would cost 128 bytes of kernel heap for good. A child of fork#96 makes its own: the
+# copied fd names the parent's list, and each would wait on the other's watches.
+fn _agnos_ep_inst(): i64 {
+    var me = sys_getpid();
+    if (_agnos_ep_fd > 0 && _agnos_ep_pid == me) { return _agnos_ep_fd - 1; }
+    var ep = sys_epoll_create();
+    if (ep < 0) { return 0 - 1; }
+    _agnos_ep_fd = ep + 1;
+    _agnos_ep_pid = me;
+    return ep;
+}
+
+# The epoll target `fd` names: EP_TCP | its conn or listen id for a tagged socket fd, itself for a
+# kernel fd 0..31, or -1 for neither (a socket not connected and not listening, a negative fd).
+fn _agnos_ep_target(fd): i64 {
+    if (_agnos_is_sock_fd(fd) == 1) {
+        var id = _agnos_fd_conn(fd);
+        if (id < 0) { id = _agnos_fd_listen(fd); }
+        if (id < 0) { return 0 - 1; }
+        return EP_TCP | id;
+    }
+    if (fd < 0 || fd > 31) { return 0 - 1; }
+    return fd;
+}
+
+# Wait until ONE fd is readable (`want_write` == 0) or writable, at most `timeout_ms` (0 one look,
+# < 0 no limit, above INT_MAX clamped to it), taking nothing from it. Returns the event mask (> 0;
+# EPOLLERR / EPOLLHUP: the conn died), 0 when the time passed, or -4 (EINTR), -9 (the kernel cannot
+# watch this fd: a pipe, a file, the console, a bad fd), -12 (no epoll instance), -38 (a kernel before
+# agnos 1.57.18). ⛔ The stash is asked FIRST: a conn or a byte the probe took is gone from the kernel,
+# and a wait would sleep through it. CHANGELOG [6.7.22]
+fn _agnos_fd_wait(fd, want_write, timeout_ms): i64 {
+    if (_agnos_has_1718() == 0) { return 0 - 38; }
+    var ev = EPOLLIN;
+    if (want_write != 0) { ev = EPOLLOUT; }
+    elif (_agnos_stash_ready(fd) == 1) { return EPOLLIN; }
+    var tg = _agnos_ep_target(fd);
+    if (tg < 0) { return 0 - 9; }
+    var ep = _agnos_ep_inst();
+    if (ep < 0) { return 0 - 12; }
+    if (sys_epoll_set(ep, tg, ev) != 0) { return 0 - 9; }
+    var ms = timeout_ms;
+    if (ms < 0) { ms = 0 - 1; }
+    if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
+    var rec[16];                                      # one record, 12 bytes
+    var r = sys_epoll_wait(ep, &rec, 1, ms);
+    # No watch stays between waits: a left one would answer for the next fd. Its delete fails for a
+    # channel whose claim went inert during the wait; then every watch is cleared.
+    if (sys_epoll_set(ep, tg, 0) != 0) { sys_epoll_ctl(ep, 2, 0); }
+    if (r <= 0) { return r; }
+    return load32(&rec);
 }
 
 # Drop conn `conn_id`'s stashed byte or EOF, if any. Ignores an id outside the kernel's 0..7.
@@ -2350,8 +2684,7 @@ fn sys_listen(fd, backlog): i64 {
 # one -1 for all of them).
 fn sys_connect(fd, sockaddr, addrlen): i64 {
     if (_agnos_is_sock_fd(fd) == 0) { return 0 - 88; }
-    if (_agnos_fd_conn(fd) >= 0) { return 0 - 106; }
-    if (_agnos_fd_listen(fd) >= 0) { return 0 - 106; }
+    if (_agnos_sock_in_use(fd) == 1) { return 0 - 106; }
     var ip[8];
     var port[8];
     var r = _agnos_sa_in(sockaddr, addrlen, &ip, &port);
@@ -2456,13 +2789,22 @@ fn sys_winsize(): i64 { return syscall(SYS_WINSIZE); }
 #   CM_FLUSH  — an ACTION, set only: discard the key ring's typeahead and the non-blocking
 #               reader's partial line (tcflush(TCIFLUSH)); CM_NOECHO | CM_FLUSH in one call is
 #               TCSETSF. It waits only while another live reader is mid-line.
+#   CM_NOSERIAL — the CALLING PROCESS's, not the console's (agnos 1.57.18): while it is set, what
+#               this process writes to a console fd is drawn and kept in the klug ring but NOT
+#               mirrored to COM1 (the mirror made one full-screen repaint 236 ms, 35 without it).
+#               Every other process's writes, its own children's included, and the kernel's lines
+#               stay mirrored. It dies with the process, and a fork / spawn child starts without
+#               it. Set it with (CM_NOSERIAL, 0), clear it with (0, CM_NOSERIAL).
+# The answer carries the caller's CM_NOSERIAL beside the console's CM_NOECHO, so it can be 5: test a
+# bit, never the whole word.
 # Any other bit, in `set` or `clear` — CM_FLUSH in `clear` included — is -1 with nothing changed,
-# so an older kernel asked for a mode it lacks answers -1, never a silent 0. The mode belongs to
-# the console and is HELD by its setter: it dies with the setter on every death path (exit, fault,
+# so an older kernel asked for a mode it lacks answers -1, never a silent 0 (CM_NOSERIAL before
+# 1.57.18, so (CM_NOSERIAL, 0) >= 0 is its own probe). CM_NOECHO belongs to the console and is HELD
+# by its setter: it dies with the setter on every death path (exit, fault,
 # kill), so a program that dies with echo off never leaves the console dark; any process may
 # clear it. Shapes: (0, 0) is a query; (CM_NOECHO | CM_FLUSH, 0) hides and flushes; (CM_FLUSH, 0)
 # only flushes; (0, CM_NOECHO) turns echo back on. Probe: sys_console_mode(0, 0) >= 0 on a
-# supporting kernel, -1 before 1.57.13. CHANGELOG [6.7.11]
+# supporting kernel, -1 before 1.57.13. CHANGELOG [6.7.11] [6.7.22]
 fn sys_console_mode(set, clear): i64 { return syscall(SYS_CONSOLE_MODE, set, clear); }
 
 # net_config(field) — kernel network-config getter (#61). Each field is a
@@ -2599,6 +2941,23 @@ fn _agnos_sock_bind(fd, conn_id): i64 {
         store64(&_agnos_sock_rcvto_us + slot * 8, load64(&_agnos_sock_rcvto_us + (from - 1) * 8));
         store64(&_agnos_sock_sndto_us + slot * 8, load64(&_agnos_sock_sndto_us + (from - 1) * 8));
     }
+    return 0;
+}
+
+# 1 iff socket fd `fd` is connected or listening already, else 0: a connect on it is EISCONN (-106), as
+# on Linux. Its slot names ONE kernel id, so a second conn would replace the first, which nothing
+# could then close. CHANGELOG [6.7.22]
+fn _agnos_sock_in_use(fd): i64 {
+    if (_agnos_fd_conn(fd) >= 0) { return 1; }
+    if (_agnos_fd_listen(fd) >= 0) { return 1; }
+    return 0;
+}
+
+# Close tagged socket fd `fd`'s conn (#50) and leave the fd as tcp_socket made it: reserved, not
+# connected. For a connect that failed after its conn was bound; the caller still closes the fd.
+fn _agnos_sock_unbind(fd): i64 {
+    sys_sock_close(_agnos_fd_conn(fd));
+    store64(&_agnos_conn_tbl + (fd & 7) * 8, 0 - 1);
     return 0;
 }
 

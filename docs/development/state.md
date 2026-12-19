@@ -19,7 +19,7 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M0 part 2: the oracle core (`mpfr_ref`, `golden`, `rustsrc`, `spec_facts`, `gen`, `literals`, `cr_verify`); falak's four functions; P1, P2, P7 | done 2026-12-18 (780f645) |
 | M0 part 3: the constants audit P3 against its sources, and ERFA with P8 | done 2026-12-19 (5fbc7af); A1–A12 accepted |
 | M0 part 4: the truth model and the conflict sweep P4, which fixes K; P5, P6 | done 2026-12-19 (7c05e81); A13–A26 accepted; the timings wait for a quiet host |
-| M0 part 5: `gates.sh`, the ledgers, the upstream review; CI runs the gates | done 2026-12-19, uncommitted. **M0 is complete** |
+| M0 part 5: `gates.sh`, the ledgers, the upstream review; CI runs the gates | done 2026-12-19 (c1f2be6). **M0 is complete** |
 | M1 Foundation | next |
 | M2–M9 | — |
 
@@ -29,7 +29,7 @@ before any module is written** (plan §5).
 ### M0 part 5, 2026-12-19
 
 - **`scripts/gates.sh`**: one command for everything that gates, and the same in CI. All 42 steps pass in 336 s here. A rehearsal of CI (a clean
-  tree, four cores, no sources and no sibling checkouts) passes in 657 s; GitHub itself has not run it yet. The bundle and the
+  tree, four cores, no sources and no sibling checkouts) passes in 657 s, and GitHub's first run of it passed at c1f2be6. The bundle and the
   coverage steps are listed as SKIPPED until M1 brings a `[lib]` and a public function.
 - **The gate fails when it should.** In scratch copies, two faults stopped it at once (an edited `lib/`, a stale generated file), and
   sixteen more each failed their own step: a changed digest, source, spec fact, model coefficient, integrator, source literal,
@@ -43,8 +43,9 @@ before any module is written** (plan §5).
   public items. The benchmarks document had changed `;` to `,` in eleven bench names; they are 1.1.0's again, and gated.
 - **Upstream** (plan §10): L4, array fields, shipped in cyrius 6.7.22. L3, the float text, is placed at 6.7.23 with its layout kept, so
   falak's own printers probably stay. L1 is still open in ganita.
-- **cyrius 6.7.22** was released the same day. A copy of falak at that pin passes every gate with no other change. The pin stays at
-  6.7.21 until the maintainer says otherwise (D20).
+- **The pin moved to cyrius 6.7.22**, released the same day, by the maintainer's word (D20). No line of falak's source changed. Of
+  what falak calls, only `ganita_f64_pow_cr` at a signalling NaN answers differently. P2 ran again in full
+  (7,249,229 arguments a target, 0 problems, the same fast-path counts), and all 42 gate steps pass.
 
 ### M0 part 4, 2026-12-19
 
@@ -128,7 +129,7 @@ before any module is written** (plan §5).
 
 ## Toolchain
 
-- **Cyrius pin**: 6.7.21 (`cyrius.cyml` `[package].cyrius`)
+- **Cyrius pin**: 6.7.22 (`cyrius.cyml` `[package].cyrius`), since 2026-12-19. It follows cyrius's releases until 2.0.0 (D20)
 - **Reference tooling** ([`scripts/oracle/`](../../scripts/oracle/README.md)): Python 3 and MPFR 4.2.2 through ctypes; gcc 16.2.1
   and ERFA 2.0.1 for the third references. No Rust.
 

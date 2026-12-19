@@ -853,10 +853,8 @@ fn _poison_arena_new(capacity): i64 {
             _poison_lock_release();
         }
     }
-    var ch = alloc(capacity + 16);
+    var ch = _arena_chunk_new(capacity);    # a spare one first, as without poison (6.7.22)
     if (ch == 0) { return 0; }
-    store64(ch, 0);
-    store64(ch + 8, capacity);
     var base = ch + 16;
     store64(a, base);
     store64(a + 8, base);
@@ -864,7 +862,7 @@ fn _poison_arena_new(capacity): i64 {
     store64(a + 24, 0);                # ARENA_FULL_NULL — alloc.cyr declares it below this file
     store64(a + 32, ch);
     store64(a + 40, ch);
-    store64(a + 48, capacity);
+    store64(a + 48, _arena_size_word(capacity));
     store64(a + 56, 0);
     store64(a + 64, _poison_gen);
     return a;

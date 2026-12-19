@@ -425,6 +425,7 @@ fn alloc_reset(): i64 {
     _heap_ptr = _heap_first_base;
     _heap_end = _heap_first_end;
     _heap_used = 0;
+    _arena_spare_drop();
     #ifdef CYRIUS_POISON
     _poison_hidden = 0;
     #endif
@@ -466,11 +467,12 @@ fn alloc_used(): i64 {
 #   arena_reset(a);                   # frees p1 and p2, not global allocs
 #   arena_free(a);                    # invalidates arena (further allocs fail)
 #
-# Memory semantics: arena_free invalidates the arena handle but does NOT
-# return the backing buffer to the global heap (global is a bump allocator
-# with no individual free — backing memory is reclaimed at process exit
-# or global alloc_reset). A future variant could be mmap-backed for true
-# OS-level reclamation; see CHANGELOG [5.11.14] for the scope discussion.
+# Memory semantics: arena_free invalidates the arena handle and gives its
+# chunks to the next arenas that need one of the same capacity (6.7.22),
+# so a loop of arena_new / arena_free stays flat; a pointer into a freed
+# arena may then read another arena's bytes. The heap itself keeps them (a
+# bump allocator has no individual free): they go back at process exit or
+# global alloc_reset.
 #
 # Layout (v6.5.9): { base, ptr, end, policy, first_chunk, cur_chunk, chunk_size }
 # = 56 bytes. It was { base, ptr, end } = 24 until the growable arena below.
@@ -525,11 +527,99 @@ fn alloc_used(): i64 {
 #
 # Layout: { base, ptr, end, policy, first_chunk, cur_chunk, chunk_size } = 56 bytes.
 # base/end mirror the CURRENT chunk so the hot path stays two loads. Chunk header is
-# { next, cap } followed by its data.
+# { next, cap } followed by its data. Bit 62 of chunk_size says that every chunk came from the
+# global heap, so arena_free may hand them on (6.7.22); read the size through _arena_chunk_size.
 var ARENA_FULL_NULL = 0;
 var ARENA_FULL_GROW = 1;
 var ARENA_FULL_SPILL = 2;
 var ARENA_FULL_ABORT = 3;
+
+# ── 6.7.22: arena_free GIVES THE CHUNKS BACK ──
+#
+# arena_free zeroed the header and left the chunks on the heap, so every arena a library made and
+# freed stayed for good: 65,648 bytes a cycle for a 64 KB one (sandhi's serve loops kept their own
+# list of idle arenas because of it). The chunks now go on the spare lists (lib/alloc_scope.cyr)
+# and arena_new / _arena_grow take one before they call alloc().
+#   - EXACT capacity only: a fixed arena must refuse at the byte it always refused at.
+#   - ZEROED when taken: a new arena's memory has always read zero.
+#   - Only chunks that came from the global heap. One an alloc_push scope served dies with that
+#     scope's reset, so an arena that holds one gives nothing back, and no scope is handed a spare.
+#   - Not a mapping per arena: a program that drops its arenas with alloc_reset() alone is flat
+#     today and would leak one per cycle.
+# The 56-byte header stays allocated: a later arena_alloc on the handle must still read it and
+# refuse. CHANGELOG [6.7.22]
+
+# The spare list (its head's address) for chunks of `cap` data bytes.
+fn _arena_spare_list(cap): i64 {
+    return &_arena_spare + (((cap * 0x9E3779B1) >> 26) & 63) * 8;
+}
+
+# Take a spare chunk of exactly `cap` data bytes off its list, zeroed, or 0 when there is none.
+fn _arena_spare_take(cap): i64 {
+    var link = _arena_spare_list(cap);
+    _alloc_lock_acquire();
+    var ch = load64(link);
+    while (ch != 0) {
+        if (load64(ch + 8) == cap) {
+            store64(link, load64(ch));
+            _alloc_lock_release();
+            _alloc_zero(ch + 16, cap);
+            return ch;
+        }
+        link = ch;
+        ch = load64(ch);
+    }
+    _alloc_lock_release();
+    return 0;
+}
+
+# Put the chain of chunks starting at `ch` on the spare lists.
+fn _arena_spare_give(ch): i64 {
+    _alloc_lock_acquire();
+    while (ch != 0) {
+        var nx = load64(ch);
+        var head = _arena_spare_list(load64(ch + 8));
+        store64(ch, load64(head));
+        store64(head, ch);
+        ch = nx;
+    }
+    _alloc_lock_release();
+    return 0;
+}
+
+# Forget every spare chunk: alloc_reset() is about to re-issue the heap they sit in. Each
+# backend's alloc_reset calls it with _alloc_lock held.
+fn _arena_spare_drop(): i64 {
+    var i = 0;
+    while (i < 64) { store64(&_arena_spare + i * 8, 0); i = i + 1; }
+    return 0;
+}
+
+# A chunk of `cap` data bytes, its header { 0, cap } written: a spare one, or a new one from
+# alloc(). 0 when alloc() refuses. lib/poison.cyr's _poison_arena_new takes its chunk here too.
+fn _arena_chunk_new(cap): i64 {
+    var ch = 0;
+    if (_alloc_routes() == 0) { ch = _arena_spare_take(cap); }
+    if (ch == 0) {
+        ch = alloc(cap + 16);
+        if (ch == 0) { return 0; }
+    }
+    store64(ch, 0);
+    store64(ch + 8, cap);
+    return ch;
+}
+
+# The chunk-size word of an arena whose first chunk was just taken: bit 62 set when that chunk
+# came from the global heap, not from an open scope.
+fn _arena_size_word(cap): i64 {
+    if (_alloc_routes() == 1) { return cap; }
+    return cap | (1 << 62);
+}
+
+# The arena's chunk size, without the ownership bit.
+fn _arena_chunk_size(a): i64 {
+    return (load64(a + 48) << 2) >> 2;
+}
 
 # Create a new arena with the given capacity (bytes). Fixed-size, returns 0 when
 # exhausted — unchanged from every prior release. A negative capacity is refused (0):
@@ -543,10 +633,8 @@ fn arena_new(capacity): i64 {
     #endif
     var a = alloc(56);
     if (a == 0) { return 0; }
-    var ch = alloc(capacity + 16);
+    var ch = _arena_chunk_new(capacity);
     if (ch == 0) { return 0; }
-    store64(ch, 0);                    # next
-    store64(ch + 8, capacity);         # cap
     var base = ch + 16;
     store64(a, base);
     store64(a + 8, base);
@@ -554,7 +642,7 @@ fn arena_new(capacity): i64 {
     store64(a + 24, ARENA_FULL_NULL);
     store64(a + 32, ch);               # first_chunk
     store64(a + 40, ch);               # cur_chunk
-    store64(a + 48, capacity);         # chunk_size for any future chunk
+    store64(a + 48, _arena_size_word(capacity));   # chunk_size for any future chunk
     return a;
 }
 
@@ -622,16 +710,15 @@ fn _arena_grow(a, need): i64 {
         tail = ch;
         ch = load64(ch);
     }
-    var want = _arena_chunk_want(load64(a + 48), need);
-    ch = alloc(want + 16);
+    var want = _arena_chunk_want(_arena_chunk_size(a), need);
+    ch = _arena_chunk_new(want);
     if (ch == 0) {
         if (want == need) { return 0; }
-        want = need;
-        ch = alloc(want + 16);
+        ch = _arena_chunk_new(need);
         if (ch == 0) { return 0; }
     }
-    store64(ch, 0);
-    store64(ch + 8, want);
+    # A chunk an open scope served is not arena_free's to hand on, nor then is the chain.
+    if (_alloc_routes() == 1) { store64(a + 48, _arena_chunk_size(a)); }
     store64(tail, ch);
     return _arena_use_chunk(a, ch);
 }
@@ -742,8 +829,9 @@ fn arena_remaining(a): i64 {
 }
 
 # Invalidate the arena: zero out the header so subsequent arena_alloc
-# returns 0. The backing buffer remains in the global bump heap until
-# process exit or alloc_reset() (bump allocator has no individual free).
+# returns 0, and give its chunks to the next arena that needs one of the
+# same capacity (6.7.22; "arena_free GIVES THE CHUNKS BACK" above). A
+# pointer into the arena may then read, or write, another arena's bytes.
 # Match this with arena_reset() before arena_free() if you want to
 # observe used-bytes go to 0 first.
 #
@@ -755,6 +843,7 @@ fn arena_free(a): i64 {
     #ifdef CYRIUS_POISON
     _poison_arena_quarantine(a);
     #endif
+    if ((load64(a + 48) >> 62) == 1) { _arena_spare_give(load64(a + 32)); }
     store64(a,      0);   # base = 0
     store64(a + 8,  0);   # ptr  = 0  (matches base; arena_used == 0)
     store64(a + 16, 0);   # end  = 0  (so arena_alloc's bounds check fails)
@@ -1107,9 +1196,9 @@ fn bump_allocator(): i64 {
 # size and returns an Allocator that dispatches through the arena's
 # bump pointer. Resetting the arena via `reset_via(a)` only frees
 # THIS allocator's allocations — global state and other arenas
-# untouched. The arena's backing memory is itself allocated from
-# the global bump; freeing the Allocator's `state` pointer is not
-# meaningful (no individual free on the global bump either).
+# untouched. `arena_free(allocator_state(a))` ends it: the chunks go to
+# later arenas (6.7.22); the 40-byte Allocator and the 56-byte arena
+# header stay on the global bump.
 
 fn _arena_realloc(state, old_ptr, old_size, new_size): i64 {
     var new_ptr = arena_alloc(state, new_size);

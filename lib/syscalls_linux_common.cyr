@@ -121,6 +121,59 @@ fn sys_renameat(olddirfd, oldpath, newdirfd, newpath): i64 {
 fn sys_fchmodat(dirfd, path, mode, flags): i64 {
     return syscall(SYS_FCHMODAT, dirfd, path, mode, flags);
 }
+# fchmodat2(dirfd, path, mode, flags) — fchmodat whose `flags` the kernel itself reads (Linux 6.6):
+# AT_SYMLINK_NOFOLLOW, and AT_EMPTY_PATH, the only way to chmod the file an O_PATH descriptor names.
+# (Linux's fchmodat takes no flags: sys_fchmodat's are dropped there.) Returns 0 or -errno:
+# -EOPNOTSUPP (-95) for AT_SYMLINK_NOFOLLOW on a symlink, whose mode Linux does not change, and
+# -ENOSYS (-38) on a kernel before 6.6 — fall back to sys_fchmod / sys_fchmodat. Darwin has no
+# fchmodat2 (its fchmodat reads the flags): -78 there. CHANGELOG [6.7.22]
+fn sys_fchmodat2(dirfd, path, mode, flags): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 78;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_FCHMODAT2, dirfd, path, mode, flags);
+    #endif
+}
+# symlinkat(target, dirfd, linkpath) — make `linkpath`, relative to the directory `dirfd` holds (or
+# to the cwd for AT_FDCWD), a symlink whose text is `target`. Returns 0 or -errno. The text is stored
+# as given, never resolved against `dirfd`. CHANGELOG [6.7.22]
+fn sys_symlinkat(target, dirfd, linkpath): i64 {
+    return syscall(SYS_SYMLINKAT, target, dirfd, linkpath);
+}
+# readlinkat(dirfd, path, buf, bufsize) — the text of the symlink `path`, relative to `dirfd`, into
+# `buf`: the bytes written, at most `bufsize` (a longer text is CUT there, with no error) and with NO
+# NUL after them, or -errno (-EINVAL for a name that is not a symlink). CHANGELOG [6.7.22]
+fn sys_readlinkat(dirfd, path, buf, bufsize): i64 {
+    return syscall(SYS_READLINKAT, dirfd, path, buf, bufsize);
+}
+# getcwd(buf, size) — the working directory's absolute path into `buf`, NUL-terminated. Returns its
+# length WITH the NUL (Linux's syscall contract, not libc's pointer), or -errno: -ERANGE (-34) when
+# the path and its NUL do not fit in `size` bytes, -ENOENT (-2) when the directory was removed.
+# Darwin has no getcwd syscall: there it is open(".") and fcntl(F_GETPATH = 50), which fills a
+# MAXPATHLEN (1024) buffer, so the path is checked against `size` before any of it reaches `buf`.
+# CHANGELOG [6.7.22]
+fn sys_getcwd(buf, size): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    var path[1024];
+    var fd = sys_open(".", 0, 0);
+    if (fd < 0) { return fd; }
+    var r = sys_fcntl(fd, 50, &path);               # F_GETPATH
+    sys_close(fd);
+    if (r < 0) { return r; }
+    var n = 0;
+    while (load8(&path + n) != 0) { n = n + 1; }
+    n = n + 1;
+    if (size < n) { return 0 - 34; }                # ERANGE
+    if (buf == 0) { return 0 - 14; }                # EFAULT
+    var i = 0;
+    while (i < n) { store8(buf + i, load8(&path + i)); i = i + 1; }
+    return n;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_GETCWD, buf, size);
+    #endif
+}
 # utimensat(dirfd, path, times, flags) — set atime/mtime (NULL times = now; UTIME_OMIT to skip one).
 # Darwin has NO utimensat syscall (absent from MacOSX.sdk sys/syscall.h — only
 # setattrlist/setattrlistat exist). No in-tree consumer sets file times on macOS,
@@ -1281,6 +1334,35 @@ fn sys_nanosleep(req, rem): i64 {
     #endif
     #ifndef CYRIUS_TARGET_MACOS
     return syscall(SYS_NANOSLEEP, req, rem);
+    #endif
+}
+
+# clock_gettime(clk, ts) — the time on clock `clk` into the struct timespec at `ts` ({ i64 tv_sec;
+# i64 tv_nsec }, 16 bytes). Returns 0, or -errno. `clk` is LINUX's id on every target: 0
+# CLOCK_REALTIME, 1 CLOCK_MONOTONIC, 5 CLOCK_REALTIME_COARSE, ... For elapsed time call
+# sys_clock_monotonic_ns (lib/syscalls.cyr), which every target has, Windows and agnos included.
+#
+# ⚠ macOS: 228 is no syscall there. Both Mach-O backends reroute it, and both RETURN nanoseconds and
+# leave no Linux timespec at `ts` (arm64 writes nothing, x86 a struct timeval), so this arm fills
+# `ts` from the returned value. Darwin numbers its clocks differently (its CLOCK_MONOTONIC is 6; 1
+# is no clock: arm64 answers 0), so the id is mapped too: the wall clocks (0, 5) read Darwin's 0, the
+# monotonic ones (1, 4 RAW, 6 COARSE, 7 BOOTTIME) its 4 (mach continuous time), and an id with no
+# Darwin clock here (the CPU-time clocks 2 and 3, ...) is -EINVAL (-22), as Linux answers an unknown
+# one. CHANGELOG [6.7.22]
+fn sys_clock_gettime(clk, ts): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    var id = 0 - 1;
+    if (clk == 0 || clk == 5) { id = 0; }
+    if (clk == 1 || clk == 4 || clk == 6 || clk == 7) { id = 4; }
+    if (id < 0) { return 0 - 22; }                  # EINVAL
+    if (ts == 0) { return 0 - 14; }                 # EFAULT
+    var ns = syscall(SYS_CLOCK_GETTIME, id, ts);
+    store64(ts, ns / 1000000000);
+    store64(ts + 8, ns % 1000000000);
+    return 0;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_CLOCK_GETTIME, clk, ts);
     #endif
 }
 

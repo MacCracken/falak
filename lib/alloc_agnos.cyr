@@ -23,7 +23,7 @@ var _heap_first_base = 0;  # first chunk base (alloc_reset rewind target)
 var _heap_first_end = 0;   # first chunk end
 var _heap_used = 0;        # total bytes handed out since last init/reset
 # alloc_reset() calls. A stdlib memo kept on this heap compares it to know its block was zeroed and
-# issued again: lib/regex.cyr's matcher buffers, which the mapping targets keep in a private mapping
+# issued again: lib/niyama.cyr's matcher memos, which the mapping targets keep in a private mapping
 # agnos's cyr_mmap cannot make. CHANGELOG [6.7.19]
 var _agnos_heap_resets = 0;
 
@@ -137,6 +137,7 @@ fn alloc_reset(): i64 {
     _heap_ptr = _heap_first_base;
     _heap_end = _heap_first_end;
     _heap_used = 0;
+    _arena_spare_drop();     # lib/alloc.cyr: the spare chunks sit in what this re-issues
     _agnos_heap_resets = _agnos_heap_resets + 1;
     _alloc_lock_release();
     return 0;

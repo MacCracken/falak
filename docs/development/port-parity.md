@@ -37,10 +37,13 @@ Every form of a shape gave the same bits.
 walk with the criterion as an integer argument, where Rust compiles two. D10's record stands: it costs about half a stage's
 own arithmetic here, and nothing else gives all three kinds of callback on Windows.
 
+**At cyrius 6.7.22** (2026-12-19) the forms pass again on the three targets; the gate runs them.
+
 ## P2 — the correctly rounded functions (2026-12-18, ganita 1.5.0 in cyrius 6.7.21, MPFR 4.2.2)
 
 `scripts/oracle/cr_verify.py`, the full run: **7,249,229 arguments on each of the three targets, 0 mismatches**, and the same
-bits on every target. With the accurate paths forced and the fast paths read alone, 7,783,313 results a target.
+bits on every target. With the accurate paths forced and the fast paths read alone, 7,783,313 results a target. **The full run at
+cyrius 6.7.22 and ganita 1.5.1 (2026-12-19) gives the same**: 0 mismatches, and the same counts below.
 
 | Whose | Function | Arguments a target | Fast path declined |
 |---|---|---:|---:|
@@ -232,7 +235,7 @@ time. They have one now. Barnes–Hut and the adaptive step have no exact value,
 Two limits of the sweep: a step turns the orbit by at most 10 radians at its periapsis, since from 100 on RK4's own stages grow
 without bound (a minute in low orbit is 0.07); and Lambert goes to 10⁷ revolutions.
 
-## P5 — 1.x's JSON (2026-12-19, bayan in cyrius 6.7.21)
+## P5 — 1.x's JSON (2026-12-19, bayan in cyrius 6.7.21, and again in 6.7.22)
 
 `scripts/probes/p5_json.py`: **1,934 documents of all 32 serde types and 40,020 numbers on each of the three targets, 0 bytes
 differ.** Each document is written by the model from 1.1.0's recorded declarations, parsed by bayan, and written back with the
@@ -256,7 +259,7 @@ timings, taken again in the same state, spread by 18 to 98 % and settle nothing 
 
 Both timings are to be repeated on a quiet host, before the first twin is recorded (M1).
 
-## P7 — Rust's text of an f64 (2026-12-18, bayan in cyrius 6.7.21)
+## P7 — Rust's text of an f64 (2026-12-18, bayan in cyrius 6.7.21, and again in 6.7.22)
 
 `scripts/probes/p7_text.py`: **23,875 values in 11 forms on each target, 0 differ** from `golden.py`'s exact arithmetic.
 `{}` is bayan's `bayan_f64_to_display`. `{:.N}` and `{:.Ne}` are falak's `src/numtext.cyr`, held at N = 4 and 3, which

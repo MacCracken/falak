@@ -98,6 +98,7 @@ join() {
     BG=()
 }
 lib_digest() { { find lib -type f | LC_ALL=C sort; echo cyrius.lock; } | xargs sha256sum | sha256sum; }
+staged() { git diff --cached 2> /dev/null | sha256sum; } # the maintainer may have staged work; a run must not
 stop_if_failed() {
     [ "${#FAILED[@]}" -eq 0 ] && return
     echo "=== stopped: $1"
@@ -112,6 +113,7 @@ done
 
 # ── 0. The lock ─────────────────────────────────────────────────────────────────────────────────────────────────────
 LIB0=$(lib_digest)
+STAGED0=$(staged)
 run deps-locked '.' cyrius deps --locked
 stop_if_failed "lib/ or cyrius.lock is not what the pin resolves, and a build would write over it"
 
@@ -221,7 +223,7 @@ run audit 'ok: lint clean' cyrius audit
 
 # ── 6. What the run must not have changed ───────────────────────────────────────────────────────────────────────────
 [ "$LIB0" = "$(lib_digest)" ] || fail "lib/ or cyrius.lock changed during the run"
-[ -z "$(git diff --cached --name-only 2> /dev/null)" ] || fail "files are staged (the maintainer does all git)"
+[ "$STAGED0" = "$(staged)" ] || fail "the run changed what is staged (the maintainer does all git)"
 
 echo "=== step times"
 printf '%s\n' "${TIMES[@]}" | sort -rn | head -12

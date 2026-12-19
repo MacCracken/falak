@@ -597,11 +597,13 @@ fn strchr(s: cstring, c): i64 {
     return 0 - 1;
 }
 
-# Print a decimal number to stdout
-fn print_num(n: i64): i64 {
+# print_num / println_int: the digits of `n` end at byte 22 of a local buffer whose byte 23 is a
+# newline; one write sends them, with the newline when `nl` is 1. CHANGELOG [6.7.22]
+fn _print_dec(n, nl): i64 {
     var pbuf[24];
-    var pi: i64 = 23;
+    var pi: i64 = 22;
     var neg: i64 = 0;
+    store8(&pbuf + 23, 10);
     # i64::MIN — see lib/fmt.cyr:fmt_int. `0 - n` is a no-op there, so the old
     # `n > 0` loop emitted zero digits and this printed a bare "-". CHANGELOG [6.5.8]
     if (n < 0) { neg = 1; }
@@ -614,28 +616,45 @@ fn print_num(n: i64): i64 {
         n = n / 10;
     }
     if (neg == 1) { store8(&pbuf + pi, 45); pi = pi - 1; }
-    syscall(1, 1, &pbuf + pi + 1, 23 - pi);
+    syscall(1, 1, &pbuf + pi + 1, 22 - pi + nl);
+    return 0;
+}
+
+# Print a decimal number to stdout
+fn print_num(n: i64): i64 {
+    return _print_dec(n, 0);
+}
+
+# The `n` bytes at `s` and a newline on stdout (internal, not `private`: println and lib/str.cyr's
+# str_println call it). A line that fits the 256-byte buffer with its newline is ONE write: as two,
+# it cost a second syscall and another process writing to the same output could land between the
+# text and its newline. A longer line is the text, then the newline. CHANGELOG [6.7.22]
+fn _print_line(s, n): i64 {
+    if (n < 0 || n > 255) {
+        syscall(1, 1, s, n);
+        syscall(1, 1, "\n", 1);
+        return 0;
+    }
+    var line[256];
+    memcpy(&line, s, n);
+    store8(&line + n, 10);
+    syscall(1, 1, &line, n + 1);
     return 0;
 }
 
 # Print string + newline to stdout
 fn println(s: cstring): i64 {
-    var len = strlen(s);
-    syscall(1, 1, s, len);
-    syscall(1, 1, "\n", 1);
-    return 0;
+    return _print_line(s, strlen(s));
 }
 
 # v5.10.5 overload-dispatch target: `println(n: i64)` routes
 # here via PARSE_FNCALL when the arg is i64-typed (annotated
 # `: i64` local/global, or the result of an `: i64`-annotated
-# fn call like `strlen(...)`). Body is `print_num` + newline —
-# gives the dispatch a concrete symbol to land on. Mirrors
-# the v5.10.3 `println_str` pattern.
+# fn call like `strlen(...)`). Body is `print_num` + newline, in
+# one write — gives the dispatch a concrete symbol to land on.
+# Mirrors the v5.10.3 `println_str` pattern.
 fn println_int(n: i64): i64 {
-    print_num(n);
-    syscall(1, 1, "\n", 1);
-    return 0;
+    return _print_dec(n, 1);
 }
 
 # Parse null-terminated decimal string to integer

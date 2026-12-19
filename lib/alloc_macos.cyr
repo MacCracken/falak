@@ -204,6 +204,7 @@ fn alloc_reset(): i64 {
     _heap_spill_ptr = 0;
     _heap_spill_end = 0;
     _heap_used = 0;
+    _arena_spare_drop();     # lib/alloc.cyr: the spare chunks sit in what this re-issues
     #ifdef CYRIUS_POISON
     _poison_hidden = 0;
     #endif

@@ -29,7 +29,7 @@
 | Rust's text | 67 `format!` calls. Most print an f64 with `{}`; two messages use `{:.3e}` and one uses `{:.4}`. Messages contain UTF-8 (`γ₂'`, `Δν`, `≤`, `°`, `–`) | same |
 | Rust's state | None global. `Vec` in `System`, `ManeuverPlan` and the soorat structs; a `Box` octree built and dropped inside each Barnes-Hut call | `src/` |
 | Rust benchmark record | **42 criterion benches**, 2026-12-14T10:26:59Z, commit `71a7a77-dirty`. **5 of them are not measurements**: `perifocal_to_eci`, `gmst`, `j2_acceleration`, `stellar_mass_to_mu` and `orbital_to_gravity_force` read 0.2–0.7 ns, because the compiler folded them away. The Rust column says so for those rows | `bench-history.csv`, `BENCHMARKS.md` |
-| Cyrius toolchain | **6.7.21** installed, the current release. 6.7.22 is in progress | `cyrius version`, `cyrius/docs/development/roadmap.md` |
+| Cyrius toolchain | **6.7.22**, the current release, since 2026-12-19. M0 was built and measured at 6.7.21 | `cyrius version`, `cyrius/docs/development/roadmap.md` |
 | AGNOS dependencies | **None.** The `bridge` module converts primitive values for tara, impetus and badal and imports nothing | `Cargo.toml` |
 | Dependents | • **jyotish 1.1.0** (Rust, not ported) depends on `falak = "1"` through its optional `orbital` feature. It calls `elements_to_state`, `mean_to_true_anomaly` and `OrbitalElements`. Its own port will need falak 2.0; that work waits (§12).<br>• **kiran 1.0.0** (crates.io) depends on falak; no local repo. joshua has no local repo.<br>• tara, brahmanda and hisab-mimamsa name falak in their docs only.<br>• The zugot recipe (`zugot/marketplace/falak.cyml`) still names 1.0.0 as a `rust-crate` | crates.io API and `~/Repos`, 2026-12-18 |
 | Oracle tooling on this host | Python 3, MPFR (`libmpfr`), gcc and gfortran 16.2.1 with libquadmath, wine, `qemu-aarch64`. Not installed: mpmath, ERFA, astropy | checked 2026-12-18 |
@@ -79,7 +79,7 @@
 | D17 | The 1.2 and 1.3 roadmap | **None of it folds into 2.0.0** (time scales, SGP4, higher zonals, orbit determination, DE440 and the rest). Each lands in 2.x with its own ADR and golden rows. | — |
 | D18 | Order | Dependency order, with **`orbit` and `kepler` first**: everything stands on them (§7). No consumer's needs set the order. | — |
 | D19 | Rust users meanwhile | crates.io keeps `falak = "1"` for jyotish and kiran. The zugot recipe moves from 1.0.0 to 1.1.0 now, and to the bundle at 2.0.0. | — |
-| D20 | Pin, ADRs, start | **cyrius 6.7.21**, as tara. The ADRs move to `docs/adr/`, where `CLAUDE.md` puts them (today they are in `docs/architecture/adr/`), and new ones continue at **006**. No start gate: falak waits for no dependency. | 6.7.18: no correctly rounded tier in the stdlib, and no Rust float helpers. |
+| D20 | Pin, ADRs, start | **cyrius 6.7.21**, as tara; **6.7.22 since 2026-12-19**, by the maintainer's word. **The pin follows cyrius's releases through the port**, and 2.0.0 ships on the current one (the maintainer, 2026-12-19). A move re-vendors `lib/`, then runs `cr_verify.py` in full and `gates.sh`, and looks at §10 again: a stand-in may be due to go. The ADRs move to `docs/adr/`, where `CLAUDE.md` puts them (today they are in `docs/architecture/adr/`), and new ones continue at **006**. No start gate: falak waits for no dependency. | 6.7.18: no correctly rounded tier in the stdlib, and no Rust float helpers. |
 
 ---
 
@@ -281,7 +281,7 @@ thiserror, tracing, tracing-subscriber and criterion.
    - New ADRs: **006** the port and D1–D20; **007** the divergence register; **008** the two-gate accuracy rule and K;
      **009** correct rounding and Rust's float rules; **010** JSON compatible with 1.x; **011** the callback shape.
    - The roadmap is rewritten for 2.x (§12). `VERSION` stays 1.1.0 until M9.
-3. **`cyrius.cyml`**: pin 6.7.21, `version = "${file:VERSION}"`, `dce = true`, one `[lib]` bundle. A stdlib leaf joins
+3. **`cyrius.cyml`**: pin 6.7.21 (6.7.22 from the end of M0), `version = "${file:VERSION}"`, `dce = true`, one `[lib]` bundle. A stdlib leaf joins
    with its first caller.
 4. **The oracle** (`scripts/oracle/`): tara's core re-pointed, plus `truth/`, the published sources and ERFA (`published.py`
    fetches and pins them, `constants.py` audits against them, `erfa_ref.py` builds and calls ERFA), `quad/` (the C integrations), `spec_facts.txt` and `gates.sh`.
@@ -357,7 +357,7 @@ under `--poison`, planted faults, benches, the CHANGELOG and `state.md`.
 | **M6 N-body** | direct summation, leapfrog, RK4 and adaptive; then the octree with both opening criteria |
 | **M7 Propagation** | Kepler, Cowell and Encke with D10's callbacks; then the Brouwer–Lyddane maps |
 | **M8 soorat** | orbit paths, ground tracks, transfer trajectories and their JSON |
-| **M9 Release 2.0.0** | the ledger at 403 of 403; 5 examples; 42 bench twins; `docs/guides/migration-2.0.md` from ADR 007; `VERSION` with the maintainer's word; the release workflow publishes the bundle, not the scaffold binary; the zugot recipe and the agnosticos page |
+| **M9 Release 2.0.0** | the pin at the current cyrius release (D20); the ledger at 403 of 403; 5 examples; 42 bench twins; `docs/guides/migration-2.0.md` from ADR 007; `VERSION` with the maintainer's word; the release workflow publishes the bundle, not the scaffold binary; the zugot recipe and the agnosticos page |
 
 **Order:** M0 → M1 → M2, then M3, M4, M5 and M6, which need only M2, then M7 (after M4), then M8 (after M3, M5 and M7),
 then M9.
@@ -413,7 +413,7 @@ cyrius's `issues/` or `proposals/`, and `G/` for ganita's `issues/`.
 | L1 | ganita | correctly rounded `sinh`, `cosh`, `asinh`, `atanh`; its roadmap's G-6 | G/2026-12-18-correctly-rounded-sinh-cosh-asinh-atanh | `src/crmath_ext.cyr`; ganita can vendor it once falak tags it | open: filed 2026-12-18 with a 32-row repro |
 | L2 | ganita | correctly rounded `cbrt` | none | none needed | not filed: `ganita_f64_cbrt` has been correctly rounded since 1.2.6. The draft of this plan was wrong |
 | L3 | cyrius | fixed-precision and exponent float text with Rust's digits | I/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision | `src/numtext.cyr`: `_falak_fixed`, `_falak_lower_exp` | open: placed at 6.7.23, decided as "right digits, same layout". Where that layout is not Rust's, falak's two printers stay |
-| L4 | cyrius | fixed-size array fields in structs | P/2026-12-02-inline-fixed-array-struct-fields | named fields | resolved: in 6.7.22. A pin of 6.7.21 does not have them |
+| L4 | cyrius | fixed-size array fields in structs | P/2026-12-02-inline-fixed-array-struct-fields | named fields | resolved: in 6.7.22, which falak pins. D9's records keep their named fields |
 | L5 | cyrius | more than 3 parameters for a capturing closure on Windows | none | D10's two-parameter shape | not filed: a documented limit |
 
 ---

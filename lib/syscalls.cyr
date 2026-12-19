@@ -99,6 +99,99 @@ include "lib/syscalls_x86_64_agnos.cyr"
 include "lib/syscalls_x86_64_linux.cyr"
 #endif
 
+# ── The monotonic clock (6.7.22) ──
+#ifdef CYRIUS_TARGET_AGNOS
+var _sys_agnos_ms40 = 0;   # 1 once #95 has answered < 0: the latch sys_clock_monotonic_ns describes
+#endif
+
+# Nanoseconds on a monotonic clock: CLOCK_MONOTONIC on Linux and cx, and each other target's
+# equivalent below. Not wall time, and the zero point differs per target (usually boot), so only a
+# DIFFERENCE of two reads means anything. It never goes backwards. This is the one clock read a
+# timeout needs, here so a program that includes only this leaf has it on every target; until 6.7.22
+# the only portable read was lib/chrono.cyr's clock_now_ns, which is this fn now.
+#
+# ⛔ v6.6.1 — AGNOS NOW READS #95 (uptime_us, rdtsc), NOT #40 (uptime_ms, timer_ticks).
+# A foreground `run` program on AGNOS executes with IF CLEARED — only /bin/agnsh gets IF=1 —
+# so the 100 Hz timer ISR never fires, `timer_ticks` never advances, and #40 is FROZEN for
+# that program's entire run. Anything timing itself with it measured exactly zero, forever,
+# with no error. #95 is read via rdtsc and needs no interrupts, so it is the only correct
+# monotonic source on that path.
+#
+# ⚠ The trap was already documented TWO FILES AWAY, above the wrapper this function did not
+# call (`lib/syscalls_x86_64_agnos.cyr`, sys_uptime_us): "*#95 is the only correct clock
+# there*". AGNOS's own ABI note records that it cost two iron burns on the 3D arc's rung-10
+# gate before it was understood. The general-purpose clock still walked into it for four
+# minors. Filed 2026-09-07 from sakshi's 2.5.0 P(-1) audit.
+#
+# v6.2.6 bound it to #40 and that was correct WHEN WRITTEN — #95 did not exist yet.
+# Resolution improves as a side effect: µs rather than the 10 ms tick.
+#
+# ⛔ #95 ANSWERS -1 WHEN TSC CALIBRATION WAS REFUSED, and that is PERMANENT for the boot (and
+# ALWAYS under mirshi, which does not emulate #95). Multiplying the sentinel gave -1000 ns and
+# clock_now_ms truncated it to exactly 0 — a clock that stood still, so every
+# `while (clock_now_ms() - t0 < N)` wait on such a boot spun forever. So: #95 first, and on
+# the first negative answer LATCH to #40 (since agnos 1.57.7 #40 rides the calibrated TSC and
+# on a refused boot it is ticks x10, degraded but advancing). The latch, not a per-call retry:
+# one ENOSYS line under mirshi instead of one per read, one syscall per read instead of two,
+# and it cannot jump BACKWARDS from ms-since-boot to µs-since-calibration on a TSC_SELFTEST
+# kernel where #95 can turn valid mid-run. An idempotent scalar every thread computes the
+# same way, like _sys_qpf_hz (lib/syscalls_windows.cyr). ⚠ On agnos <= 1.57.6 a foreground
+# program on a refused boot has NO working clock at all (#40 is frozen at IF=0).
+# CHANGELOG [6.6.7], [6.7.22]
+fn sys_clock_monotonic_ns(): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (_sys_agnos_ms40 == 0) {
+        var us = sys_uptime_us();
+        if (us >= 0) { return us * 1000; }
+        _sys_agnos_ms40 = 1;
+    }
+    return sys_uptime_ms() * 1000000;
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    # v6.6.5: QueryPerformanceCounter, ~100 ns tick. v6.2.13 bound this to syscall(228) →
+    # kernel32!GetTickCount64, whose counter advances in **15 ms** steps — so every duration
+    # under 15 ms measured as 0 or as one whole tick, on every cyrius program on Windows. QPC is
+    # the monotonic source (since system start; never wraps in practice).
+    return sys_qpc_ns();
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    #ifndef CYRIUS_TARGET_WIN
+    var ts[16];
+    #ifdef CYRIUS_TARGET_MACOS
+    # v6.2.13 (issue 2026-06-16): the **arm64** Mach-O backend routes syscall(228)
+    # to libSystem `_clock_gettime_nsec_np(clock_id)`, which RETURNS the ns count
+    # in the return register — it does NOT fill the `&ts` timespec. So take the
+    # return value (ns) with the Darwin id; `&ts` is just the 3rd-arg placeholder
+    # the route expects.
+    # x86-macOS takes this SAME arm and is not "dead": since v6.5.16 EMACHO_CLOCK_X86 issues
+    # BSD gettimeofday and returns ns in rax — the same return-value contract. For clock id 0
+    # it is the timeval composed to ns (wall time, µs resolution); for EVERY other id, since
+    # 6.6.12, it is the mach_absolute_time gettimeofday copies out through its third argument,
+    # which is ns at Intel's 1:1 timebase — so this id-4 read is monotonic there too (until
+    # 6.6.12 the id was ignored and it was the REALTIME clock). It ALSO writes a timeval into
+    # `&ts` for every id, which is why nothing may read the buffer. This line read "x86-macOS
+    # does not route 228 → clock stays dead there; HELD" until 6.6.8; lib/bench.cyr's twin was
+    # corrected at 6.6.5.
+    # ⚠ The raw-228 contract across the reroutes is "returns the value; the buffer is
+    # unspecified": ns in the return register on both Macs (ms on PE, GetTickCount64), with
+    # arm64-macOS and PE never touching the buffer and x86-macOS filling a timeval. Portable
+    # code calls this fn rather than spelling 228. CHANGELOG [6.6.8]
+    #
+    # ⚠ v6.6.5: id **4** (CLOCK_MONOTONIC_RAW → mach_continuous_time), not 6. Darwin's
+    # CLOCK_MONOTONIC (6) is `gettimeofday - boottime` in Apple's Libc
+    # (gen/clock_gettime.c) and its `clock_getres` is NSEC_PER_USEC — MICROSECOND
+    # resolution, which is the 1,000 ns tick measured on ecb and ach. lib/sakshi.cyr and
+    # src/backend/common/runtime.cyr `_prof_clock_ns` already passed 4. CHANGELOG [6.6.5].
+    return syscall(SYS_CLOCK_GETTIME, 4, &ts);
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    sys_clock_gettime(CLOCK_MONOTONIC, &ts);
+    return load64(&ts) * 1000000000 + load64(&ts + 8);
+    #endif
+    #endif
+    #endif
+}
+
 # ── signal_ignore (v6.4.51) ──
 # Set a signal's disposition to SIG_IGN (ignore). Primary use: SIGPIPE — so a
 # write to a pipe whose reader has gone returns EPIPE instead of TERMINATING the

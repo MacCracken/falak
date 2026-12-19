@@ -20,3 +20,9 @@ var _alloc_scope = 0;              # the innermost open scope's Allocator; 0 = t
 var _alloc_scope_n = 0;            # scopes open
 var _alloc_scope_bytes = 0;        # bytes alloc() routed to the innermost scope since its push
 var _alloc_scope_saved: i64[32];   # per open scope: { the scope it covered, that one's bytes }
+
+# THE SPARE ARENA CHUNKS (6.7.22): what arena_free gave back, 64 lists hashed by capacity and linked
+# through the chunk header's next word, under _alloc_lock. Declared here because every backend's
+# alloc_reset() drops them (the heap they sit in is re-issued); the code is in lib/alloc.cyr's arena
+# section. CHANGELOG [6.7.22]
+var _arena_spare: i64[64];

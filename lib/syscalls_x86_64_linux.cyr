@@ -85,6 +85,7 @@ enum SysNr {
     SYS_CLONE = 56;
     SYS_MUNMAP = 11;
     SYS_FUTEX = 202;
+    SYS_CLOCK_GETTIME = 228;      # → sys_clock_gettime (6.7.22)
     SYS_GETTID = 186;
     SYS_SET_TID_ADDRESS = 218;
     SYS_EXIT_GROUP = 231;
@@ -204,8 +205,11 @@ enum SysNr {
     SYS_UNLINKAT = 263;
     SYS_RENAMEAT = 264;
     SYS_LINKAT = 265;
+    SYS_SYMLINKAT = 266;    # → sys_symlinkat (6.7.22)
+    SYS_READLINKAT = 267;   # → sys_readlinkat (6.7.22)
     SYS_FCHMODAT = 268;
     SYS_UTIMENSAT = 280;
+    SYS_FCHMODAT2 = 452;    # Linux 6.6; one number on every arch → sys_fchmodat2 (6.7.22)
 }
 
 # ================================================================

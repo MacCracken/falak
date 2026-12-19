@@ -85,11 +85,9 @@ fn str_print(s: Str): i64 {
     return 0;
 }
 
-# Print Str + newline
+# Print Str + newline (lib/string.cyr's _print_line: one write up to 255 bytes, CHANGELOG [6.7.22])
 fn str_println(s: Str): i64 {
-    str_print(s);
-    syscall(1, 1, "\n", 1);
-    return 0;
+    return _print_line(load64(s), load64(s + 8));
 }
 
 # v5.10.3 overload-dispatch target: `println(s: Str)` routes
@@ -351,11 +349,15 @@ fn str_eq(a: Str, b: Str): i64 {
 # both the concatenated data buffer AND the Str header via `alloc`.
 # Returns 0 on OOM (either allocation; a refused header gives the
 # buffer back). The header points into the fresh buffer — caller
-# owns both.
+# owns both, so two empty Strs give a clone of an empty one: their
+# zero-byte buffer is always refused (the answer was 0, and the next
+# str_len faulted), and a literal's "" is no block to free.
+# CHANGELOG [6.7.22]
 fn str_cat_a(alloc, x: Str, y: Str): Str {
     var la = load64(x + 8);
     var lb = load64(y + 8);
     var newlen = la + lb;
+    if (newlen == 0) { return str_clone_a(alloc, x); }
     var buf = alloc_via(alloc, newlen);
     if (buf == 0) { return 0; }
     memcpy(buf, load64(x), la);
@@ -850,11 +852,12 @@ fn _str_own_a(a, buf, len): Str {
 # v5.8.43 — Allocator-as-first-arg variant of str_builder_build.
 # Allocates the permanent output buffer (`total + 1` bytes,
 # null-terminated) AND the 16-byte Str header via `a`. Returns
-# 0 on OOM (a refused header gives the output buffer back).
+# 0 on OOM (a refused header gives the output buffer back). An empty
+# builder's too: its data was the literal "", which `a` never gave
+# and a caller's free corrupted. CHANGELOG [6.7.22]
 fn str_builder_build_a(a, sb): Str {
     var buf = load64(sb);
     var total = load64(sb + 8);
-    if (total == 0) { return str_from_a(a, ""); }
     var out = alloc_via(a, total + 1);
     if (out == 0) { return 0; }
     memcpy(out, buf, total);

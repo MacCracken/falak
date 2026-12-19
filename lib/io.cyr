@@ -96,6 +96,9 @@ var STDERR = 2;
 # miscompile (no ud2) that breaks every file op. The agnos branch computes
 # namelen = strlen(path) and maps O_* → AO_*. All io.cyr open sites funnel
 # through here so the bridge applies once. See CHANGELOG [6.0.55].
+# ⛔ 6.7.22: the create mode reaches the agnos kernel (sys_open_mode, 1.57.18+). It was dropped, so
+# an O_CREAT at 0600 — a key, a token store — made a 0644 file. Its bits above 07777 are cut first,
+# as Linux's open(2) does. CHANGELOG [6.7.22]
 fn file_open(path: cstring, flags, mode): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     if (path == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)
@@ -108,6 +111,7 @@ fn file_open(path: cstring, flags, mode): i64 {
     if ((flags & 65536) != 0) { ao = ao | 0x800; } # O_DIRECTORY -> AO_DIRECTORY (v6.6.4)
     if ((flags & 131072) != 0) { ao = ao | 0x1000; } # O_NOFOLLOW -> AO_NOFOLLOW (v6.6.4; 1.56.53)
     if ((flags & 128) != 0) { ao = ao | 0x2000; }  # O_EXCL -> AO_EXCL (v6.6.4; 1.56.56; dropped since 6.2.23)
+    if ((flags & 64) != 0) { return sys_open_mode(path, namelen, ao, mode & 0xFFF); }   # O_CREAT
     return sys_open(path, namelen, ao);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
@@ -125,8 +129,8 @@ fn file_open(path: cstring, flags, mode): i64 {
 # must wrap the platform-specific BLOCK — an early `return` does NOT stop the
 # compiler type-checking code that follows it; see the v6.2.25 audit_walk note.)
 
-# Open a regular file (namelen-bridged via file_open). 0644 default create mode
-# (ignored on agnos). Directory opens (AO_DIRECTORY) stay in fs.cyr's dir_list.
+# Open a regular file (namelen-bridged via file_open). 0644 default create mode.
+# Directory opens (AO_DIRECTORY) stay in fs.cyr's dir_list.
 fn xopen(path, flags): i64 {
     return file_open(path, flags, 0x1A4);
 }
@@ -380,17 +384,17 @@ fn file_rename(oldpath, newpath): i64 {
 
 # Flush a file descriptor's data + metadata to stable storage. Portable:
 # Linux x86/aarch64 + macOS use sys_fsync (x86 #74; the backend renumbers to
-# aarch64 82 / Darwin BSD 95). AGNOS has no per-fd fsync in its AO_* syscall set,
-# so a whole-system sys_sync() is the best available approximation (documented
-# residual — coarser than fsync but honestly durable). Windows flushes through
+# aarch64 82 / Darwin BSD 95). AGNOS syncs the one file too since its kernel 1.57.18 (fsync#115,
+# -1 for an fd that is no file); an older kernel has only the whole-system sync, which sys_fsync
+# issues there. Windows flushes through
 # kernel32!FlushFileBuffers: the backend reroutes the literal Linux fsync number (74)
 # there, and a failure is its negative errno through the Win32 table (6.7.16's D94; -1 before):
 # a bad handle -9, one opened without write access -13 (Linux fsyncs an O_RDONLY fd, Windows
 # refuses it). Until 6.6.7 this arm returned 0 without flushing anything — even for a handle
-# that did not exist. Returns 0 / negative errno. CHANGELOG [6.6.7] [6.7.16]
+# that did not exist. Returns 0 / negative errno. CHANGELOG [6.6.7] [6.7.16] [6.7.22]
 fn xfsync(fd): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
-    return sys_sync();          # no per-fd fsync on agnos — whole-fs sync (residual)
+    return sys_fsync(fd);
     #endif
     #ifdef CYRIUS_TARGET_WIN
     return syscall(74, fd);     # → FlushFileBuffers (literal: the reroute is literal-only)
@@ -400,6 +404,49 @@ fn xfsync(fd): i64 {
     return sys_fsync(fd);
     #endif
     #endif
+}
+
+# Flush `fd`, a file about to take another's place, and say what came of it: 0 flushed; 1 REFUSED
+# (_io_flush_refused: the filesystem or the fd has no flush, so there was nothing to flush); a
+# negative errno, the flush FAILED and the bytes may not be on the disk. A writer that renames
+# asks this one, never a bare xfsync: an answer below 0 keeps the old file. A flush a signal
+# interrupted (-EINTR: FUSE and network filesystems) is asked again, at most 64 times in all.
+# ⛔ Until 6.7.22 file_write_atomic and cbt's _aw_commit dropped xfsync's answer: a flush that
+# failed EIO was renamed over the good file and answered 0. CHANGELOG [6.7.22]
+fn _io_flush(fd): i64 {
+    var r = 0 - 4;
+    for (var tries = 0; tries < 64 && r == 0 - 4; tries += 1) { r = xfsync(fd); }
+    if (r >= 0) { return 0; }
+    if (_io_flush_refused(r) == 1) { return 1; }
+    return r;
+}
+
+# 1 iff `r`, the negative answer xfsync has JUST given, refuses the flush: -EINVAL, -ENOTSUP /
+# -EOPNOTSUPP or -ENOSYS, by each target's own numbers. Everything else is 0, a failure: -EIO,
+# -ENOSPC, -EDQUOT, -EROFS, -EBADF, and agnos' -1.
+# Windows: xfsync answers through the Win32 table (6.7.16's D94), which has no row for the codes a
+# filesystem without a flush gives, so its -1 is read again as the code itself. Refused:
+# ERROR_INVALID_FUNCTION (1: the driver has no flush, as a device such as NUL), ERROR_NOT_SUPPORTED
+# (50) and, through the table's -22, ERROR_INVALID_PARAMETER (87). The other codes FlushFileBuffers
+# can give a file just written are failures: 5, 6, 19 (write protected), 21 (not ready / dismounted),
+# 23 (CRC), 31, 53 / 59 / 64 (the network went), 112 (disk full), 121 (timeout), 433 / 1167 (the
+# device went), 596 (lost write-behind data), 995, 1006, 1117 (I/O device error), 1295 / 1816
+# (quota), 1393 (corrupt), 1450. CHANGELOG [6.7.22]
+fn _io_flush_refused(r): i64 {
+    if (r == 0 - 22) { return 1; }                             # EINVAL, the same number everywhere
+    #ifdef CYRIUS_TARGET_MACOS
+    if (r == 0 - 45 || r == 0 - 102 || r == 0 - 78) { return 1; }   # ENOTSUP, EOPNOTSUPP, ENOSYS
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    if (r == 0 - 95 || r == 0 - 38) { return 1; }              # ENOTSUP = EOPNOTSUPP, ENOSYS
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    if (r == 0 - 1) {
+        var e = syscall(0xF04B) & 0xFFFFFFFF;                  # GetLastError
+        if (e == 1 || e == 50) { return 1; }
+    }
+    #endif
+    return 0;
 }
 
 # stat a path into `buf`. agnos is length-carrying: (path, pathlen, statbuf).
@@ -1105,13 +1152,12 @@ fn _io_tmp_open(path): (i64, i64) {
 
 # The mode an atomic replace of `path` creates its temp at: the rwx bits `path` has now, else
 # (no file yet, or a target with no POSIX mode) 0644 — a new file ends up 0644 & ~umask anyway, so
-# its temp is never wider than the result. CHANGELOG [6.7.18]
+# its temp is never wider than the result. agnos asks too since 6.7.22: its creates take a mode, so
+# a 0600 file exists there, and a replace at the constant 0644 would widen it. CHANGELOG [6.7.18] [6.7.22]
 fn _io_tmp_mode(path): i64 {
     #ifndef CYRIUS_TARGET_WIN
-    #ifndef CYRIUS_TARGET_AGNOS
     var st[144];
     if (xstat(path, &st) == 0) { return load32(&st + STAT_MODE) & 0x1FF; }
-    #endif
     #endif
     return 0x1A4;
 }
@@ -1138,8 +1184,9 @@ fn _io_tmp_taken(tmp, rc): i64 {
 # at `path`, and the temp was created at that mode & ~umask (`_io_tmp_mode`; 0644 & ~umask before
 # 6.7.18) — without this every replace lost what the umask took, which the open(O_TRUNC) writes
 # it replaced never did. rwx bits only: setuid/setgid are not
-# carried (a write clears them too). No existing file, or a target with no POSIX mode (Windows)
-# or no fchmod (agnos): nothing to keep, the default stands. CHANGELOG [6.6.6]
+# carried (a write clears them too). No existing file, or a target with no POSIX mode (Windows):
+# nothing to keep, the default stands. agnos has no umask, so the create already gave the temp the
+# whole mode, and no fchmod to give it again. CHANGELOG [6.6.6] [6.7.22]
 fn _io_keep_mode(fd, path): i64 {
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_AGNOS
@@ -1203,9 +1250,11 @@ fn _io_replace_target(path): i64 {
 
 # Crash-safe write of `len` bytes from `buf` to `path`. Writes a unique sibling
 # temp, loops the write until all bytes land (partial-write-safe), fsyncs, closes,
-# then atomically renames the temp over `path`. On ANY failure the temp is unlinked
-# and the negative errno is returned, leaving the original `path` intact. Returns
-# 0 on success. v6.4.58: the on-failure unlink is now real on EVERY target — xunlink
+# then atomically renames the temp over `path`. On ANY failure, a failed fsync included
+# (6.7.22), the temp is unlinked and the negative errno is returned, leaving the original
+# `path` intact. A filesystem that REFUSES the fsync, having nothing to flush, is no failure
+# (_io_flush_refused). Returns 0 on success.
+# v6.4.58: the on-failure unlink is now real on EVERY target — xunlink
 # routes to DeleteFileW (0xF035) on Windows, so no rare-path temp leak lingers there.
 # v6.6.6: an existing `path` keeps its permission bits (it used to come back 0644 & ~umask).
 # A SYMLINK at `path` is replaced by the new file, not written through — the safe default for
@@ -1221,7 +1270,8 @@ fn file_write_atomic(path, buf, len): i64 {
         xunlink(tmp);
         return wr;
     }
-    xfsync(fd);
+    var fr = _io_flush(fd);
+    if (fr < 0) { file_close(fd); xunlink(tmp); return fr; }   # failed: `path` keeps its bytes
     var cr = file_close(fd);
     if (cr < 0) { xunlink(tmp); return cr; }
     var rr = file_rename(tmp, path);
@@ -1289,14 +1339,21 @@ fn _io_under(root, rel, n): i64 {
 }
 
 # 1 when `root`/<the `n` bytes at `rel`> is a symlink (dangling or not), 0 otherwise; -12 on a
-# refused alloc. readlink, not lstat: routed on every POSIX peer and agnos (lib/fs.cyr is_symlink
-# is the same test).
+# refused alloc. readlink, not lstat: routed on every POSIX peer. agnos asks lstat (_agnos_is_link):
+# its readlink refused a target longer than these 8 bytes through kernel 1.57.17, so a directory link
+# read as no link and the containment below let a write through it. The same test as lib/fs.cyr's
+# is_symlink. CHANGELOG [6.7.22]
 fn _io_is_link_under(root, rel, n): i64 {
     var p = _io_under(root, rel, n);
     if (p == 0) { return 0 - 12; }
+    #ifdef CYRIUS_TARGET_AGNOS
+    return _agnos_is_link(p, strlen(p));
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
     var lb[8];
     if (xreadlink(p, &lb, 8) > 0) { return 1; }
     return 0;
+    #endif
 }
 
 # Why a normalised in-root path must not be written: 0 when it may, 5 when a component NAMES
@@ -1575,8 +1632,8 @@ fn _io_name_exists(path): i64 {
     #endif
     #ifdef CYRIUS_TARGET_AGNOS
     # lstat#102 (agnos 1.56.x+): stat that does NOT follow the final link, so a dangling one
-    # answers. (readlink cannot stand in for it: agnos refuses a buffer shorter than the
-    # target instead of truncating — measured on agnos-qemu 1.57.10.)
+    # answers. (readlink cannot stand in for it: it answers a link alone, and through agnos 1.57.17
+    # refused a buffer shorter than the target — measured on agnos-qemu 1.57.10.)
     if (path == 0) { return 0; }   # a NULL name exists nowhere (6.7.20: strlen(0) read address 0)
     var pn = strlen(path);
     var st[64];

@@ -18,6 +18,7 @@ The port to Cyrius, which ships as 2.0.0 ([port plan](docs/development/falak-por
 
 ### Changed
 
+- The toolchain pin is **cyrius 6.7.22** (6.7.21 through M0), with the stdlib in `lib/` vendored again.
 - The Rust 1.1.0 crate moved to `rust-old/`, unchanged. It is the port's functional spec, read as text and never built.
 - ADRs 001–005 moved from `docs/architecture/adr/` to `docs/adr/`.
 - `CLAUDE.md`, `CONTRIBUTING.md`, the README, the roadmap and the architecture overview describe the port. The overview no longer lists `warn!` and `error!` events, which 1.1.0 does not have.
