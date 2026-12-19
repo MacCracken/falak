@@ -1,6 +1,6 @@
 # 010 — JSON byte-compatible with 1.x
 
-**Status**: Accepted (D7). P5 verifies the forms before M1; its result is appended here.
+**Status**: Accepted (D7). P5 verified the forms on 2026-12-19 (below)
 **Date**: 2026-12-18
 
 ## Context
@@ -41,3 +41,9 @@ tracked in git):
 ## Alternatives considered
 
 - **`#derive` JSON.** Rejected for the missing forms above.
+
+## Update (P5, 2026-12-19)
+
+Documents of all 32 types read back through bayan and write the same bytes on the three targets, 1,934 documents and 40,020
+numbers in all ([`port-parity.md`](../development/port-parity.md)). 1.0.x's `CombinedManeuver` without its four later fields parses
+too.

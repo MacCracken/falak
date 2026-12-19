@@ -40,7 +40,7 @@ row is added here when probe P3 or P4 confirms its candidate**, with 1.1.0's val
 measured difference. Each constant is the exact value of the expression named, rounded once to binary64
 (`scripts/oracle/constants.py`, which holds the sources and fails if a value moves).
 
-**A1–A12 are P3's and P8's (2026-12-19), proposed: they wait for the maintainer's word, and no module uses them yet.**
+**A1–A12 are P3's and P8's, accepted by the maintainer on 2026-12-19.**
 
 | # | Where | 1.1.0 | 2.0.0 | Source | What it moves |
 |---|---|---|---|---|---|
@@ -56,6 +56,29 @@ measured difference. Each constant is the exact value of the expression named, r
 | A10 | `mean_obliquity`, and through it `true_obliquity` and `equation_of_equinoxes` | IAU 2006 without its t⁴ and t⁵ | all six terms | ERFA `obl06`, USNO Circular 179 eq. 5.12 | 0.0005″ at 5 centuries, 0.01″ at 10 |
 | A11 | `lunar_position`: the rate of L′, and the Sun's-anomaly term | 481267.8813436 °/cy; 0.186 | 481267.88123421 °/cy; 0.185 | Meeus ch. 47, which 1.1.0 cites, as ERFA and S. Keys transcribe it | 0.4″ a century; 3.6″ |
 | A12 | `lunar_position`, distance | three terms: up to 1592 km off, where its documentation says ~1000 km | two more terms of the same table, −569.925 cos 2M′ and +246.158 cos(2D − 2M′): at most 945 km | Meeus ch. 47; measured against JPL DE441 | up to 816 km |
+
+**A13–A26 are P4's (2026-12-19), proposed: they wait for the maintainer's word, and no module uses them yet.** Each keeps the
+function's signature, guards, messages and conventions, and changes the formula inside. "Off by" is 1.1.0's error where it is
+worst, in the sweep or in the setup named; "port" is the same for the new form.
+
+| # | Where | 1.1.0 | 2.0.0 | Off by | Port |
+|---|---|---|---|---|---|
+| A13 | `state_to_elements`: i, Ω, ω, ν | an arccosine of a normalised product | `atan2` of the sine and cosine parts | 2.1e-8 rad near 0 and π: 0.9 m at GEO | 1 ulp of π |
+| A14 | `ecef_to_geodetic` | altitude `p/cos φ − N`; latitude stops at 1e-12 rad | `p cos φ + z sin φ − a√(1 − e² sin²φ)`; stops at 1e-15 | 4.5 m beside a pole; 6e-15 rad | 1 nm; 1 ulp |
+| A15 | `radius_at_true_anomaly`, `elements_to_state`, the semi-latus rectum | `1 − e²` over `1 + e cos ν` | `(1 − e)(1 + e)` over `(1 − e) + 2e cos²(ν/2)` | 46 m in 1.5e10 m, near the apoapsis as e → 1 | 1 ulp |
+| A16 | `eccentric_to_mean_anomaly`, `true_to_mean_anomaly`, `mean_to_true_anomaly`, `propagate::kepler` | `E − e sin E`; a small negative M is taken to 2π − \|M\| | `(1 − e)E + e(E − sin E)`; an M in [−π, π] is solved as it is | 3e-11 rad after `propagate::kepler` near a periapsis, 5·10⁴ times what the inputs leave open. The first three pass by themselves; it needs them | 1 ulp |
+| A17 | `propagate::kepler_to_state` | elements at the new ν, then their state | the state from the eccentric anomaly | 0.05 mm at 4e8 m, e = 0.999; 63 m in 1.1e10 m, e → 1 | 1 ulp |
+| A18 | `encke_rectified`'s reference arc | the difference of two eccentric anomalies | the same, and one Newton step on Kepler's equation for the difference | a short step's velocity loses up to 5 digits | 1 ulp |
+| A19 | `third_body_acceleration` | `μ(d/d³ − s/s³)` | Battin's `−μ/d³(r + f(q)s)`, which Encke's method here uses already | **the Sun on a low orbit: 3e-12 of it, at worst 2e-11** | 1e-15 |
+| A20 | `propellant_mass_fraction`, `max_delta_v` | `1 − exp(−x)`, `ln(1/(1 − f))` | `−expm1(−x)`, `−log1p(−f)` | 1e-10 of it for 1 mm/s, 1e-7 for 0.01 mm/s | 1 ulp |
+| A21 | `edelbaum_delta_v` | the law of cosines | `√((v₁ − v₂)² + 4v₁v₂ sin²(θ/2))`, the difference from the radii | the whole value for equal radii and a nanoradian | 1 ulp |
+| A22 | `hohmann`, `bi_elliptic`, `phasing`, `combined_maneuver`, `combined_maneuver_optimal` | differences of nearly equal speeds; `savings` as a difference of two totals | each difference in closed form; `savings` likewise, and the best split chosen by it | `phasing` by 2e-6 of it for a tiny angle; `savings` by the last digit of the totals, which can be all of it. `hohmann` by 4e-9 of it for a 1 m change: **the only one that passes the gate as it was** (12.7 of 16), changed because the plan's R6 names it | 1 ulp |
+| A23 | `true_obliquity`, `equation_of_equinoxes` | the 9-term nutation, with no accuracy stated | the 106-term series. `nutation` itself stays as documented | 0.03″ and 0.08″ in this sweep | 1 ulp |
+| A24 | `eclipse_conical` | an arccosine for the separation; the overlap from differences | `atan2`; the two segments from Heron's formula and `x − sin x` | 2e-12 of the disc | 2e-14 |
+| A25 | `lambert` | Newton stops at 1e-12 of the time of flight; v₁ = (r₂ − f r₁)/g | one step more; the velocities along and across each radius, where the small cos(θ/2) divides out; the second half of a turn solved from its end | 1.2e-8 m/s at 179.99°; 1e-11 of v for fast transfers | 2e-11 m/s |
+| A26 | **`lambert_multi_rev`, `lambert_min_time_of_flight`: another unknown** | solves for z ≈ (2πN)² | solves for the angle within the last turn | **misses r₂ by 12 mm at N = 1000 and 1.2 m at 10⁴ (medians over many orbits; the 1 mm and 0.1 m it documents hold for the orbit named there); refuses about half the requests at 10⁵ and, as documented, all from 10⁶** | 0.03 mm and 0.3 mm; solves at N = 10⁷ |
+
+A26 also changes one message: a stalled solve names h, the angle, where 1.1.0 names z.
 
 `planetary_position` is not here: it is JPL's Table 1 to the digit. What changes is its documentation, which calls JPL's
 nominal errors the accuracy. They hold as rms errors, not as limits ([P8](../development/port-parity.md)).

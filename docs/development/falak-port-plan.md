@@ -196,16 +196,28 @@ Measured 2026-12-18 with a C probe: 1.1.0's formulas as read from its text, in `
 | R10 | `eclipse_conical`, separation | `acos` | 2.6e-11 rad at 1e-5 rad | `atan2(\|a × b\|, a · b)` |
 | R11 | Constants | • `STANDARD_REFRACTION` documented as −34′ but 4e-8 relative off it<br>• `J3_EARTH` −2.5326e-6, cut where rounding gives −2.5327e-6<br>• `SOLAR_PRESSURE_1AU` 4.56e-6; the IAU nominal 1361 W/m² gives 4.5398e-6, 0.44 % less<br>• σ cut to 5.670374e-8<br>• M☉ 1.989e30 and T☉ 5778 K against 1.98841e30 and the IAU nominal 5772 K | as listed | one cited source for each constant, chosen in P3 and shown to the maintainer before M1. **This changes published constants, so each gets a register row.** Confirmed by P3, which found five more: the sidereal day with the rotation rate, J2, GM☉, and the last bit of WGS-84's f and e² |
 | R12 | `powi`, and every libm call | glibc, and repeated multiplication | an ulp or so | correctly rounded (D12) |
-| R13 | **To check**: Lambert stops at 1e-12 relative time of flight | Newton is often already converged when it stops, but the test does not require it | not measured | P4; if it fails, only the termination test is tightened |
+| R13 | **To check**: Lambert stops at 1e-12 relative time of flight | Newton is often already converged when it stops, but the test does not require it | not measured | one Newton step more. **Confirmed by P4** (4e-13 of the velocity), which found two more losses in the same solver: R23, R24 |
 | R14 | **To check**: the Moon's mean longitude rate in `lunar_position` | 481 267.881 343 6 °/cy | about 0.4″ a century, far below the model's documented 1° | 481 267.881 234 21. **Confirmed by P3**, against ERFA and two other transcriptions of the book |
 | R15 | `lunar_position`, the Sun's-anomaly term (found by P3) | 0.186 | the book has 0.185116: 3.6″ | 0.185 |
 | R16 | `lunar_position`, distance (found by P8) | three terms, documented as good to ~1000 km | up to 1592 km against DE441, past 1000 km on 4.6 % of days | two more terms of the same table: at most 945 km |
-| R17 | **To check**: `gmst` after 0h UT (found by P3) | a constant sidereal rate, where the 1982 definition's rate has a term in T | 5.1 µs of time a century by the day's end, 2.4 mm at the equator. One f64 of Julian date resolves 40 µs | P4: the polynomial at the full UT1, as ERFA's `gmst82` |
+| R17 | **To check**: `gmst` after 0h UT (found by P3) | a constant sidereal rate, where the 1982 definition's rate has a term in T | 5.1 µs of time a century by the day's end, 2.4 mm at the equator. One f64 of Julian date resolves 40 µs | **Dropped by P4**: within K, since the date's own half ulp moves GMST as much |
+| R18 | `radius_at_true_anomaly`, `elements_to_state` (found by P4, as are the rest) | `1 + e cos ν` beside the apoapsis of a long ellipse | 6.5 m in 6.1e9 m | `(1 − e) + 2e cos²(ν/2)` |
+| R19 | `third_body_acceleration` | the difference of two nearly equal attractions | 3e-12 relative for the Sun on a low orbit, 2e-11 at worst | Battin's f(q), which `encke` uses |
+| R20 | `kepler_to_state`, the arc of `encke_rectified`, `mean_to_true_anomaly` | through ν; differences of E; M wrapped to [0, 2π) | 0.05 mm at e = 0.999, metres as e → 1 | the eccentric anomaly, signed, and its difference |
+| R21 | `combined_maneuver`, `combined_maneuver_optimal`: `savings`, and the choice of split | the difference of two totals that can agree to the last digit | all of it, when small | its closed form |
+| R22 | `ecef_to_geodetic`, latitude | stops at 1e-12 rad | 6e-15 rad | stops at 1e-15 |
+| R23 | `lambert`: the velocities near 180°, and fast or slow transfers | `(r₂ − f r₁)/g`; a long-way time of flight whose terms cancel; z beside 4π² | 1.2e-8 m/s at 179.99° | along and across the radius; the cancelling part removed; the second half of the turn from its end |
+| R24 | **`lambert_multi_rev`, `lambert_min_time_of_flight`** | z ≈ (2πN)² cannot hold the angle within the last turn | misses r₂ by 12 mm at N = 1000; refuses half the requests at 10⁵ and all from 10⁶ | **another unknown: the angle within the turn. A change of method, so it is the maintainer's** |
 
 **Measured and found good:** the Lagrange points (at most 2.1e-16 for μ from 1e-12 to 0.5) and the geodetic latitude.
 
 **P3 (2026-12-19) opened the source of every constant**: R8, R11 and R14 hold, and the list went to the maintainer as rows
-A1–A12 of [ADR 007](../adr/007-port-api-divergences.md). R12 is done (D12). The others wait for P4.
+A1–A12 of [ADR 007](../adr/007-port-api-divergences.md), accepted the same day. R12 is done (D12).
+
+**P4 (2026-12-19) ran the truth over every function.** R1 to R6, R9, R10 and R13 hold; R17 is dropped. R7 alone is no conflict,
+since an e near 1 determines `1 − e·e` no better than it is computed, but R18 needs the factored form; R3 is the same, and
+`propagate::kepler` needs it. R6 holds for `phasing` and `bi_elliptic` beyond the inputs' own spread. `hohmann` by itself is inside
+the bound (12.7 of 16), and takes the form R6 gives it. The formulas are rows A13–A26 of ADR 007, and they wait for the maintainer.
 
 **A limit of the API, not a conflict.** A Julian date in one f64 resolves 40 µs, which is 19 mm of Earth rotation at
 the equator. The accurate fix is a two-part date. That is new API, so it belongs to 2.2's time scales (§12).
@@ -280,7 +292,7 @@ thiserror, tracing, tracing-subscriber and criterion.
    | P1 | Do the forms marked † in §1.2 compile and give the same bits on three targets? What do records cost against f64 locals in the pair loop, and an integer flag against a compile-time one in the tree walk? |
    | P2 | Is ganita's `_cr` tier correct over falak's arguments, large angles included? Is `ganita_f64_cbrt`, which its source says is? Are falak's four own functions, over their whole domains? |
    | P3 | Constants audit: every constant, table and polynomial against its published source. Includes R8, R11 and R14, and ends with a list for the maintainer |
-   | P4 | **The conflict sweep**: the truth model over every function and its edges. Fixes K, confirms or drops what is open of R1–R17, and finds the rest |
+   | P4 | **The conflict sweep**: the truth model over every function and its edges. Fixes K, confirms or drops what is open of R1–R17, and finds the rest (R18–R24) |
    | P5 | Do 1.x JSON documents read back and write the same bytes, for all 32 types? |
    | P6 | What will it cost? Primitive calls per function and per step, and `_cr` `sin`, `cos`, `atan2` and `sinh` timed on this host |
    | P7 | Do `{}`, `{:.3e}` and `{:.4}` match Rust's text? |

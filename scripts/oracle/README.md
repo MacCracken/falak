@@ -12,6 +12,14 @@ python3 -I -B scripts/oracle/gen.py --write .          # write tests/golden/ and
 python3 -I -B scripts/oracle/gen.py --check .          # every generated file is current
 python3 -I -B scripts/oracle/gen.py --digests .        # the corpus matches digests.txt
 python3 -I -B scripts/oracle/mpfr_ref.py --check .     # every single-primitive class-C row against MPFR
+python3 -I -B scripts/oracle/model_check.py            # the model has the spec's literals and calls, function by function
+python3 -I -B scripts/oracle/truth_check.py .          # the truth gate: the model of every function against its exact value
+python3 -I -B scripts/oracle/truth_check.py . --old    # the same for 1.1.0's own formulas, where the port's differ
+python3 -I -B scripts/oracle/truth_mutants.py .        # the truth gate sees a coefficient that is wrong by 1e-6
+python3 -I -B scripts/oracle/quad_ref.py .             # the __float128 trajectories' self-checks (gcc)
+python3 -I -B scripts/probes/p4_paths.py .             # P4: the documented trajectory errors (gcc)
+python3 -I -B scripts/probes/p5_json.py                # P5: 1.x's JSON on three targets
+python3 -I -B scripts/probes/p6_cost.py                # P6: the floor of each bench; alone on the host
 python3 -I -B scripts/oracle/cr_verify.py --quick      # P2: the correctly rounded functions on three targets
 python3 -I -B scripts/oracle/published.py --fetch .    # once, with the network: the published sources, at pinned hashes
 python3 -I -B scripts/oracle/published.py --check .    # the record equals what the files say
@@ -32,10 +40,14 @@ bash scripts/probes/run.sh                             # the gated probes (P1, P
 | `published.py`, `published.txt` | the sources of falak's constants: their addresses, terms and sha256, and the numbers read from them. The files stay in `downloads/`, never committed |
 | `constants.py` | probe P3: each constant's source and exact value, each table and polynomial against its source, and every other literal accounted for. The port's constants come from here |
 | `erfa_ref.py` | ERFA 2.0.1, built under `build/erfa/` and called through ctypes. Measured, never gated |
+| `model/` | the bits gate's models: every function of falak in binary64, with correctly rounded primitives. `v110.py` keeps 1.1.0's own form of the functions the truth gate changed |
+| `model_check.py` | the models against the recorded spec: the same literals and calls in every function, and each exception with its count and reason |
+| `truth/` | the truth gate's exact values at 256 bits, from definitions and published sources. `cases.py` says what is run and on which arguments |
+| `truth_check.py`, `truth_mutants.py` | the truth gate, and its own test |
+| `quad_ref.py`, `quad/` | J2 motion with drag in C's `__float128`. Measured, never gated |
 | `gen.py`, `digests.txt` | the golden corpus and the generated Cyrius files; the corpus is never committed, its digests are |
 | `cr_verify.py` | probe P2: falak's own `sinh`, `cosh`, `asinh` and `atanh`, and ganita's functions over falak's arguments, against MPFR |
 
-To come in M0: `truth/` (the truth gate's exact models, P4) and `quad/` (the `__float128` integrations).
 
 **To change a generated file**, change the generator: `--write`, read the diff, then `--record` and commit `digests.txt`.
 **To read something new from the spec**, add a `@fact` reader to `rustsrc.py`, then `spec_facts.py --freeze .`.

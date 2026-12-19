@@ -347,6 +347,13 @@ def value(name):
     return M.round_exact(next(c.exact for c in constants() if c.name.split(".")[-1] == name))
 
 
+@functools.cache
+def port_numbers(where):
+    """The port's numbers of one table or polynomial (`Table.where` without its file): the source's, then those 1.1.0 left out."""
+    t = next(t for t in tables() if t.where.split(" ", 1)[1] == where)
+    return tuple(M.round_exact(Q(x)) for x in t.want + t.added)
+
+
 def audit():
     """(problems, rows): a row is (where, 1.1.0's number, the port's, relative change, why, source, how)."""
     problems, rows, spec = [], [], spec_values()

@@ -87,8 +87,8 @@ bits on every target. With the accurate paths forced and the fast paths read alo
 
 `scripts/oracle/constants.py` holds one source and one exact value for each of 1.1.0's 26 constants that have one, and
 compares 1,219 numbers in 12 tables and polynomials with theirs, in order and with their signs. **14 numbers change and 4
-are added; every other one is its source's.** They are rows A1–A12 of [ADR 007](../adr/007-port-api-divergences.md), which wait for
-the maintainer. All 1,012 float literals of the library are accounted for: a source, a guard (a threshold or a starting value,
+are added; every other one is its source's.** They are rows A1–A12 of [ADR 007](../adr/007-port-api-divergences.md), which
+the maintainer accepted on 2026-12-19. All 1,012 float literals of the library are accounted for: a source, a guard (a threshold or a starting value,
 ported as it is) or a formula's coefficient, which P4 derives again.
 
 **What is right as it stands**
@@ -121,6 +121,138 @@ Circular 179 stand for both. WGS-84's a and f are as ERFA and the Circular give 
 sources': each is reported. Its first run missed 57. The real gap among them was that nothing held the *new* value of a changed
 constant, so each is now written twice, as an expression and as a number. Every source was fetched twice with the same result
 before its sha256 was pinned, and a file with one bit changed is refused.
+
+## P4 — the truth over every function (2026-12-19)
+
+`scripts/oracle/truth_check.py`: the binary64 model of every numeric function of 1.1.0 (`model/`) against its exact value at 256
+bits (`truth/`), written from definitions and published sources. A figure is the error over one ulp plus the input spread, by the
+rules of [ADR 008](../adr/008-two-gates-truth-and-bits.md).
+
+**104 cases, 255,442 rows, none past K = 16.** The worst figure of a case is at most 1 in 43 of them, 2 in 30, 4 in 16 and 8 in 14.
+One goes higher: `mean_to_osculating` reaches 14.1 for M, where an input anomaly lies beside 0 or π and 99 % of its rows stay under 2.9.
+No case's median is above 0.76.
+
+| Module | Cases | Rows | Largest median | Worst figure |
+|---|---:|---:|---:|---|
+| `orbit` | 1 | 3,000 | 0.08 | 1.15, `distances` |
+| `kepler` | 17 | 48,000 | 0.52 | 5.07, `sinh_minus_x` |
+| `propagate` | 10 | 15,970 | 0.63 | 14.1, `mean_to_osculating` |
+| `perturbation` | 7 | 21,000 | 0.42 | 2.25, `third_body_acceleration` |
+| `cr3bp` | 6 | 14,244 | 0.65 | 2.82, `equations_of_motion` |
+| `maneuver` | 7 | 21,000 | 0.54 | 4.35, `escape_delta_v` |
+| `bridge` | 13 | 39,000 | 0.39 | 2.23, `eccentricity_to_climate_variation` |
+| `frame` | 16 | 36,468 | 0.41 | 3.01, `ecef_to_geodetic` |
+| `ephemeris` | 11 | 31,500 | 0.34 | 4.47, `gmst` |
+| `transfer` | 11 | 19,788 | 0.76 | 5.6, `lambert_scaled_tof` |
+| `nbody` | 4 | 2,472 | 0.43 | 1.52, `compute_accelerations` |
+| `soorat` | 1 | 3,000 | 0.40 | 4.22, `circular_departure_dv` |
+
+**1.1.0's own formulas**, on the same arguments, where the port's differ:
+
+| Function | Row | 1.1.0: median | 99 % | worst | the port: worst |
+|---|---|---:|---:|---:|---:|
+| `orbit.distances` | A15 | 0.17 | 0.6 | 0.8 | 1.1 |
+| `kepler.solve_kepler_elliptic` | same bits | 0.18 | 1.7 | 4.4 | 4.4 |
+| `kepler.eccentric_to_mean_anomaly` | A16 | 0.02 | 0.74 | 1 | 2.3 |
+| `kepler.mean_to_true_anomaly` | A16 | 0.14 | 1 | 5.3 | 4.9 |
+| `kepler.true_to_mean_anomaly` | A16 | 0 | 0.42 | 0.65 | 0.97 |
+| `kepler.radius_at_true_anomaly` | A15 | 0.18 | 4,744 | 1.4·10⁷ | 1.7 |
+| `kepler.elements_to_state` | A15 | 0.17 | 109 | 5.8·10⁶ | 1.1 |
+| `kepler.state_to_elements` | A13 | 7 | 3.8·10⁷ | 4.8·10⁷ | 1.9 |
+| `propagate.kepler` | A16 | 0.23 | 60 | 50,700 | 4.2 |
+| `propagate.kepler_to_state` | A17 | 0.4 | 1.3·10⁵ | 3.8·10⁶ | 2.8 |
+| `propagate.KeplerArc.state_at` | A18 | 0.57 | 219 | 76,500 | 2.1 |
+| `perturbation.third_body_acceleration` | A19 | 292 | 1.3·10⁵ | 6.1·10⁵ | 2.2 |
+| `maneuver.propellant_mass_fraction` | A20 | 83 | 1.8·10⁶ | 9.0·10⁶ | 0.96 |
+| `maneuver.max_delta_v` | A20 | 0.29 | 7.8·10⁷ | 4.0·10⁸ | 1.1 |
+| `maneuver.edelbaum_delta_v` | A21 | 0.69 | 1.3·10¹⁴ | 3.9·10¹⁵ | 1.8 |
+| `frame.ecef_to_geodetic` | A14 | 3.7 | 3.2·10⁹ | 9.4·10⁹ | 3 |
+| `frame.true_obliquity` | A23 | 7.8·10⁷ | 2.7·10⁸ | 3.4·10⁸ | 0.25 |
+| `frame.equation_of_equinoxes` | A23 | 1.4·10⁸ | 6.2·10⁸ | 7.5·10⁸ | 0.18 |
+| `ephemeris.eclipse_conical` | A24 | 0 | 122 | 665 | 1.6 |
+| `transfer.hohmann` | A22 | 1.5 | 6.5 | 9.5 | 4 |
+| `transfer.bi_elliptic` | A22 | 2.6 | 52 | 113 | 2.3 |
+| `transfer.phasing` | A22 | 14 | 2.8·10⁹ | 8.7·10⁹ | 2.7 |
+| `transfer.combined_maneuver` | A22 | 3 | 1.5·10¹⁹ | 1.2·10³⁴ | 3.9 |
+| `transfer.combined_maneuver_optimal` | A22 | 2.6 | 2.6·10¹⁷ | 2.3·10²⁰ | 2.1 |
+| `transfer.lambert` | A25 | 3.1 | 1,682 | 3,610 | 5.6 |
+| `transfer.lambert_multi_rev` | A26 | 9.6 | 21,824 | 1.7·10⁵ | 3.9 |
+| `transfer.lambert_min_time_of_flight` | A26 | 0.78 | 27,554 | 6.9·10⁵ | 3 |
+
+Three pieces pass by themselves and change because a function that fails is built on them: put back alone, `1 − e²` takes
+`radius_at_true_anomaly` to 10⁷, `E − e sin E` takes `propagate::kepler` to 938, and M folded into [0, 2π) takes it to 10⁵.
+`solve_kepler_elliptic` gives the same bits as before. **`hohmann` passes as it was** (12.7 over 12,000 rows): it changes because
+the plan's R6 names it.
+
+**What it decided.** R1 to R6, R9, R10 and R13 hold, R17 is dropped, and seven more were found (R18 to R24, port plan §3.3).
+The new forms are rows A13 to A26 of [ADR 007](../adr/007-port-api-divergences.md), **proposed and waiting for the maintainer**.
+One of them changes a method: the multi-revolution Lambert solver gets another unknown (A26).
+
+**In practice**, for orbits people fly, measured beside the sweep:
+
+| | 1.1.0 | the port |
+|---|---|---|
+| the Sun's pull on a 7000 km orbit, relative error, median and worst of 300 | 3e-12, 2e-11 | 2.5e-16, 1e-15 |
+| `lambert`, v₁ at 179.99° | 5e-9, 1e-8 m/s | 2e-12, 2e-11 m/s |
+| `lambert_multi_rev` misses r₂ by, at N = 1 | 0.16, 91 µm | 0.04, 0.35 µm |
+| at N = 1000 | 12, 77 mm | 0.03, 0.19 mm |
+| at N = 10⁴ | 1.2, 24 m | 0.3, 2.6 mm |
+| at N = 10⁵ | 230, 1000 m; 26 of 60 requests refused | 3.6, 18 mm |
+| at N = 10⁶ (documented: an error) | all refused | 3.3, 25 cm |
+| at N = 10⁷ | all refused | 0.3, 1.6 m |
+
+The Lambert rows are 60 requests each between 7000 and 9000 km at any angle, median and worst, with v₁ propagated exactly. What the
+port still misses by is the last bit of v₁ over the whole flight. **1.1.0's documented misses hold on the orbit they name** (7000 to
+8000 km, 135°, 1 % over the least time: 0.86 mm at N = 1000, 0.099 m at 10⁴; the port 0.03 and 0.3 mm). Half again over the least
+time, the same orbit misses by 21 mm and 3 m.
+
+**The model is the spec's** (`scripts/oracle/model_check.py`): 213 functions, 190 with exactly 1.1.0's float literals and calls, and
+23 that differ as listed, each with its count and its reason. `model/v110.py` keeps 1.1.0's form of what the gate changed.
+
+**The trajectories** (`scripts/probes/p4_paths.py`), against an integration in C's `__float128` that returns to its start to the
+last bit and meets the exact two-body solution: **every figure 1.1.0 documents comes out again**, and `encke_rectified`'s
+rectification counts exactly (28, 165, 746, 2159). That is the model's other check: nothing of it was fitted to these.
+
+| Claim | Documented | Measured |
+|---|---|---|
+| three days of a 400 km orbit with J2 and drag, 60 s steps: `cowell`, `encke` | 19.0, 30.3 km | 19.0, 30.3 km |
+| `encke_rectified` at 10⁻², 10⁻³, 10⁻⁴, 10⁻⁵ | 160, 51, 7.4, 2.8 m | 160, 51, 7.39, 2.80 m |
+| `osculating_to_mean`, what is left of a, e and i over three orbits | 10.5 m, 7e-7, 3.4e-7 | 10.5 m, 7.1e-7, 3.39e-7 |
+| the same for a Molniya orbit, a | 280 m | 277 m |
+| `osculating_to_mean_brouwer` over 104 days, e and i | 7.9e-7, 4.2e-7 | 7.89e-7, 4.23e-7 |
+| averaged over 11 orbits: e, i, Ω, ω | 1.0e-7, 3.1e-8, 8.7e-8, 1.1e-6 | 6.5e-8, 1.1e-8, 8.1e-9, 7.7e-7 |
+| a low orbit for a day by the mean elements | within 0.5 km | 0.41 km |
+
+**The gate's own test** (`scripts/oracle/truth_mutants.py`). 575 float literals of the model, each made wrong by a part in a million: **397 are
+caught, and the other 178 cannot be**: guards, tolerances, starting values, whole-number date arithmetic, and the trajectories and
+approximations that are measured or gated elsewhere. Each function is named in the script with its reason. The first run found holes in the cases, not in the formulas: the integrators' single steps, the collinear points'
+forces and `jd_to_calendar` had no truth, and RK4's stage times were never looked at, since no case had a force that depends on
+time. They have one now. Barnes–Hut and the adaptive step have no exact value, so their bits are gated with their module (M6).
+
+Two limits of the sweep: a step turns the orbit by at most 10 radians at its periapsis, since from 100 on RK4's own stages grow
+without bound (a minute in low orbit is 0.07); and Lambert goes to 10⁷ revolutions.
+
+## P5 — 1.x's JSON (2026-12-19, bayan in cyrius 6.7.21)
+
+`scripts/probes/p5_json.py`: **1,934 documents of all 32 serde types and 40,020 numbers on each of the three targets, 0 bytes
+differ.** Each document is written by the model from 1.1.0's recorded declarations, parsed by bayan, and written back with the
+printers the codecs will use. They cover `null` for an `Option`, the pairs of `TransferTrajectory.burns`, unit enums, strings with every
+escape, and 1.0.x's `CombinedManeuver` without its four later fields. The model's float text equals serde_json's on 15,046 recorded
+values. D7 stands. The codecs' refusals and validation come with each type.
+
+## P6 — what it will cost (2026-12-19, an order and not figures)
+
+`scripts/probes/p6_cost.py` counts the transcendentals in each of the 42 benches, in the port's form, and times each primitive in Cyrius.
+**The host was not quiet**: its load average was 33 and 44 in two runs, and a sine came out at 109 and 156 ns. The counts are exact; the
+times are good to a factor of two. P1's timings, taken again in the same state, spread by 18 to 98 % and settle nothing new.
+
+- A correctly rounded transcendental costs 50 to 300 ns. Square roots cost nothing that shows above the loop.
+- **The 26 benches that call transcendentals cannot come in under about 6 to 18 times Rust's time** (`lambert_multi_rev(N=1,100deg)` to `combined_maneuver_optimal(LEO->GEO,28.5deg)`). That is the
+  price of correct rounding (D12), known when it was chosen; speed is measured and not gated.
+- For the other 11 measured benches the primitives set no floor: roots, arithmetic and calls decide, which only the twins will show.
+- The five rows Rust folded away have nothing to compare with.
+
+Both timings are to be repeated on a quiet host, before the first twin is recorded (M1).
 
 ## P7 — Rust's text of an f64 (2026-12-18, bayan in cyrius 6.7.21)
 
@@ -163,5 +295,4 @@ rms, at two cosines a call (A12).
 | unprecessed, a point is 0.35° (39 km) off in 2025 | 0.349° as the year begins, 0.363° as it ends |
 | longitudes of date run 1.397° a century ahead | 1.3972° |
 
-The trajectory claims (mean elements, Encke, Lambert at many revolutions) are P4's, against the truth model and the
-`__float128` integrations.
+The trajectory claims (mean elements, Encke, Lambert at many revolutions) are in P4.
