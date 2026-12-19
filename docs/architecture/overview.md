@@ -2,7 +2,29 @@
 
 > Falak — Orbital mechanics and celestial dynamics for AGNOS
 
-## System Diagram
+Falak is mid-port from Rust to Cyrius. This page gives the Cyrius library's planned modules, then the map of the Rust 1.1.0 crate they are ported from. What has landed is in [`state.md`](../development/state.md).
+
+## Module map: Cyrius 2.0.0 (planned)
+
+One bundle, `dist/falak.cyr`. The order is the dependency order in `cyrius.cyml` `[lib]`, and no `src/` file includes another.
+
+| Module | Milestone | Content |
+|---|---|---|
+| `mathx`, `crmath_ext` | M1 | correctly rounded transcendentals and Rust's float rules; falak's own `sinh`, `cosh`, `asinh`, `atanh` ([ADR 009](../adr/009-correct-rounding-and-rust-float-semantics.md)) |
+| `constants` | M1 | generated from the spec record, each value from its cited source |
+| `vec3`, `owned` | M1 | inline vector records; owned arrays |
+| `error`, `json`, `logging` | M1 | `FALAK_ERR_*` and `FalakError`; the JSON parts ([ADR 010](../adr/010-json-byte-compatible-with-1x.md)); spans under `-D FALAK_LOGGING` |
+| `orbit`, `kepler` | M2 | elements, Kepler's equation, anomalies, state vectors |
+| `nutation_data`, `frame`, `ephemeris` | M3 | the generated 106-term series; frames, precession and nutation; time, planets, Moon, eclipses, rise and set |
+| `perturbation`, `cr3bp`, `maneuver`, `bridge` | M4 | one per Rust module |
+| `transfer`, `lambert` | M5 | the Hohmann family and the optimal Δi split; Lambert, single and multi-revolution |
+| `nbody`, `barnes_hut` | M6 | direct summation and the integrators; the octree as a node arena |
+| `propagate`, `mean_elements` | M7 | Kepler, Cowell and Encke with the consumer's callback ([ADR 011](../adr/011-perturbation-callbacks.md)); the Brouwer–Lyddane maps |
+| `soorat` | M8 | visualization structs |
+
+## The functional spec: Rust 1.1.0 (`rust-old/src/`)
+
+### System diagram
 
 ```
                     ┌─────────────────────────────────────────┐
@@ -47,7 +69,7 @@
        └─────────────┘      └─────────────────┘    └────────────────┘
 ```
 
-## Module Structure
+### Module structure
 
 ### `error` (always available)
 
@@ -275,17 +297,7 @@ All messages use `Cow<'static, str>` -- zero allocation on static messages, heap
 
 ## Observability
 
-Structured tracing via the `tracing` crate at three levels:
-
-| Level | Usage | Example |
-|-------|-------|---------|
-| `error!` | Computational failures (convergence, invalid state) | `error!(%e, "Kepler solver diverged")` |
-| `warn!` | Domain boundary violations (negative radius, bad eccentricity) | `warn!(e, "eccentricity out of range")` |
-| `#[instrument]` | Span instrumentation on public functions | Entry/exit tracing with arguments |
-
-Span levels: `trace` for individual computations (anomaly conversions, frame transforms), `debug` for higher-level aggregators (propagation, transfer planning).
-
-Enable with the `logging` feature and `FALAK_LOG` env var (e.g., `FALAK_LOG=debug`).
+1.1.0 traces through the `tracing` crate: 41 `#[instrument]` spans on its public functions, 33 at `trace` (single computations) and 8 at `debug` (propagation and Lambert), and one `debug!` event, the number of rectifications `encke_rectified` made. It logs no `warn!` or `error!` event: a failure is the returned error. `FALAK_LOG` sets the filter when the `logging` feature is on.
 
 ## Constants
 

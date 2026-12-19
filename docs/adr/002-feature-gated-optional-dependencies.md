@@ -27,3 +27,7 @@ The default feature set is empty. Consumers opt in to exactly what they need.
 ## Update (1.0.1)
 
 The optional `impetus` dependency was removed because no code imported it (cargo 1.100 reports it as unused). The `physics` feature remains as a reserved no-op so existing feature lists still build; impetus coupling goes through the always-on primitive-value bridges (ADR-003).
+
+## Update (the Cyrius port, 2.0.0)
+
+[ADR 006](006-cyrius-port-rust-spec-accuracy-reference.md), decision D6, says what the features become. `soorat-compat` is part of the one bundle, since it adds no dependency and dead code is dropped. `logging` is the build flag `-D FALAK_LOGGING`. `physics` stays a reserved name until the port, its audit and the repairs are done, because a Cyrius feature has to select a dependency.

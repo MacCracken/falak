@@ -1,13 +1,20 @@
 # Contributing to Falak
 
+Falak is being ported from Rust to Cyrius ([port plan](docs/development/falak-port-plan.md)). The Rust crate 1.1.0 is frozen in
+`rust-old/` as the functional spec: it is read as text, never edited, compiled or run.
+
 ## Getting Started
 
 ```bash
 git clone https://github.com/MacCracken/falak.git
 cd falak
-rustup show          # ensure correct toolchain (see rust-toolchain.toml)
-make check           # fmt + clippy + test + audit
+cyrius deps                             # vendors the pinned stdlib into lib/
+cyrius build src/main.cyr build/falak
+cyrius test
 ```
+
+You need the Cyrius toolchain at the version pinned in `cyrius.cyml`. The reference tooling also needs Python 3 (standard
+library only), MPFR (`libmpfr.so.6`) and gcc; the three-target runs need `qemu-aarch64` and `wine`. No Rust.
 
 ## Development Process
 
@@ -15,10 +22,10 @@ make check           # fmt + clippy + test + audit
 
 Run before any new features to establish a solid baseline.
 
-0. Read roadmap, CHANGELOG, and open issues — know what was intended before auditing what was built
+0. Read the roadmap, the port plan, CHANGELOG, and open issues — know what was intended before auditing what was built
 1. Test + benchmark sweep of existing code
 2. Cleanliness check (see below)
-3. Get baseline benchmarks (`./scripts/bench-history.sh`)
+3. Get baseline benchmarks
 4. Internal deep review — gaps, optimizations, security, logging/errors, docs
 5. External research — domain completeness, missing capabilities, best practices, world-class accuracy
 6. Cleanliness check — must be clean after review
@@ -28,19 +35,18 @@ Run before any new features to establish a solid baseline.
 
 ### Work Loop
 
-Continuous cycle for all development work.
-
-1. Work phase — new features, roadmap items, bug fixes
+1. Work phase — during the port, one part at a time in the plan's milestone order (§7)
 2. Cleanliness check
-3. Test + benchmark additions for new code
-4. Run benchmarks (`./scripts/bench-history.sh`)
-5. Internal review — performance, memory, security, throughput, correctness
-6. Cleanliness check — must be clean after audit
-7. Deeper tests/benchmarks from audit observations
+3. Test + benchmark additions: truth rows, golden rows, trajectories, invariants, JSON round trips, the Rust tests ported,
+   bench twins
+4. Run benchmarks, recorded against the Rust record (`docs/benchmarks-rust-v-cyrius.md`)
+5. Internal review — performance, memory, security, throughput, correctness, and the surface against 1.1.0's
+6. Cleanliness check — must be clean after review
+7. Deeper tests/benchmarks from review observations
 8. Run benchmarks again — prove the wins
-9. If audit heavy, return to step 5
-10. Documentation — update CHANGELOG, roadmap, docs
-11. Version check — VERSION, Cargo.toml, recipe all in sync
+9. If the review was heavy, return to step 5
+10. Documentation — update CHANGELOG, `state.md`, roadmap, docs
+11. Version check — `VERSION`, `cyrius.cyml` (`${file:VERSION}`) and the zugot recipe all in sync
 12. Return to step 1
 
 ### Cleanliness Check
@@ -48,12 +54,20 @@ Continuous cycle for all development work.
 Every cycle requires a clean pass through all of these:
 
 ```bash
-cargo fmt --check
-cargo clippy --all-features --all-targets -- -D warnings
-cargo audit
-cargo deny check
-RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
+cyrius fmt --check <files>
+cyrius lint <files>                     # exits 0 with warnings: read its output
+cyrius vet src/main.cyr
+cyrius doc --check <files>              # every public fn documented
+cyrius build src/main.cyr build/falak
+cyrius test                             # must be warning-free, not just passing
+cyrius test --bounds
+cyrius bench
+cyrius deps --locked
+cyrius audit                            # never pipe it: you would read the last command's exit status
 ```
+
+The suites run on three targets, one at a time: x86_64 ELF, x86_64 PE (`cyrius test --win`, under wine) and aarch64
+(`cyrius test --aarch64`, under qemu). Wine can lose output and still exit 0, so read the summary lines.
 
 ### Task Sizing
 
@@ -65,37 +79,32 @@ RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
 
 - Refactor when the code tells you to — duplication, unclear boundaries, performance bottlenecks.
 - Never refactor speculatively. Wait for the third instance before extracting an abstraction.
-- Refactoring is part of the work loop, not a separate phase. If review (step 5) reveals structural issues, refactor before moving to step 6.
+- Refactoring is part of the work loop, not a separate phase.
 - Every refactor must pass the same cleanliness + benchmark gates as new code.
 
 ## Key Principles
 
-- **Never skip benchmarks.** Numbers don't lie. The CSV history is the proof.
+- **Accuracy is the reference** (ADRs 006 and 008). Rust says what to port; the truth decides the value.
+- **Never skip benchmarks.** Numbers don't lie. A claim of a speedup carries its numbers.
 - **Tests + benchmarks are the way.** Minimum 80%+ coverage target.
-- **Own the stack.** If an AGNOS crate wraps an external lib, depend on the AGNOS crate.
+- **Own the stack.** falak is the orbital mechanics vocabulary of the stack.
 - **No magic.** Every operation is measurable, auditable, traceable.
-- **`#[non_exhaustive]`** on all public enums.
-- **`#[must_use]`** on all pure functions.
-- **`#[inline]`** on hot-path functions.
-- **`write!` over `format!`** — avoid temporary allocations.
-- **Cow over clone** — borrow when you can, allocate only when you must.
-- **Vec arena over HashMap** — when indices are known, direct access beats hashing.
-- **Feature-gate optional deps** — consumers pull only what they need.
-- **tracing on all operations** — structured logging for audit trail.
+- **No abort path in library code.** Every fallible operation returns a code.
+- **Enums are append-only**, and pure functions are `#must_use`.
+- **Keep the dependency list lean.** A stdlib leaf joins with its first caller.
 
 ## DO NOTs
 
-- Do not add unnecessary dependencies — keep it lean.
-- Do not `unwrap()` or `panic!()` in library code.
+- Do not add unnecessary dependencies.
+- Do not edit `rust-old/` or `lib/`.
+- Do not add Rust to the tooling.
 - Do not skip benchmarks before claiming performance improvements.
-- Do not commit `target/` or `Cargo.lock` (library crate).
-- Zero clippy warnings. Zero `println!`.
 - Physics functions must document units in their doc comments.
 
 ## Code Style
 
-- Follow `rustfmt` defaults (enforced by CI).
-- Public API items must have doc comments.
+- `cyrius fmt` decides the format.
+- Every public function has a doc comment, with units.
 - Use clear, imperative-mood commit messages:
   ```
   add Hohmann transfer delta-v computation
@@ -104,24 +113,17 @@ RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
 
 ## Testing
 
-```bash
-cargo test --all-features       # all tests
-make bench                      # benchmarks
-make coverage                   # coverage report
-```
-
-- All public API changes must include unit tests.
-- Integration tests go in `tests/`.
-- Benchmarks go in `benches/` — run before/after performance-sensitive changes.
+- All public API changes must include tests, in `.tcyr` suites named by topic, never by sequence.
+- A test that ports Rust tests names them in its comment: `# rust src/kepler.rs: kepler_circular, …`.
 - Bug fixes require a regression test.
-- Tests must validate against known physical values, not arbitrary numbers.
+- Tests must validate against known physical values or the reference, not arbitrary numbers.
 
 ## Pull Request Process
 
 1. **Fork and branch** — create a feature branch from `main`.
 2. **Keep commits focused** — one logical change per commit.
 3. **Write tests** — new features require tests; bug fixes require a regression test.
-4. **Run CI locally** before pushing: `make check`
+4. **Run the cleanliness check locally** before pushing.
 5. **Open a PR** against `main` with a clear description of the change.
 6. **Address review feedback** — maintainers may request changes before merging.
 

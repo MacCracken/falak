@@ -1,0 +1,89 @@
+# falak — Current State
+
+> Refreshed every milestone part. `CLAUDE.md` is preferences, process and procedures (durable); this file is **state**
+> (volatile).
+
+## Version
+
+**1.1.0** in `VERSION`, which stays there until the port's release milestone (M9) sets 2.0.0. The Rust crate 1.1.0 (tag
+`1.1.0`, commit a6c623a, crates.io 2026-12-14) is the last Rust release and the port's functional spec.
+
+## Port progress
+
+The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions D1–D20 are in
+[ADR 006](../adr/006-cyrius-port-rust-spec-accuracy-reference.md).
+
+| Part | Status |
+|---|---|
+| M0 part 1: steps 0–3 (freeze, scaffold, documents, ADRs 006–011, manifest) | done 2026-12-18, awaiting the maintainer's commit |
+| M0 part 2: the oracle core (`mpfr_ref`, `golden`, `rustsrc`, `spec_facts`, `gen`, `literals`, `cr_verify`); P1, P2, P7 | next |
+| M0 part 3: the constants audit P3 against its sources, and ERFA with P8 | — |
+| M0 part 4: the truth model and the conflict sweep P4, which fixes K; P5, P6 | — |
+| M0 part 5: `gates.sh`, the ledgers, the upstream review; CI runs the gates | — |
+| M1–M9 | — |
+
+The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
+before any module is written** (plan §5).
+
+### M0 part 1, 2026-12-18
+
+- **Step 0, the freeze**
+  - 1.1.0 is tagged and published, and `main` differed from the tag only by the port plan. GitHub's tag tarball was compared
+    with the local tag: all 51 files are equal.
+  - The zugot recipe (`marketplace/falak.cyml`) moved from 1.0.0 to 1.1.0, with the tag tarball's sha256
+    `0b6c2712a0095be09529e12086a98d9332402f5049d22da09e6336db9d06e39b`; zugot's validator passes. Uncommitted in that repo.
+  - The 2026-12-14T10:26:59Z record (42 benches, 5 of them folded away) is the Rust column of
+    [`benchmarks-rust-v-cyrius.md`](../benchmarks-rust-v-cyrius.md).
+- **Step 1, the scaffold**
+  - `cargo clean` removed 3.5 GB of build output, then `cyrius port .` ran at 6.7.21. `BENCHMARKS.md` and the three Rust
+    scripts were moved by hand.
+  - **1.1.0's `README.md` is frozen in `rust-old/` too**, because `lib.rs` compiles its four code blocks as doc tests. With
+    the five in `src/`, that is the nine the ledger has to account for.
+  - Every file of `rust-old/` equals the tag's, but for two that are not in it: `LINES_OF_SOURCE.txt`, which the scaffold
+    writes, and `Cargo.lock`, which is only on this host and stays untracked. ADR 010 records the versions that define 1.x's
+    JSON bytes.
+- **Step 2, the documents**
+  - 6.7.21 overwrote no project document. It did add an ignore exception that would have tracked `rust-old/Cargo.lock`;
+    `.gitignore` drops it.
+  - ADRs 001–005 moved to `docs/adr/`, and 006–011 are new.
+  - `CLAUDE.md` and `CONTRIBUTING.md` carry Cyrius rules. The overview's list of `warn!` and `error!` events is gone: 1.1.0
+    has none (D14).
+- **Step 3, the manifest**
+  - `[deps] stdlib` holds only what the scaffold calls. The leaves the plan names join with their first caller.
+  - `[lib]` is added with the first module (M1), so the plan's step 6 build of an empty bundle does not apply.
+- **Checks**, at 6.7.21: `deps --locked`, `build`, `test` and `test --bounds` on x86_64 ELF, `test` on aarch64 (qemu) and PE
+  (wine), `bench`, `fuzz --poison`, `fmt --check`, `lint`, `doc --check`, `vet` and `audit` pass with no warning.
+
+## Filed upstream
+
+- **ganita**: `2026-12-18-correctly-rounded-sinh-cosh-asinh-atanh`, with its repro (plan §10, L1). Uncommitted in that repo.
+- **cyrius**: the exponent form `{:.Ne}` added to `2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision` (L3).
+  Uncommitted in that repo.
+
+## Toolchain
+
+- **Cyrius pin**: 6.7.21 (`cyrius.cyml` `[package].cyrius`)
+- **Reference tooling** (from M0 part 2): Python 3, MPFR 4.2.2 through ctypes, and gcc 16.2.1. No Rust.
+
+## Source
+
+- **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
+- **Cyrius port**: the scaffold only (`src/main.cyr` and the test, bench and fuzz stubs).
+
+## Tests
+
+The smoke suite has 2 assertions. The Rust test ledger stands at 0 of 403 (389 unit, 5 integration, 9 doc).
+
+## Dependencies
+
+stdlib only: string, fmt, alloc, vec, str, syscalls, io; for tests, assert and bench.
+
+## Consumers
+
+jyotish 1.1.0 and kiran 1.0.0 (both Rust) stay on crates.io 1.x. Consumer and bridge work waits until the port, its audit and
+the repairs are done (plan §12).
+
+## Next
+
+M0 part 2: the oracle core, then P1 (language forms, records and callbacks), P2 (ganita's tier over falak's arguments, and
+falak's own four functions) and P7 (Rust's number text).

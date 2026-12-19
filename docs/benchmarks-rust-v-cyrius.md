@@ -1,0 +1,58 @@
+# Benchmarks: Rust 1.1.0 against the Cyrius port
+
+The Rust column is falak 1.1.0's own record: 42 criterion benches, recorded 2026-12-14T10:26:59Z at commit `71a7a77-dirty` and copied as text
+from `rust-old/bench-history.csv`. No Rust is built or run for this file (ADR 006). Each Cyrius twin lands with its module (port
+plan §9). Speed is measured, never gated; a claim of a speedup carries its numbers here and in the CHANGELOG.
+
+**Five Rust rows are not measurements.** A result under 1 ns is a call the compiler folded away, so those rows are marked
+"folded" and a twin has nothing to be compared with.
+
+**Method for the twins**: the minimum of three runs on one pinned core, with nothing else running, read against a floor (the
+same loop with no call).
+
+Figures are ns per call. "—" is a twin not yet landed.
+
+| Bench | Rust 1.1.0 | Cyrius |
+|---|---:|---:|
+| `OrbitalElements::new` | 5.7 | — |
+| `solve_kepler_elliptic(e=0.5)` | 87.2 | — |
+| `solve_kepler_elliptic(e=0.99)` | 115 | — |
+| `solve_kepler_hyperbolic(e=1.5)` | 122 | — |
+| `mean_to_true_anomaly(e=0.3)` | 106 | — |
+| `elements_to_state` | 48.2 | — |
+| `state_to_elements` | 53.5 | — |
+| `hohmann(LEO→GEO)` | 10.9 | — |
+| `bi_elliptic` | 16.2 | — |
+| `plane_change` | 9.0 | — |
+| `lambert(90°)` | 96.8 | — |
+| `perifocal_to_eci` | folded | — |
+| `ecef_to_geodetic` | 159 | — |
+| `calendar_to_jd` | 8.6 | — |
+| `gmst` | folded | — |
+| `propagate::kepler(1_period)` | 56.2 | — |
+| `propagate::cowell(100s,dt=10)` | 436 | — |
+| `j2_acceleration` | folded | — |
+| `propellant_mass_fraction` | 7.4 | — |
+| `escape_delta_v` | 8.0 | — |
+| `nbody_leapfrog_step(2)` | 53.1 | — |
+| `nbody_rk4_step(2)` | 149 | — |
+| `stellar_mass_to_mu` | folded | — |
+| `orbital_to_gravity_force` | folded | — |
+| `solve_kepler_elliptic(e=0.999,M=0.03)` | 147 | — |
+| `solve_kepler_hyperbolic(e=2,M=100)` | 106 | — |
+| `lambert(300d,heliocentric)` | 400 | — |
+| `precess_j2000_to_date` | 30.8 | — |
+| `nutation` | 147 | — |
+| `rise_transit_set` | 61.7 | — |
+| `osculating_to_mean` | 198 | — |
+| `propagate::encke(600s,dt=10,J2)` | 26,045 | — |
+| `barnes_hut(200,theta=0.5)` | 186,700 | — |
+| `nutation_iau1980(106_terms)` | 1,457 | — |
+| `osculating_to_mean_brouwer` | 226 | — |
+| `mean_to_osculating` | 413 | — |
+| `propagate::encke_rectified(1d,dt=60,J2,1e-3)` | 402,990 | — |
+| `lambert_multi_rev(N=1,100deg)` | 1,123 | — |
+| `combined_maneuver_optimal(LEO->GEO,28.5deg)` | 383 | — |
+| `planetary_position(Mars)` | 157 | — |
+| `nbody_step_adaptive_with(2,extrapolated)` | 548 | — |
+| `barnes_hut_with(200,theta=0.5,Barnes)` | 209,910 | — |

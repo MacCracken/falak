@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+
+The port to Cyrius, which ships as 2.0.0 ([port plan](docs/development/falak-port-plan.md)). `VERSION` stays at 1.1.0 until the release milestone.
+
+### Added
+
+- **M0 part 1, the scaffold** (`cyrius port`, toolchain 6.7.21): `cyrius.cyml` and its lock, the vendored stdlib leaves in `lib/`, the scaffold binary and its test, bench and fuzz stubs, and Cyrius CI and release workflows.
+- ADRs 006–011: the port and its decisions, the divergence register, the two accuracy gates, correct rounding, JSON compatibility, and the perturbation callback's shape.
+- `docs/benchmarks-rust-v-cyrius.md`, holding 1.1.0's recorded 42 benchmarks as the Rust column. Five of them are calls the compiler folded away, and are marked so.
+
+### Changed
+
+- The Rust 1.1.0 crate moved to `rust-old/`, unchanged. It is the port's functional spec, read as text and never built.
+- ADRs 001–005 moved from `docs/architecture/adr/` to `docs/adr/`.
+- `CLAUDE.md`, `CONTRIBUTING.md`, the README, the roadmap and the architecture overview describe the port. The overview no longer lists `warn!` and `error!` events, which 1.1.0 does not have.
+
 ## [1.1.0] - 2026-12-14
 
 Implements the follow-ups deferred from the 1.0.1 audit because they needed new API. Additive release: every pre-existing function returns bit-identical results (pinned by golden-value tests) except `planetary_position`, which moves to better elements (see **Changed**). Each feature is validated against an independent reference: published examples, the SOFA/ERFA unit tests, brute-force scans, or long numerical integrations.

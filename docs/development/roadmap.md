@@ -1,6 +1,6 @@
 # Falak Roadmap
 
-> **Falak** — the world's leading orbital mechanics engine in Rust. Self-contained `f64` math; couples to [impetus](https://github.com/MacCracken/impetus), tara and badal through primitive-value bridges.
+> **The port to Cyrius is under way** (M0 began 2026-12-18). 1.1.0 is the final Rust release; it stays on crates.io and receives no new features. The plan of record is [`falak-port-plan.md`](falak-port-plan.md), and progress is in [`state.md`](state.md). Nothing below 2.0.0 folds into the port (D17): each item lands afterwards with its own ADR, golden rows and benchmark numbers.
 
 ## Scope
 
@@ -12,20 +12,36 @@ Falak does NOT own:
 - **Rendering** → soorat/kiran (visual display of orbits)
 - **Game logic** → joshua/kiran (mission scenarios, NPCs)
 
-## Dependencies
+## 2.0.0 — the Cyrius port
 
-| Crate | Version | Role | Bridge |
-|-------|---------|------|--------|
-| [hisab](https://github.com/MacCracken/hisab) | — | Math foundation (vectors, trig, calculus) | Not a dependency since 1.0.1 (it was never imported); re-add when a module needs it |
-| [impetus](https://github.com/MacCracken/impetus) | — | Physics integration (forces, energy) | Primitive-value bridge (`bridge.rs`); `physics` feature reserved |
-| tara | — | Stellar astrophysics | Primitive-value bridge (`bridge.rs`) |
-| badal | — | Weather/climate modelling | Primitive-value bridge (`bridge.rs`) |
+Everything 1.1.0 does, accurate by two gates ([ADR 008](../adr/008-two-gates-truth-and-bits.md)), f64 only.
 
----
+| Milestone | Content |
+|---|---|
+| M0 | Scaffold, the oracle (truth, model, ERFA, quad integrations), probes P1–P8 |
+| M1 | Foundation: math, records, constants, errors, logging, JSON, owned memory |
+| M2 | Orbital elements and Kepler |
+| M3 | Time and frames |
+| M4 | Forces and closed forms: perturbations, CR3BP, maneuvers, 1.1.0's bridges |
+| M5 | Transfers and Lambert |
+| M6 | N-body |
+| M7 | Propagation and mean elements |
+| M8 | soorat structs |
+| M9 | Release |
 
-## v1.2.0 — Precision & Interoperability
+Three items of the old 1.2.0 list are part of the port itself: the IAU SOFA cross-validation (ERFA, probe P8 and M3), adversarial inputs (the range-edge sweep and the fuzzers of every milestone, in place of `proptest`), and a benchmark for every module.
 
-> **Theme**: Production-ready precision. Complete time systems, high-fidelity models, industry-standard formats. After 1.2.0, falak can match real-world tracking data.
+## After the port
+
+The order is the maintainer's (2026-12-18): the audit and its repairs first, then bridges and consumers.
+
+- **2.0.x** — the post-release audit and the repairs it calls for; then the maintainer deletes `rust-old/`
+- **2.1.0** — bridges, each with its own ADR and bundle: `physics` (impetus), tara, and badal once it is ported
+- **Consumer corrections** — jyotish's `orbital` feature when jyotish ports, soorat, and kiran and joshua once they have a Cyrius repository
+
+## 2.2 — Time and precision
+
+- [ ] Two-part Julian dates: one f64 resolves 40 µs, which is 19 mm of Earth rotation at the equator
 
 ### Time Systems & Precision
 - [ ] Full time scale conversions: UTC ↔ TAI ↔ TT ↔ TDB (leap second table)
@@ -35,10 +51,20 @@ Falak does NOT own:
 
 ### High-Fidelity Perturbations
 - [ ] Higher-order zonal harmonics (J4–J6, configurable degree/order)
-- [ ] NRLMSISE-00 atmosphere model (solar flux F10.7, geomagnetic Kp)
 - [ ] Solid Earth tides (IERS 2010 conventions)
 - [ ] Albedo + Earth infrared radiation pressure
 - [ ] Relativistic corrections (Schwarzschild + Lense-Thirring)
+
+### Propagation
+- [ ] Event detection framework (apoapsis, periapsis, eclipse entry/exit, altitude crossing)
+- [ ] Bulirsch-Stoer integrator (high-order variable-step)
+
+### Analytic Propagation
+- [ ] Second-order (J2²) secular rates for `propagate_mean_elements` (first-order Brouwer propagation drifts ~0.5 km/day in LEO)
+
+## 2.3 — Interoperability and orbit determination
+
+- [ ] NRLMSISE-00 atmosphere model (solar flux F10.7, geomagnetic Kp)
 
 ### TLE & SGP4
 - [ ] TLE parser (Two-Line Element set, standard + 3-line formats)
@@ -57,24 +83,7 @@ Falak does NOT own:
 - [ ] State transition matrix (STM) propagation
 - [ ] Covariance propagation (linear)
 
-### Propagation
-- [ ] Event detection framework (apoapsis, periapsis, eclipse entry/exit, altitude crossing)
-- [ ] Bulirsch-Stoer integrator (high-order variable-step)
-
-### Analytic Propagation
-- [ ] Second-order (J2²) secular rates for `propagate_mean_elements` (first-order Brouwer propagation drifts ~0.5 km/day in LEO)
-
-### Testing & Validation
-- [ ] Vallado appendix test cases (regression suite, ≥50 cases)
-- [ ] IAU SOFA cross-validation (precession, nutation, sidereal time)
-- [ ] Adversarial fuzzing with `proptest` (NaN, ±Inf, edge-case eccentricities)
-- [ ] Benchmark suite expansion (all modules, 30+ benchmarks)
-
----
-
-## v1.3.0 — Mission Design & Operations
-
-> **Theme**: World-class mission design. Interplanetary trajectories, constellation planning, real-time operations. After 1.3.0, falak is the definitive Rust astrodynamics library.
+## 2.4 and later — Mission design and operations
 
 ### Interplanetary Trajectory Design
 - [ ] Patched conics (sphere of influence transitions)
@@ -117,13 +126,12 @@ Falak does NOT own:
 - [ ] Full VSOP87 planetary theory
 - [ ] High-precision lunar ephemeris (ELP 2000-82 or DE-based)
 
-### Testing & Validation
+### Validation
+- [ ] Vallado appendix test cases (regression suite, ≥50 cases)
 - [ ] GMAT cross-validation suite (propagation, OD, maneuvers)
 - [ ] 500+ validated test cases
 - [ ] Performance benchmarks vs. C/Fortran reference implementations
 - [ ] Formal verification of critical numerical paths
-
----
 
 ## Completed
 

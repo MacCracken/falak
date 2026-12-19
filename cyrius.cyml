@@ -1,0 +1,34 @@
+[package]
+name = "falak"
+version = "${file:VERSION}"
+description = "Falak — orbital mechanics engine: Keplerian orbits, transfers, perturbations, N-body, ephemerides and reference frames"
+license = "GPL-3.0-only"
+repository = "https://github.com/MacCracken/falak"
+language = "cyrius"
+cyrius = "6.7.21"
+
+[build]
+entry = "src/main.cyr"
+output = "build/falak"
+dce = true
+
+# stdlib leaves, vendored into lib/ by `cyrius deps` and prepended to every compile. A leaf joins with its first caller,
+# so the list never names a module nothing uses. Today's set is what the scaffold (src/main.cyr and the test, bench and
+# fuzz stubs) needs. Planned (port plan §5 step 3):
+#   math        src/mathx.cyr: Rust's f64 min / max / clamp / rem_euclid / copysign / total_cmp / is_finite (D12; M1)
+#   ganita      src/mathx.cyr: the correctly rounded transcendentals, and cbrt (D12; probe P2, then M1)
+#   bayan       src/json.cyr and src/error.cyr: the JSON tree, serde_json's and Rust `{}`'s float text (D7, D8; M1)
+#   freelist    src/owned.cyr: owned record arrays with `_drop` (D11; M1)
+#   sakshi      src/logging.cyr, under -D FALAK_LOGGING (D14; M1)
+[deps]
+stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io"]
+
+# [lib] (dist/falak.cyr) is added when the first module lands (M1): one bundle, its modules in dependency order, and no
+# src/ file includes another (D6).
+#
+# [features]: none. A Cyrius feature must select an optional dependency, so `physics` (impetus) stays a reserved name until
+# the port, its audit and the repairs are done, and then enters with its bridge (D6, port plan §12).
+
+# Test, bench and fuzz compiles only.
+[test]
+stdlib = ["assert", "bench"]

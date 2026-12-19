@@ -1,7 +1,7 @@
 # falak Rust → Cyrius port plan
 
 > **Plan of record.** The maintainer accepted D1–D20 (§0.2) on 2026-12-18 ("Accept all"). ADR 006 records them at M0
-> (§5 step 2). **Nothing has been ported**: M0 starts when the maintainer says so.
+> (§5 step 2). **M0 began on 2026-12-18** ("Start M0"). Progress is in [`state.md`](state.md).
 >
 > **Bridges and consumers wait.** The maintainer, 2026-12-18: "any bridge work or consumer work should be held back until
 > port is completed, then after audit - repairs, bridges and consumer corrections can be added then". §12 has the order.
@@ -457,4 +457,5 @@ entry built up by milestone with a **Breaking** section.
   in ganita or cyrius are filed for a later update ("if needed file the items for later update"). Filed the same day:
   L1 with ganita, and L3 as an addition to cyrius's open issue. L2 was withdrawn, because `cbrt` is already correctly
   rounded.
-- **Open**: when M0 starts. It is the maintainer's word.
+- **2026-12-18**: the maintainer opened M0 ("Start M0"). Part 1 (steps 0–3) is recorded in `state.md`. It found that four of
+  the nine doc tests are the README's code blocks, so 1.1.0's README is frozen in `rust-old/` too.
