@@ -1,14 +1,17 @@
 """Does the truth gate see a wrong coefficient? Each float literal of the model, one at a time, is made wrong by a part in a million.
 
-    python3 -I -B scripts/oracle/truth_mutants.py . [--only kepler] [--rows 24]
+    python3 -I -B scripts/oracle/truth_mutants.py . [--only kepler] [--rows 24]    # ten minutes on 12 cores; records what it ran on
+    python3 -I -B scripts/oracle/truth_mutants.py --check                          # the gate: the record is of the files as they are
 
 A mutant is caught when some row of the cases that use its module goes past K, or a state or a date comes out different. One
 that is not is printed: a guard, a tolerance or a starting value changes nothing by that much and has to survive; a coefficient
 that survives is a hole in the cases. EXPECTED names the functions where a survivor is of the first kind, with the reason;
-anywhere else it fails the run. The published coefficients are not literals here: constants.py holds and tests those. The precision check is here too: the truths at 384 bits are those at 256.
+anywhere else it fails the run. The published coefficients are not literals here: constants.py holds and tests those. The
+precision check is here too: the truths at 384 bits are those at 256.
 """
 import argparse
 import ast
+import hashlib
 import importlib
 import multiprocessing
 import os
@@ -28,6 +31,7 @@ from truth import real as T  # noqa: E402
 MODULES = ("orbit", "kepler", "maneuver", "cr3bp", "perturbation", "bridge", "frame", "ephemeris", "transfer", "propagate", "nbody", "soorat")
 # The other modules whose cases run a module's code.
 USED_BY = {"kepler": ("propagate", "ephemeris", "transfer"), "frame": (), "perturbation": ("propagate",)}
+RECORD = HERE / "mutants.txt"
 ZERO = 1e-50          # a difference that is zero is one to the working precision only; no f64 in falak is this small and means it
 GUARD, START = "a guard or a class boundary", "a solver's start, tolerance or derivative: it changes the way, not the answer"
 WHOLE = "dates are whole-number arithmetic in f64: a part in a million moves no floor, or less than a Julian date resolves"
@@ -138,13 +142,31 @@ def precision(job):
     return name, worst
 
 
+def inputs():
+    """One sha256 over every file the result depends on. The spec's numbers come from spec_facts.txt, which is frozen."""
+    files = [*sorted((HERE / "model").glob("*.py")), *sorted((HERE / "truth").glob("*.py")),
+             *(HERE / n for n in ("truth_check.py", "truth_mutants.py", "constants.py", "published.txt"))]
+    return hashlib.sha256("".join(f"{f.relative_to(HERE)} {hashlib.sha256(f.read_bytes()).hexdigest()}\n" for f in files).encode()).hexdigest()
+
+
+def check_record():
+    """The gate: the recorded run passed, and it was of these very files."""
+    digest, _, said = RECORD.read_text(encoding="utf-8").strip().partition(" ") if RECORD.exists() else ("", "", "no record")
+    same = digest == inputs()
+    print(f"truth_mutants --check: the record is {'of these files' if same else 'NOT of these files; run truth_mutants.py . again'}: {said}")
+    return 0 if same else 1
+
+
 def main(argv):
+    if argv[1:2] == ["--check"]:
+        return check_record()
     p = argparse.ArgumentParser(prog="truth_mutants.py")
     p.add_argument("root")
     p.add_argument("--only", default="")
     p.add_argument("--rows", type=int, default=24)
     p.add_argument("--workers", type=int, default=max(2, (os.cpu_count() or 4) // 2))
     a = p.parse_args(argv[1:])
+    before = inputs()                                    # what this run is of, should a file change under it
     fork = multiprocessing.get_context("fork")
     with ProcessPoolExecutor(a.workers, mp_context=fork) as pool:
         got = list(pool.map(precision, [(n, 12) for n in TC.CASES if a.only in n]))
@@ -165,8 +187,12 @@ def main(argv):
     left += [f"expected to survive, and caught: {k}" for k in sorted(EXPECTED.keys() - used) if a.only in k[0]]
     for x in left:
         print("  " + x)
-    print(f"truth_mutants: {len(jobs)} literals made wrong by 1e-6: {caught} caught, {len(jobs) - caught} not, {len(left)} of them unexplained")
-    return 1 if left or worst > 1e-30 else 0
+    said = f"{len(jobs)} literals made wrong by 1e-6: {caught} caught, {len(jobs) - caught} not, {len(left)} of them unexplained"
+    print(f"truth_mutants: {said}")
+    bad = bool(left) or worst > 1e-30
+    if not a.only and not bad:
+        RECORD.write_text(f"{before} {said}\n", encoding="utf-8")
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":

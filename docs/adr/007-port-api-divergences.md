@@ -32,6 +32,8 @@ nor a row fails the surface gate. `docs/guides/migration-2.0.md` (M9) is written
 | 13 | `Debug` text on every type | not carried: JSON is the text form (D16) | — |
 | 14 | the `logging` feature and tracing's line format | `-D FALAK_LOGGING`, and sakshi's line format (D14) | each span's and event's level and name |
 | 15 | a float read from JSON can be off in the last place, because serde_json was built without `float_roundtrip` (measured by tara, its ADR 002 row 15) | correctly rounded, so every value written reads back to the bit | class A |
+| 16 | `propagate::f`, `nbody::f`, `cr3bp::f`, and every other `module::f` | `falak_propagate_f`, `falak_nbody_f`, `falak_cr3bp_f`: these modules' names say what their functions work on. The others drop theirs: `falak_hohmann`, `falak_gmst` (D5) | the surface gate, which lists every name |
+| 17 | the aliases `MassRatio` (an `f64`) and `Result` | not carried: an `f64`, and row 2 | — |
 
 ### Accuracy
 
@@ -57,7 +59,7 @@ measured difference. Each constant is the exact value of the expression named, r
 | A11 | `lunar_position`: the rate of L′, and the Sun's-anomaly term | 481267.8813436 °/cy; 0.186 | 481267.88123421 °/cy; 0.185 | Meeus ch. 47, which 1.1.0 cites, as ERFA and S. Keys transcribe it | 0.4″ a century; 3.6″ |
 | A12 | `lunar_position`, distance | three terms: up to 1592 km off, where its documentation says ~1000 km | two more terms of the same table, −569.925 cos 2M′ and +246.158 cos(2D − 2M′): at most 945 km | Meeus ch. 47; measured against JPL DE441 | up to 816 km |
 
-**A13–A26 are P4's (2026-12-19), proposed: they wait for the maintainer's word, and no module uses them yet.** Each keeps the
+**A13–A26 are P4's, accepted by the maintainer on 2026-12-19.** Each keeps the
 function's signature, guards, messages and conventions, and changes the formula inside. "Off by" is 1.1.0's error where it is
 worst, in the sweep or in the setup named; "port" is the same for the new form.
 

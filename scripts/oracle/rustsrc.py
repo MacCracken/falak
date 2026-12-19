@@ -619,6 +619,12 @@ def benches():
 
 
 @fact()
+def examples():
+    """The name of every example, sorted."""
+    return sorted(p.stem for p in (RUST / "examples").glob("*.rs"))
+
+
+@fact()
 def source_sha256():
     """sha256 of every file of the spec the tools read: rust-old/ is frozen, and an edit to it fails --check."""
     paths = [p for d in ("src", "tests", "benches", "examples") for p in (RUST / d).rglob("*.rs")] + [RUST / "Cargo.toml", RUST / "README.md"]

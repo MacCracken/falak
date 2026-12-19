@@ -51,7 +51,18 @@ Run before any new features to establish a solid baseline.
 
 ### Cleanliness Check
 
-Every cycle requires a clean pass through all of these:
+One command runs everything, and CI runs the same one:
+
+```bash
+mkdir -p build/gates && bash scripts/gates.sh > build/gates/gates.log 2>&1; tail -20 build/gates/gates.log
+```
+
+It checks the lock, the generated files, the truth gate, the ledgers, the suites on three targets, the probes, hygiene, benches,
+fuzzing and the audit, and it changes nothing. It takes about seven minutes on 16 cores. A step that cannot run is listed as
+SKIPPED. After a change to the model or the truths, run `scripts/oracle/truth_mutants.py .` first (ten minutes): the gate checks
+that its record is current.
+
+During the work, its parts on their own:
 
 ```bash
 cyrius fmt --check <files>

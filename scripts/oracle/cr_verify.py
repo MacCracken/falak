@@ -4,7 +4,7 @@
     python3 -I -B scripts/oracle/cr_verify.py --quick            # routine: about a twentieth of the arguments
     python3 -I -B scripts/oracle/cr_verify.py --only sinh,sin    # some functions
     python3 -I -B scripts/oracle/cr_verify.py --targets elf      # of elf, aarch64 (qemu), pe (wine)
-    python3 -I -B scripts/oracle/cr_verify.py --quick --only ln --tamper ln    # self-test: must report mismatches, exit 1
+    python3 -I -B scripts/oracle/cr_verify.py --quick --only ln --tamper ln    # self-test: one bit of one result flipped; must report it, exit 1
 
 Exit status 1 on any mismatch, fast/full disagreement, cross-target difference, or, in a full run, one of falak's own
 functions that never left its fast path; 2 on a build or run failure. `--declined` lists where the fast paths decline.
@@ -88,7 +88,6 @@ fn call(fid, x: f64, y: f64): (f64, f64) {
     if (fid == 17) { r = ganita_f64_atan2_cr(x, y); }
     if (fid == 18) { r = ganita_f64_hypot_cr(x, y); }
     if (fid == 19) { r = ganita_f64_pow_cr(x, y); }
-    if (fid == TAMPER_ID && r > 1.0 && r < 1.0000001) { r = load64(&r) + 1; }
     return (r, s);
 }
 
@@ -147,6 +146,7 @@ fn main(): i64 {
             var r, s = call(fid, x, y);
             store64(at, load64(&r));
             store64(at + 8, load64(&s));
+            if (fid == TAMPER_ID && i == n / 2) { store64(at, load64(at) ^ 1); }
         } elif (mode == 1) {
             var z: f64 = accurate(fid, x);
             store64(at, load64(&z));
@@ -452,7 +452,8 @@ def main(argv):
                 a = [M.from_bits(b) for b in flat[k * words:(k + 1) * words]]
                 print(f"      {name}{tuple(a)} [{o}]: got {got[o if isinstance(o, int) else 0][k]:016x}, want {want[o if isinstance(o, int) else 0][k]:016x}")
         print(f"  {target:8} {total:,} results in {time.time() - t0:.0f} s", flush=True)
-    print(f"cr_verify: {sum(len(ready[j[1]][0]) // j[2] for j in jobs):,} arguments on each of {len(targets)} targets, {bad} problems")
+    print(f"cr_verify: {sum(len(ready[j[1]][0]) // j[2] for j in jobs):,} arguments on each of {len(targets)} targets, {bad} problems"
+          + (" (one result tampered)" if tamper >= 0 else ""))
     return 1 if bad else 0
 
 

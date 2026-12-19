@@ -207,7 +207,7 @@ Measured 2026-12-18 with a C probe: 1.1.0's formulas as read from its text, in `
 | R21 | `combined_maneuver`, `combined_maneuver_optimal`: `savings`, and the choice of split | the difference of two totals that can agree to the last digit | all of it, when small | its closed form |
 | R22 | `ecef_to_geodetic`, latitude | stops at 1e-12 rad | 6e-15 rad | stops at 1e-15 |
 | R23 | `lambert`: the velocities near 180°, and fast or slow transfers | `(r₂ − f r₁)/g`; a long-way time of flight whose terms cancel; z beside 4π² | 1.2e-8 m/s at 179.99° | along and across the radius; the cancelling part removed; the second half of the turn from its end |
-| R24 | **`lambert_multi_rev`, `lambert_min_time_of_flight`** | z ≈ (2πN)² cannot hold the angle within the last turn | misses r₂ by 12 mm at N = 1000; refuses half the requests at 10⁵ and all from 10⁶ | **another unknown: the angle within the turn. A change of method, so it is the maintainer's** |
+| R24 | **`lambert_multi_rev`, `lambert_min_time_of_flight`** | z ≈ (2πN)² cannot hold the angle within the last turn | misses r₂ by 12 mm at N = 1000; refuses half the requests at 10⁵ and all from 10⁶ | **another unknown: the angle within the turn. A change of method, which the maintainer accepted** |
 
 **Measured and found good:** the Lagrange points (at most 2.1e-16 for μ from 1e-12 to 0.5) and the geodetic latitude.
 
@@ -217,7 +217,7 @@ A1–A12 of [ADR 007](../adr/007-port-api-divergences.md), accepted the same day
 **P4 (2026-12-19) ran the truth over every function.** R1 to R6, R9, R10 and R13 hold; R17 is dropped. R7 alone is no conflict,
 since an e near 1 determines `1 − e·e` no better than it is computed, but R18 needs the factored form; R3 is the same, and
 `propagate::kepler` needs it. R6 holds for `phasing` and `bi_elliptic` beyond the inputs' own spread. `hohmann` by itself is inside
-the bound (12.7 of 16), and takes the form R6 gives it. The formulas are rows A13–A26 of ADR 007, and they wait for the maintainer.
+the bound (12.7 of 16), and takes the form R6 gives it. The formulas are rows A13–A26 of ADR 007, accepted on 2026-12-19.
 
 **A limit of the API, not a conflict.** A Julian date in one f64 resolves 40 µs, which is 19 mm of Earth rotation at
 the equator. The accurate fix is a two-part date. That is new API, so it belongs to 2.2's time scales (§12).
@@ -298,7 +298,8 @@ thiserror, tracing, tracing-subscriber and criterion.
    | P7 | Do `{}`, `{:.3e}` and `{:.4}` match Rust's text? |
    | P8 | How far are the documented simplified models from ERFA? Each must meet the accuracy its own documentation claims (D4) |
 
-6. **Verify the scaffold**: an empty bundle builds, a trivial suite runs on three targets, `gates.sh` is green.
+6. **Verify the scaffold**: a trivial suite runs on three targets, and `gates.sh` is green and fails on planted faults. (The bundle
+   comes with M1's first module.)
 
 **P3 and P4 report before any module is written.** If P4 finds a conflict that changes an API or a method, it comes
 back to the maintainer first.
@@ -340,7 +341,7 @@ back to the maintainer first.
 
 ## 7. Milestones
 
-**Every milestone ends with the full gate run** (tara's `gates.sh` plus the truth gate): build, `distlib --check`,
+**Every milestone ends with the full gate run** (`scripts/gates.sh`, from tara's, with the truth gate): build, `distlib --check`,
 `cyrius test` and `test --bounds` on three targets one at a time, `gen.py --check`, `literals.py`, `cr_verify --quick`,
 surface parity, the ledger, `vet`, `lint`, `fmt --check`, `doc --check`, `audit`, coverage at 80 % or more, the fuzzers
 under `--poison`, planted faults, benches, the CHANGELOG and `state.md`.
@@ -356,7 +357,7 @@ under `--poison`, planted faults, benches, the CHANGELOG and `state.md`.
 | **M6 N-body** | direct summation, leapfrog, RK4 and adaptive; then the octree with both opening criteria |
 | **M7 Propagation** | Kepler, Cowell and Encke with D10's callbacks; then the Brouwer–Lyddane maps |
 | **M8 soorat** | orbit paths, ground tracks, transfer trajectories and their JSON |
-| **M9 Release 2.0.0** | the ledger at 403 of 403; 5 examples; 42 bench twins; `docs/guides/migration-2.0.md` from ADR 007; `VERSION` with the maintainer's word; the zugot recipe and the agnosticos page |
+| **M9 Release 2.0.0** | the ledger at 403 of 403; 5 examples; 42 bench twins; `docs/guides/migration-2.0.md` from ADR 007; `VERSION` with the maintainer's word; the release workflow publishes the bundle, not the scaffold binary; the zugot recipe and the agnosticos page |
 
 **Order:** M0 → M1 → M2, then M3, M4, M5 and M6, which need only M2, then M7 (after M4), then M8 (after M3, M5 and M7),
 then M9.
@@ -401,17 +402,19 @@ and M9 in one each.
 
 ---
 
-## 10. Upstream ledger (seed)
+## 10. Upstream ledger
 
-Checked against ganita's roadmap and the open issues in `cyrius/docs/development/issues/` on 2026-12-18.
+Checked against ganita's and cyrius's issues and CHANGELOGs on 2026-12-18, and again on 2026-12-19 after cyrius 6.7.22. Gated by
+`scripts/upstream_ledger.py`, which needs both checkouts beside this one. A request is written `I/` or `P/` for a file in
+cyrius's `issues/` or `proposals/`, and `G/` for ganita's `issues/`.
 
-| # | Upstream | Request | State | Stand-in |
-|---|---|---|---|---|
-| L1 | ganita | correctly rounded `sinh`, `cosh`, `asinh`, `atanh` | **filed 2026-12-18**: `ganita/docs/development/issues/2026-12-18-correctly-rounded-sinh-cosh-asinh-atanh.md`, with a 32-row repro; its roadmap's G-6 (1.7.x) | `src/crmath_ext.cyr`; ganita can vendor it once falak tags it |
-| L2 | ganita | correctly rounded `cbrt` | **withdrawn**: `ganita_f64_cbrt` has been correctly rounded since 1.2.6. The draft of this plan was wrong | none needed |
-| L3 | cyrius | fixed-precision and exponent float text with Rust's digits | open, `2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision`, placed at 6.7.23; it asked for `{:.N}` only, so falak **added `{:.Ne}` to it on 2026-12-18**, with tara's use | `_falak_fixed`, `_falak_lower_exp` |
-| L4 | cyrius | fixed-size array fields | proposed, `2026-12-02-inline-fixed-array-struct-fields` | named fields; not filed |
-| L5 | cyrius | more than 3 parameters for a capturing closure on Windows | a documented limit | D10's shape; not filed |
+| # | Upstream | Request | Existing issue | Stand-in | Status |
+|---|---|---|---|---|---|
+| L1 | ganita | correctly rounded `sinh`, `cosh`, `asinh`, `atanh`; its roadmap's G-6 | G/2026-12-18-correctly-rounded-sinh-cosh-asinh-atanh | `src/crmath_ext.cyr`; ganita can vendor it once falak tags it | open: filed 2026-12-18 with a 32-row repro |
+| L2 | ganita | correctly rounded `cbrt` | none | none needed | not filed: `ganita_f64_cbrt` has been correctly rounded since 1.2.6. The draft of this plan was wrong |
+| L3 | cyrius | fixed-precision and exponent float text with Rust's digits | I/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision | `src/numtext.cyr`: `_falak_fixed`, `_falak_lower_exp` | open: placed at 6.7.23, decided as "right digits, same layout". Where that layout is not Rust's, falak's two printers stay |
+| L4 | cyrius | fixed-size array fields in structs | P/2026-12-02-inline-fixed-array-struct-fields | named fields | resolved: in 6.7.22. A pin of 6.7.21 does not have them |
+| L5 | cyrius | more than 3 parameters for a capturing closure on Windows | none | D10's two-parameter shape | not filed: a documented limit |
 
 ---
 

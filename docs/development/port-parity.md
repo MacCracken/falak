@@ -185,7 +185,7 @@ Three pieces pass by themselves and change because a function that fails is buil
 the plan's R6 names it.
 
 **What it decided.** R1 to R6, R9, R10 and R13 hold, R17 is dropped, and seven more were found (R18 to R24, port plan §3.3).
-The new forms are rows A13 to A26 of [ADR 007](../adr/007-port-api-divergences.md), **proposed and waiting for the maintainer**.
+The new forms are rows A13 to A26 of [ADR 007](../adr/007-port-api-divergences.md), **accepted by the maintainer on 2026-12-19**.
 One of them changes a method: the multi-revolution Lambert solver gets another unknown (A26).
 
 **In practice**, for orbits people fly, measured beside the sweep:
@@ -242,13 +242,15 @@ values. D7 stands. The codecs' refusals and validation come with each type.
 
 ## P6 — what it will cost (2026-12-19, an order and not figures)
 
-`scripts/probes/p6_cost.py` counts the transcendentals in each of the 42 benches, in the port's form, and times each primitive in Cyrius.
-**The host was not quiet**: its load average was 33 and 44 in two runs, and a sine came out at 109 and 156 ns. The counts are exact; the
-times are good to a factor of two. P1's timings, taken again in the same state, spread by 18 to 98 % and settle nothing new.
+`scripts/probes/p6_cost.py` counts the transcendentals in each of the 42 benches, in the port's form, and times each primitive in
+Cyrius. **The host was not quiet**: its load average was 44, 33 and 7 in three runs, and a sine came out at 156, 109 and 147 ns.
+The first and the last agree, with spreads under 12 and 5 %. The counts are exact; the times are good to a factor of two. P1's
+timings, taken again in the same state, spread by 18 to 98 % and settle nothing new.
 
 - A correctly rounded transcendental costs 50 to 300 ns. Square roots cost nothing that shows above the loop.
-- **The 26 benches that call transcendentals cannot come in under about 6 to 18 times Rust's time** (`lambert_multi_rev(N=1,100deg)` to `combined_maneuver_optimal(LEO->GEO,28.5deg)`). That is the
-  price of correct rounding (D12), known when it was chosen; speed is measured and not gated.
+- **The 26 benches that call transcendentals cannot come in under about 6 to 18 times Rust's time**, from
+  `lambert_multi_rev(N=1;100deg)` to `combined_maneuver_optimal(LEO->GEO;28.5deg)`. That is the price of correct rounding (D12),
+  known when it was chosen; speed is measured and not gated.
 - For the other 11 measured benches the primitives set no floor: roots, arithmetic and calls decide, which only the twins will show.
 - The five rows Rust folded away have nothing to compare with.
 

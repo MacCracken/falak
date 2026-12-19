@@ -13,7 +13,7 @@
 If you discover a security vulnerability in falak, please report it
 responsibly through **GitHub Security Advisories**:
 
-1. Go to the [Security tab](../../security/advisories) of this repository.
+1. Go to the [Security tab](https://github.com/MacCracken/falak/security/advisories) of this repository.
 2. Click **"Report a vulnerability"**.
 3. Fill in the details and submit.
 

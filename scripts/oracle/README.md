@@ -16,6 +16,7 @@ python3 -I -B scripts/oracle/model_check.py            # the model has the spec'
 python3 -I -B scripts/oracle/truth_check.py .          # the truth gate: the model of every function against its exact value
 python3 -I -B scripts/oracle/truth_check.py . --old    # the same for 1.1.0's own formulas, where the port's differ
 python3 -I -B scripts/oracle/truth_mutants.py .        # the truth gate sees a coefficient that is wrong by 1e-6
+python3 -I -B scripts/oracle/truth_mutants.py --check  # that run's record is of the model and the truths as they are
 python3 -I -B scripts/oracle/quad_ref.py .             # the __float128 trajectories' self-checks (gcc)
 python3 -I -B scripts/probes/p4_paths.py .             # P4: the documented trajectory errors (gcc)
 python3 -I -B scripts/probes/p5_json.py                # P5: 1.x's JSON on three targets
@@ -29,6 +30,10 @@ python3 -I -B scripts/probes/p3_brouwer.py .           # P3: the Brouwer–Lydda
 python3 -I -B scripts/probes/p8_models.py .            # P8: every documented accuracy, against DE441 and ERFA (downloads, gcc)
 python3 -I -B scripts/literals.py --check .            # every float literal in src/ has the spec's value
 bash scripts/probes/run.sh                             # the gated probes (P1, P7)
+python3 -I -B scripts/surface_parity.py .              # every public item of a landed module has its Cyrius name (--list: all)
+python3 -I -B scripts/rust_test_ledger.py .            # write the ledger of 1.1.0's tests, benches and examples (--check: the gate)
+python3 -I -B scripts/upstream_ledger.py --check       # the plan's §10 against src/ and the upstream checkouts
+bash scripts/gates.sh                                  # all of the above that gate, and the Cyrius side; CI runs it
 ```
 
 | File | What it holds |
@@ -43,7 +48,8 @@ bash scripts/probes/run.sh                             # the gated probes (P1, P
 | `model/` | the bits gate's models: every function of falak in binary64, with correctly rounded primitives. `v110.py` keeps 1.1.0's own form of the functions the truth gate changed |
 | `model_check.py` | the models against the recorded spec: the same literals and calls in every function, and each exception with its count and reason |
 | `truth/` | the truth gate's exact values at 256 bits, from definitions and published sources. `cases.py` says what is run and on which arguments |
-| `truth_check.py`, `truth_mutants.py` | the truth gate, and its own test |
+| `truth_check.py`, `truth_mutants.py`, `mutants.txt` | the truth gate, its own test, and the record of the last full run of that test: a digest of the files it was of |
+| `milestones.py` | which milestone carries each module, test and bench, and `LANDED`: the one list a module's part edits |
 | `quad_ref.py`, `quad/` | J2 motion with drag in C's `__float128`. Measured, never gated |
 | `gen.py`, `digests.txt` | the golden corpus and the generated Cyrius files; the corpus is never committed, its digests are |
 | `cr_verify.py` | probe P2: falak's own `sinh`, `cosh`, `asinh` and `atanh`, and ganita's functions over falak's arguments, against MPFR |

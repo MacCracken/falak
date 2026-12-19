@@ -18,12 +18,33 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M0 part 1: steps 0–3 (freeze, scaffold, documents, ADRs 006–011, manifest) | done 2026-12-18 (5f48449) |
 | M0 part 2: the oracle core (`mpfr_ref`, `golden`, `rustsrc`, `spec_facts`, `gen`, `literals`, `cr_verify`); falak's four functions; P1, P2, P7 | done 2026-12-18 (780f645) |
 | M0 part 3: the constants audit P3 against its sources, and ERFA with P8 | done 2026-12-19 (5fbc7af); A1–A12 accepted |
-| M0 part 4: the truth model and the conflict sweep P4, which fixes K; P5, P6 | done 2026-12-19, uncommitted; **A13–A26 wait for the maintainer**; the timings wait for a quiet host |
-| M0 part 5: `gates.sh`, the ledgers, the upstream review; CI runs the gates | next |
-| M1–M9 | — |
+| M0 part 4: the truth model and the conflict sweep P4, which fixes K; P5, P6 | done 2026-12-19 (7c05e81); A13–A26 accepted; the timings wait for a quiet host |
+| M0 part 5: `gates.sh`, the ledgers, the upstream review; CI runs the gates | done 2026-12-19, uncommitted. **M0 is complete** |
+| M1 Foundation | next |
+| M2–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M0 part 5, 2026-12-19
+
+- **`scripts/gates.sh`**: one command for everything that gates, and the same in CI. All 42 steps pass in 336 s here. A rehearsal of CI (a clean
+  tree, four cores, no sources and no sibling checkouts) passes in 657 s; GitHub itself has not run it yet. The bundle and the
+  coverage steps are listed as SKIPPED until M1 brings a `[lib]` and a public function.
+- **The gate fails when it should.** In scratch copies, two faults stopped it at once (an edited `lib/`, a stale generated file), and
+  sixteen more each failed their own step: a changed digest, source, spec fact, model coefficient, integrator, source literal,
+  number text, JSON text, map coefficient and model term; a module marked landed with nothing in it; an upstream row closed early; a
+  broken link; a badly formatted file; a float warning; a staged file.
+- **It found one check that could not fail**: `cr_verify.py --tamper` planted its error only in a result between 1 and 1.0000001, so
+  for `sinh`, `sin` and `ln` it planted none. It now flips a bit of the middle result, and all 20 functions report it. P2's own
+  results did not depend on it.
+- **The ledgers.** [`rust-test-ledger.md`](rust-test-ledger.md) holds 403 tests, 42 benches and 5 examples, each with its milestone;
+  six tests call a later module than their own and wait for it. `surface_parity.py --list` gives the Cyrius name of every one of 1.1.0's 390
+  public items. The benchmarks document had changed `;` to `,` in eleven bench names; they are 1.1.0's again, and gated.
+- **Upstream** (plan §10): L4, array fields, shipped in cyrius 6.7.22. L3, the float text, is placed at 6.7.23 with its layout kept, so
+  falak's own printers probably stay. L1 is still open in ganita.
+- **cyrius 6.7.22** was released the same day. A copy of falak at that pin passes every gate with no other change. The pin stays at
+  6.7.21 until the maintainer says otherwise (D20).
 
 ### M0 part 4, 2026-12-19
 
@@ -32,7 +53,7 @@ before any module is written** (plan §5).
   calls; the other 23 are listed with their differences.
 - **P4, K = 16** ([ADR 008](../adr/008-two-gates-truth-and-bits.md)): 104 cases and 255,442 rows, none past it, the worst 14.1. 1.1.0's
   own forms fail in 21 functions, by 100 to 10³⁴. The new forms are rows A13–A26 of
-  [ADR 007](../adr/007-port-api-divergences.md), **proposed**; A26 is a change of method.
+  [ADR 007](../adr/007-port-api-divergences.md), **accepted by the maintainer**; A26 is a change of method.
 - **1.1.0's documented trajectory errors come out again**, against `__float128` integrations.
 - **The gate is tested**: 575 literals made wrong, 397 caught, 178 that cannot be, each with its reason. It found some functions and the
   integrators' stage times without a truth; they have one now.
@@ -131,5 +152,6 @@ the repairs are done (plan §12).
 
 ## Next
 
-The maintainer's word on rows A13–A26. Then M0 part 5: `gates.sh`, the test and bench ledgers, the upstream review, and CI running the
-gates. No module is written before A13–A26 are settled.
+**M1 Foundation**: `mathx.cyr` (the `_falak_*` wrappers), the vector and state records, owned arrays, the errors with Rust's text, the
+JSON parts and logging; `[lib]` in the manifest and the first bundle. The timings of P1 and P6 are repeated first, when the host is
+quiet.

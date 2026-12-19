@@ -86,32 +86,32 @@ def benches():
         ("ecef_to_geodetic", lambda: frame.ecef_to_geodetic((4000000.0, 3000000.0, 4500000.0))),
         ("calendar_to_jd", lambda: ephemeris.calendar_to_jd(2024, 7, 15.75)), ("gmst", lambda: ephemeris.gmst(2451545.0)),
         ("propagate::kepler(1_period)", lambda: propagate.kepler(el2, MU, kepler.orbital_period(7e6, MU))),
-        ("propagate::cowell(100s,dt=10)", lambda: propagate.cowell(st2, MU, 100.0, 10.0, None)),
+        ("propagate::cowell(100s;dt=10)", lambda: propagate.cowell(st2, MU, 100.0, 10.0, None)),
         ("j2_acceleration", lambda: perturbation.j2_acceleration((RE + 400e3, 0.0, 0.0), 3.986e14, J2, RE)),
         ("propellant_mass_fraction", lambda: maneuver.propellant_mass_fraction(3000.0, 300.0)),
         ("escape_delta_v", lambda: maneuver.escape_delta_v(6.671e6, 3.986e14, 3000.0)),
         ("nbody_leapfrog_step(2)", lambda: nbody.step_leapfrog(two(), 10.0)), ("nbody_rk4_step(2)", lambda: nbody.step_rk4(two(), 10.0)),
         ("stellar_mass_to_mu", lambda: bridge.stellar_mass_to_mu(1.989e30)),
         ("orbital_to_gravity_force", lambda: bridge.orbital_to_gravity_force((6.371e6, 0.0, 0.0), 5.972e24, 1.0)),
-        ("solve_kepler_elliptic(e=0.999,M=0.03)", lambda: kepler.solve_kepler_elliptic(0.03175760763832013, 0.999)),
-        ("solve_kepler_hyperbolic(e=2,M=100)", lambda: kepler.solve_kepler_hyperbolic(100.0, 2.0)),
-        ("lambert(300d,heliocentric)", lambda: transfer.lambert((1.0e11, 0.0, 0.0), (0.0, 1.5e11, 0.0), 300.0 * 86400.0, perturbation.MU_SUN, True)),
+        ("solve_kepler_elliptic(e=0.999;M=0.03)", lambda: kepler.solve_kepler_elliptic(0.03175760763832013, 0.999)),
+        ("solve_kepler_hyperbolic(e=2;M=100)", lambda: kepler.solve_kepler_hyperbolic(100.0, 2.0)),
+        ("lambert(300d;heliocentric)", lambda: transfer.lambert((1.0e11, 0.0, 0.0), (0.0, 1.5e11, 0.0), 300.0 * 86400.0, perturbation.MU_SUN, True)),
         ("precess_j2000_to_date", lambda: frame.precess_j2000_to_date((0.5, 0.6, 0.62), 2462088.69)),
         ("nutation", lambda: frame.nutation(2446895.5)),
         ("rise_transit_set", lambda: ephemeris.rise_transit_set(2460389.5, 2.83, 0.35, 0.899, 0.0, ephemeris.STANDARD_REFRACTION)),
         ("osculating_to_mean", lambda: propagate.osculating_to_mean(osc, MU, J2, RE)),
-        ("propagate::encke(600s,dt=10,J2)", lambda: propagate.encke(leo, MU, 600.0, 10.0, j2)),
-        ("barnes_hut(200,theta=0.5)", lambda: nbody.compute_accelerations_barnes_hut(cluster(), 0.5)),
+        ("propagate::encke(600s;dt=10;J2)", lambda: propagate.encke(leo, MU, 600.0, 10.0, j2)),
+        ("barnes_hut(200;theta=0.5)", lambda: nbody.compute_accelerations_barnes_hut(cluster(), 0.5)),
         ("nutation_iau1980(106_terms)", lambda: frame.nutation_iau1980(2446895.5)),
         ("osculating_to_mean_brouwer", lambda: propagate.osculating_to_mean_brouwer(osc2, MU, J2, RE)),
         ("mean_to_osculating", lambda: propagate.mean_to_osculating(mean, MU, J2, RE)),
-        ("propagate::encke_rectified(1d,dt=60,J2,1e-3)", lambda: propagate.encke_rectified(leo, MU, 86400.0, 60.0, j2, 1e-3)),
-        ("lambert_multi_rev(N=1,100deg)", lambda: transfer.lambert_multi_rev(
+        ("propagate::encke_rectified(1d;dt=60;J2;1e-3)", lambda: propagate.encke_rectified(leo, MU, 86400.0, 60.0, j2, 1e-3)),
+        ("lambert_multi_rev(N=1;100deg)", lambda: transfer.lambert_multi_rev(
             (7000e3, 0.0, 0.0), (9000e3 * math.cos(hundred), 9000e3 * math.sin(hundred), 0.0), 12837.94, MU, True, 1)),
-        ("combined_maneuver_optimal(LEO->GEO,28.5deg)", lambda: transfer.combined_maneuver_optimal(6671e3, 42164e3, num.to_radians(28.5), MU)),
+        ("combined_maneuver_optimal(LEO->GEO;28.5deg)", lambda: transfer.combined_maneuver_optimal(6671e3, 42164e3, num.to_radians(28.5), MU)),
         ("planetary_position(Mars)", lambda: ephemeris.planetary_position("Mars", 2460000.5)),
-        ("nbody_step_adaptive_with(2,extrapolated)", lambda: nbody.step_adaptive_with(sun_earth(), 3600.0, 1e-3, 1e-12, True)),
-        ("barnes_hut_with(200,theta=0.5,Barnes)", lambda: nbody.compute_accelerations_barnes_hut(cluster(), 0.5, True))]
+        ("nbody_step_adaptive_with(2;extrapolated)", lambda: nbody.step_adaptive_with(sun_earth(), 3600.0, 1e-3, 1e-12, True)),
+        ("barnes_hut_with(200;theta=0.5;Barnes)", lambda: nbody.compute_accelerations_barnes_hut(cluster(), 0.5, True))]
 
 
 def rust_record():
