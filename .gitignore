@@ -4,8 +4,8 @@
 # The golden corpus is generated, never committed (port plan D2); scripts/oracle/digests.txt is.
 /tests/golden/
 
-# ERFA (port plan D3): fetched and hashed at a pinned release, never committed.
-/scripts/oracle/erfa/src/
+# The published sources (port plan D3, P3): fetched at pinned hashes by scripts/oracle/published.py, never committed.
+/scripts/oracle/downloads/
 
 # Python bytecode from the reference tooling
 **/__pycache__/

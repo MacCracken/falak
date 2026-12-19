@@ -16,14 +16,26 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | Part | Status |
 |---|---|
 | M0 part 1: steps 0–3 (freeze, scaffold, documents, ADRs 006–011, manifest) | done 2026-12-18 (5f48449) |
-| M0 part 2: the oracle core (`mpfr_ref`, `golden`, `rustsrc`, `spec_facts`, `gen`, `literals`, `cr_verify`); falak's four functions; P1, P2, P7 | done 2026-12-18, awaiting the maintainer's commit |
-| M0 part 3: the constants audit P3 against its sources, and ERFA with P8 | next |
-| M0 part 4: the truth model and the conflict sweep P4, which fixes K; P5, P6 | — |
+| M0 part 2: the oracle core (`mpfr_ref`, `golden`, `rustsrc`, `spec_facts`, `gen`, `literals`, `cr_verify`); falak's four functions; P1, P2, P7 | done 2026-12-18 (780f645) |
+| M0 part 3: the constants audit P3 against its sources, and ERFA with P8 | done 2026-12-19, awaiting the maintainer's commit and word on A1–A12 |
+| M0 part 4: the truth model and the conflict sweep P4, which fixes K; P5, P6 | next |
 | M0 part 5: `gates.sh`, the ledgers, the upstream review; CI runs the gates | — |
 | M1–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M0 part 3, 2026-12-19
+
+- **P3**: 26 constants and 1,219 numbers in 12 tables and polynomials against their published sources. 14 numbers change and 4
+  are added: rows A1–A12 of [ADR 007](../adr/007-port-api-divergences.md), **proposed and waiting for the maintainer**. The rest
+  is right to the digit, the 106-term nutation and the Brouwer–Lyddane map included.
+- **P8**: JPL's nominal planet errors hold as rms and not as limits; the Moon's distance misses its documented 1000 km and
+  meets it with two more terms (A12); the other documented accuracies hold. ([`port-parity.md`](port-parity.md))
+- **The sources** are 22 files at pinned sha256, fetched once into `scripts/oracle/downloads/` and never committed. The numbers
+  read from them are in `published.txt`, so the audit needs neither them nor the network. ERFA's licence is BSD 3-clause.
+- **The audit reports a changed digit** in each of 3,356 numbers. The first run missed 57 and led to three fixes.
+- No Cyrius source changed. The constants are generated into `src/` at M1, once the list is accepted.
 
 ### M0 part 2, 2026-12-18
 
@@ -81,7 +93,7 @@ before any module is written** (plan §5).
 
 - **Cyrius pin**: 6.7.21 (`cyrius.cyml` `[package].cyrius`)
 - **Reference tooling** ([`scripts/oracle/`](../../scripts/oracle/README.md)): Python 3 and MPFR 4.2.2 through ctypes; gcc 16.2.1
-  from part 3. No Rust.
+  and ERFA 2.0.1 for the third references. No Rust.
 
 ## Source
 
@@ -103,5 +115,6 @@ the repairs are done (plan §12).
 
 ## Next
 
-M0 part 3: every constant and table against its published source (P3), and the simplified models against ERFA (P8). It needs
-the network once, for ERFA 2.0.1 and the sources. The list of corrected constants then goes to the maintainer.
+The maintainer's word on rows A1–A12. Then M0 part 4: the truth model over every function and the conflict sweep (P4), which
+fixes K and settles what is open of R1–R17; 1.x's JSON (P5); and the costs, with P1's timings taken again on a quiet host (P6).
+P4 reports to the maintainer too, before any module is written.

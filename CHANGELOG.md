@@ -8,6 +8,7 @@ The port to Cyrius, which ships as 2.0.0 ([port plan](docs/development/falak-por
 
 - **M0 part 1, the scaffold** (`cyrius port`, toolchain 6.7.21): `cyrius.cyml` and its lock, the vendored stdlib leaves in `lib/`, the scaffold binary and its test, bench and fuzz stubs, and Cyrius CI and release workflows.
 - **M0 part 2, the oracle core** (`scripts/oracle/`, Python and MPFR): 1.1.0's recorded facts, the generator of the golden corpus, the literal checker, and the verifier of the correctly rounded functions (7,249,229 arguments on each of three targets, all correctly rounded).
+- **M0 part 3, the constants audit** (`scripts/oracle/published.py`, `constants.py`, `erfa_ref.py`; probes P3 and P8): every constant, table and polynomial of 1.1.0 against its published source, and every accuracy its documentation states against JPL's DE441 and ERFA 2.0.1. Twelve corrections are proposed ([ADR 007](docs/adr/007-port-api-divergences.md), A1–A12).
 - **crmath_ext** — correctly rounded `sinh`, `cosh`, `asinh` and `atanh`, which ganita does not have yet ([ADR 009](docs/adr/009-correct-rounding-and-rust-float-semantics.md)).
 - **numtext** — Rust's `{:.N}` and `{:.Ne}` text of an f64, which three of 1.1.0's messages use.
 - ADRs 006–011: the port and its decisions, the divergence register, the two accuracy gates, correct rounding, JSON compatibility, and the perturbation callback's shape.

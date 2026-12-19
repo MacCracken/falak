@@ -191,18 +191,21 @@ Measured 2026-12-18 with a C probe: 1.1.0's formulas as read from its text, in `
 | R5 | `edelbaum_delta_v` | the law of cosines, subtracted | **9e-5 relative** at Δr ≈ 1 m, Δi = 1e-6 rad; 3.6e-6 at 100 m | `√((v₁ − v₂)² + 4v₁v₂ sin²(θ/2))`, which `transfer.rs` already uses |
 | R6 | `hohmann`, and by reading `bi_elliptic`, `phasing` and the combined maneuvers | the difference of two nearly equal speeds | 3.6e-9 relative at Δr ≈ 1 m, 3.7e-11 at 100 m | `(v_t² − v_c²) / (v_t + v_c)` with the numerator in closed form: at most 4.7e-16 |
 | R7 | `semi_latus_rectum` and every `1 − e·e` | `1 − e·e` | 2.7e-11 relative at e = 0.999999 | `(1 − e)(1 + e)`: 1.6e-16 |
-| R8 | `mean_obliquity` | cites IAU 2006 but stops at t³ | 5e-4″ at 5 centuries, 0.01″ at 10 | the standard's t⁴ and t⁵ terms |
+| R8 | `mean_obliquity` | cites IAU 2006 but stops at t³ | 5e-4″ at 5 centuries, 0.01″ at 10 | the standard's t⁴ and t⁵ terms. **Confirmed by P3** |
 | R9 | `true_obliquity`, `equation_of_equinoxes` | the 9-term nutation, with no accuracy stated | up to 0.2″ in Δψ and 0.1″ in Δε, by `nutation`'s own documentation | the full 106-term series the library already has. `nutation` itself stays 9-term, as documented. Costs about 1.5 µs a call in Rust's record, from 0.15 |
 | R10 | `eclipse_conical`, separation | `acos` | 2.6e-11 rad at 1e-5 rad | `atan2(\|a × b\|, a · b)` |
-| R11 | Constants | • `STANDARD_REFRACTION` documented as −34′ but 4e-8 relative off it<br>• `J3_EARTH` −2.5326e-6, cut where rounding gives −2.5327e-6<br>• `SOLAR_PRESSURE_1AU` 4.56e-6; the IAU nominal 1361 W/m² gives 4.5398e-6, 0.44 % less<br>• σ cut to 5.670374e-8<br>• M☉ 1.989e30 and T☉ 5778 K against 1.98841e30 and the IAU nominal 5772 K | as listed | one cited source for each constant, chosen in P3 and shown to the maintainer before M1. **This changes published constants, so each gets a register row** |
+| R11 | Constants | • `STANDARD_REFRACTION` documented as −34′ but 4e-8 relative off it<br>• `J3_EARTH` −2.5326e-6, cut where rounding gives −2.5327e-6<br>• `SOLAR_PRESSURE_1AU` 4.56e-6; the IAU nominal 1361 W/m² gives 4.5398e-6, 0.44 % less<br>• σ cut to 5.670374e-8<br>• M☉ 1.989e30 and T☉ 5778 K against 1.98841e30 and the IAU nominal 5772 K | as listed | one cited source for each constant, chosen in P3 and shown to the maintainer before M1. **This changes published constants, so each gets a register row.** Confirmed by P3, which found five more: the sidereal day with the rotation rate, J2, GM☉, and the last bit of WGS-84's f and e² |
 | R12 | `powi`, and every libm call | glibc, and repeated multiplication | an ulp or so | correctly rounded (D12) |
 | R13 | **To check**: Lambert stops at 1e-12 relative time of flight | Newton is often already converged when it stops, but the test does not require it | not measured | P4; if it fails, only the termination test is tightened |
-| R14 | **To check**: the Moon's mean longitude rate in `lunar_position` | 481 267.881 343 6 °/cy | looks like a mix of two editions of Meeus; about 0.4″ a century, far below the model's documented 1° | P3, against the book |
+| R14 | **To check**: the Moon's mean longitude rate in `lunar_position` | 481 267.881 343 6 °/cy | about 0.4″ a century, far below the model's documented 1° | 481 267.881 234 21. **Confirmed by P3**, against ERFA and two other transcriptions of the book |
+| R15 | `lunar_position`, the Sun's-anomaly term (found by P3) | 0.186 | the book has 0.185116: 3.6″ | 0.185 |
+| R16 | `lunar_position`, distance (found by P8) | three terms, documented as good to ~1000 km | up to 1592 km against DE441, past 1000 km on 4.6 % of days | two more terms of the same table: at most 945 km |
+| R17 | **To check**: `gmst` after 0h UT (found by P3) | a constant sidereal rate, where the 1982 definition's rate has a term in T | 5.1 µs of time a century by the day's end, 2.4 mm at the equator. One f64 of Julian date resolves 40 µs | P4: the polynomial at the full UT1, as ERFA's `gmst82` |
 
 **Measured and found good:** the Lagrange points (at most 2.1e-16 for μ from 1e-12 to 0.5) and the geodetic latitude.
 
-**Not yet confirmed against a source:** the reference values named in R8, R11 and R14 are from the drafter's knowledge of
-the standards, not from a document opened for this plan. P3 opens each source before any constant changes.
+**P3 (2026-12-19) opened the source of every constant**: R8, R11 and R14 hold, and the list went to the maintainer as rows
+A1–A12 of [ADR 007](../adr/007-port-api-divergences.md). R12 is done (D12). The others wait for P4.
 
 **A limit of the API, not a conflict.** A Julian date in one f64 resolves 40 µs, which is 19 mm of Earth rotation at
 the equator. The accurate fix is a two-part date. That is new API, so it belongs to 2.2's time scales (§12).
@@ -268,8 +271,8 @@ thiserror, tracing, tracing-subscriber and criterion.
    - The roadmap is rewritten for 2.x (§12). `VERSION` stays 1.1.0 until M9.
 3. **`cyrius.cyml`**: pin 6.7.21, `version = "${file:VERSION}"`, `dce = true`, one `[lib]` bundle. A stdlib leaf joins
    with its first caller.
-4. **The oracle** (`scripts/oracle/`): tara's core re-pointed, plus `truth/`, `erfa/` (fetch, hash, build, driver),
-   `quad/` (the C integrations), `spec_facts.txt` and `gates.sh`.
+4. **The oracle** (`scripts/oracle/`): tara's core re-pointed, plus `truth/`, the published sources and ERFA (`published.py`
+   fetches and pins them, `constants.py` audits against them, `erfa_ref.py` builds and calls ERFA), `quad/` (the C integrations), `spec_facts.txt` and `gates.sh`.
 5. **Probes**, each a script with a recorded result in `docs/development/port-parity.md`:
 
    | # | Question |
@@ -277,7 +280,7 @@ thiserror, tracing, tracing-subscriber and criterion.
    | P1 | Do the forms marked † in §1.2 compile and give the same bits on three targets? What do records cost against f64 locals in the pair loop, and an integer flag against a compile-time one in the tree walk? |
    | P2 | Is ganita's `_cr` tier correct over falak's arguments, large angles included? Is `ganita_f64_cbrt`, which its source says is? Are falak's four own functions, over their whole domains? |
    | P3 | Constants audit: every constant, table and polynomial against its published source. Includes R8, R11 and R14, and ends with a list for the maintainer |
-   | P4 | **The conflict sweep**: the truth model over every function and its edges. Fixes K, confirms or drops R1–R14, and finds the rest |
+   | P4 | **The conflict sweep**: the truth model over every function and its edges. Fixes K, confirms or drops what is open of R1–R17, and finds the rest |
    | P5 | Do 1.x JSON documents read back and write the same bytes, for all 32 types? |
    | P6 | What will it cost? Primitive calls per function and per step, and `_cr` `sin`, `cos`, `atan2` and `sinh` timed on this host |
    | P7 | Do `{}`, `{:.3e}` and `{:.4}` match Rust's text? |

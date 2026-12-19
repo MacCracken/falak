@@ -35,9 +35,30 @@ nor a row fails the surface gate. `docs/guides/migration-2.0.md` (M9) is written
 
 ### Accuracy
 
-Values the port repairs (D4). The candidates are R1–R14 in the [port plan](../development/falak-port-plan.md) §3.3. **A
+Values the port repairs (D4). The candidates are the R rows of the [port plan](../development/falak-port-plan.md) §3.3. **A
 row is added here when probe P3 or P4 confirms its candidate**, with 1.1.0's value or formula, the accurate one and the
-measured difference. None is confirmed yet.
+measured difference. Each constant is the exact value of the expression named, rounded once to binary64
+(`scripts/oracle/constants.py`, which holds the sources and fails if a value moves).
+
+**A1–A12 are P3's and P8's (2026-12-19), proposed: they wait for the maintainer's word, and no module uses them yet.**
+
+| # | Where | 1.1.0 | 2.0.0 | Source | What it moves |
+|---|---|---|---|---|---|
+| A1 | `SECONDS_PER_SIDEREAL_DAY`, and `EARTH_ROTATION_RATE` with it | 86164.0905 s; 7.292115857915991e-5 rad/s | 86164.09053083288 s; 7.292115855306587e-5 rad/s | Aoki et al. 1982, as the IERS lists it | 14 mm a day at the equator. `gmst` already had the right ratio, so the two disagreed |
+| A2 | `STANDARD_REFRACTION` | −0.0098901995 | −34′ = −0.009890199094634533 | USNO; 1.1.0's own documentation | 4e-10 rad |
+| A3 | `WGS84_F`, `WGS84_E2` | computed in binary64, each 1 ulp low | the exact values rounded once: 0.003352810664747481, 0.006694379990141317 | WGS-84 | the last bit: under 1 nm |
+| A4 | `J2_EARTH` | 1.08263e-3 | 1.0826261738522225e-3 | EGM2008, WGS-84's gravity model | 3.5e-6 relative: up to 3 m a day at 7000 km |
+| A5 | `J3_EARTH` | −2.5326e-6, EGM96's value cut short | −2.5324105185677225e-6 | EGM2008; JPL's DE440 agrees | 7.5e-5 relative |
+| A6 | `MU_SUN` | 1.32712440018e20 | 1.3271244004127946e20 m³/s² | JPL DE440 | 1.8e-10 relative: 82 m a year along the Earth's orbit |
+| A7 | `SOLAR_PRESSURE_1AU` | 4.56e-6, which is 1367 W/m² | 1361 W/m² / c = 4.53980733564685e-6 N/m² | IAU 2015 Resolution B3 | **0.44 %** of every `srp_acceleration` |
+| A8 | σ in `stellar_luminosity` | 5.670374e-8 | 2π⁵k⁴/(15h³c²) = 5.6703744191844294e-8 | CODATA 2022, exact | 7.4e-8 relative |
+| A9 | M☉ and T☉ in `temperature_to_mass_kg` | 1.989e30 kg, 5778 K | GM☉/G = 1.9884098706980507e30 kg, 5772 K | IAU 2015 Resolution B3, CODATA | 0.14 % of the mass. tara 2.1.0 has the same two |
+| A10 | `mean_obliquity`, and through it `true_obliquity` and `equation_of_equinoxes` | IAU 2006 without its t⁴ and t⁵ | all six terms | ERFA `obl06`, USNO Circular 179 eq. 5.12 | 0.0005″ at 5 centuries, 0.01″ at 10 |
+| A11 | `lunar_position`: the rate of L′, and the Sun's-anomaly term | 481267.8813436 °/cy; 0.186 | 481267.88123421 °/cy; 0.185 | Meeus ch. 47, which 1.1.0 cites, as ERFA and S. Keys transcribe it | 0.4″ a century; 3.6″ |
+| A12 | `lunar_position`, distance | three terms: up to 1592 km off, where its documentation says ~1000 km | two more terms of the same table, −569.925 cos 2M′ and +246.158 cos(2D − 2M′): at most 945 km | Meeus ch. 47; measured against JPL DE441 | up to 816 km |
+
+`planetary_position` is not here: it is JPL's Table 1 to the digit. What changes is its documentation, which calls JPL's
+nominal errors the accuracy. They hold as rms errors, not as limits ([P8](../development/port-parity.md)).
 
 ## Consequences
 

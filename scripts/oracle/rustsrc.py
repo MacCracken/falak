@@ -452,6 +452,19 @@ def float_literals(file):
     return out
 
 
+@fact(_each_file)
+def signed_literals(file):
+    """{fn: [decimal text]}: the same literals in the same order, each with a minus when `-` or `-=` stands right before it. In a
+    polynomial or a table that is the coefficient's sign, whether Rust writes `a - 0.1 * t` or `a + -0.1 * t`."""
+    out = {}
+    for owner, body in _bodies(file):
+        lits = [("-" if k and body[k - 1][1] in ("-", "-=") else "") + decimal_text(t)
+                for k, (kind, t) in enumerate(body) if kind == "num" and is_float(t)]
+        if lits:
+            out[owner] = lits
+    return out
+
+
 MATH = ("sin", "cos", "sin_cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "atanh", "exp",
         "ln", "cbrt", "hypot", "powf", "powi", "sqrt", "abs", "floor", "ceil", "rem_euclid", "copysign", "signum", "to_radians",
         "to_degrees", "max", "min", "clamp", "total_cmp", "is_nan", "is_finite")
