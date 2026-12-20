@@ -29,21 +29,6 @@ fn _par_json_options(r: *FalakJson, v, out: *FalakBuf): i64 {
     return e | _falak_json_put_bool(out, c) | _falak_buf_cstr(out, "}");
 }
 
-# LambertMultiRev: a count, and two records within it.
-fn _par_json_multi_rev(r: *FalakJson, v, out: *FalakBuf): i64 {
-    var shape = "3v1\03v2\0";
-    var short: f64[6];
-    var long: f64[6];
-    v = _falak_json_struct(r, v, 3);
-    var n = _falak_json_int(r, _falak_json_field(r, v, 0, "revolutions"), 0, _FALAK_U32_MAX);
-    _falak_json_record(r, _falak_json_field(r, v, 1, "short_period"), &short, shape);
-    _falak_json_record(r, _falak_json_field(r, v, 2, "long_period"), &long, shape);
-    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "revolutions") | _falak_buf_int(out, n);
-    e = e | _falak_json_put_key(out, "short_period") | _falak_json_put_record(out, &short, shape);
-    e = e | _falak_json_put_key(out, "long_period") | _falak_json_put_record(out, &long, shape);
-    return e | _falak_buf_cstr(out, "}");
-}
-
 # A `Vec` of rows of `width` f64s, or for a width of 0 of u32s.
 fn _par_json_vec(r: *FalakJson, v, width, out: *FalakBuf): i64 {
     var b: FalakBuf;
@@ -66,7 +51,6 @@ fn _par_json_vec(r: *FalakJson, v, width, out: *FalakBuf): i64 {
 fn _par_json_type(r: *FalakJson, v, ty, n, out: *FalakBuf): i64 {
     if (_par_eq(ty, n, "Body") == 1) { return 1 | _par_json_body(r, v, out); }
     if (_par_eq(ty, n, "AdaptiveOptions") == 1) { return 1 | _par_json_options(r, v, out); }
-    if (_par_eq(ty, n, "LambertMultiRev") == 1) { return 1 | _par_json_multi_rev(r, v, out); }
     if (_par_eq(ty, n, "Vec<f64>") == 1) { return 1 | _par_json_vec(r, v, 1, out); }
     if (_par_eq(ty, n, "Vec<[f64;3]>") == 1) { return 1 | _par_json_vec(r, v, 3, out); }
     if (_par_eq(ty, n, "Vec<[f64;2]>") == 1) { return 1 | _par_json_vec(r, v, 2, out); }
@@ -189,6 +173,18 @@ fn _par_codec(ty, n, p, len, err: *FalakError, out: *FalakBuf): (i64, i64) {
         var both: FalakCombinedManeuver;
         e = falak_combined_maneuver_from_json(&both, p, len, err);
         if (e == FALAK_ERR_NONE) { e = falak_combined_maneuver_to_json(&both, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "LambertSolution") == 1) {
+        var ends: FalakLambertSolution;
+        e = falak_lambert_solution_from_json(&ends, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_lambert_solution_to_json(&ends, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "LambertMultiRev") == 1) {
+        var many: FalakLambertMultiRev;
+        e = falak_lambert_multi_rev_from_json(&many, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_lambert_multi_rev_to_json(&many, out); }
         return (1, e);
     }
     if (_par_eq(ty, n, "AtmosphereParams") == 1) {

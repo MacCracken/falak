@@ -227,5 +227,17 @@ fn _par_const(p, n, k): (i64, i64) {
     if (_par_eq(p, n, "ephemeris.rs::lunar_position") == 1 && k >= 0 && k < 25) {
         return (1, load64(&_FALAK_LUNAR + 8 * k));
     }
+    if (_par_eq(p, n, "transfer.rs::C2_SERIES") == 1 && k >= 0 && k < 10) {
+        return (1, load64(&_FALAK_C2_SERIES + 8 * k));
+    }
+    if (_par_eq(p, n, "transfer.rs::C3_SERIES") == 1 && k >= 0 && k < 10) {
+        return (1, load64(&_FALAK_C3_SERIES + 8 * k));
+    }
+    if (_par_eq(p, n, "transfer.rs::DC2_SERIES") == 1 && k >= 0 && k < 9) {
+        return (1, load64(&_FALAK_DC2_SERIES + 8 * k));
+    }
+    if (_par_eq(p, n, "transfer.rs::DC3_SERIES") == 1 && k >= 0 && k < 9) {
+        return (1, load64(&_FALAK_DC3_SERIES + 8 * k));
+    }
     return (0, 0);
 }

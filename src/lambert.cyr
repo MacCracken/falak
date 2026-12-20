@@ -1,0 +1,751 @@
+# lambert.cyr — Lambert's problem: the orbit from one position to another in a given time, with no whole turn or with
+# many.
+# spec: transfer.rs
+#
+# Positions are in metres from the centre, times in seconds and μ in m³/s². `prograde` is the sense of the motion and
+# not the length of the way: 1 for an orbit that turns counter-clockwise about +z, which goes the short way, under half
+# a turn, when r₁ × r₂ points up and the long way when it points down; 0 for the opposite. When the plane holds the z
+# axis, 1 goes the short way. Each function puts its result at `out` and returns FALAK_ERR_NONE; or, with `out` as it
+# was,
+#
+# - FALAK_ERR_NON_FINITE for a NaN or an infinity among its inputs; - FALAK_ERR_INVALID_PARAMETER for a time or a μ that
+# is not positive, a position at the centre or too far to square, two
+#   positions on one line through the centre, which have no plane, or a number of turns that is none;
+# - FALAK_ERR_CONVERGENCE for a time that no solution meets in f64s, as for a flight near the speed of light;
+# - FALAK_ERR_MATH when the velocities are past f64's range.
+#
+# With no whole turn the unknown is the universal variable z = ΔE², ΔE being the change of eccentric anomaly: positive
+# for an ellipse, 0 for a parabola and negative for a hyperbola (Bate, Mueller & White, chapter 5). With N turns, and
+# for a long flight without, it is the angle h = (ΔE − 2πN)/2 within the turn, or how far that is from the turn's end,
+# where 1.1.0's z ≈ (2πN)² has no digits left for it (ADR 007 rows A25 and A26).
+
+# The velocities at both ends of a transfer.
+struct FalakLambertSolution {
+    # Leaving r₁, in m/s.
+    v1: FalakVec3;
+    # Reaching r₂.
+    v2: FalakVec3;
+}
+
+# 1 when the two are equal component by component, as Rust's `==` has it.
+#must_use
+fn falak_lambert_solution_eq(a: *FalakLambertSolution, b: *FalakLambertSolution): i64 {
+    return _falak_same_f64s(a, b, 6);
+}
+
+# Appends the solution as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_lambert_solution_to_json(solution: *FalakLambertSolution, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, solution, "3v1\03v2\0");
+}
+
+# Reads the `n` bytes at `p` as the JSON of a solution into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_lambert_solution_from_json(out: *FalakLambertSolution, p, n, err: *FalakError): i64 {
+    return _falak_json_read_record(out, "3v1\03v2\0", p, n, err);
+}
+
+# The two transfers that make the same number of whole turns in the same time.
+struct FalakLambertMultiRev {
+    # How many.
+    revolutions;
+    # On the orbit with the smaller semi-major axis, and the shorter period.
+    short_period: FalakLambertSolution;
+    # ... and on the one with the larger.
+    long_period: FalakLambertSolution;
+}
+
+# One of the two solutions, the short period's for a `which` of 0.
+#must_use
+fn _falak_multi_rev_solution(m: *FalakLambertMultiRev, which): *FalakLambertSolution {
+    var at = m;
+    if (which == 0) { return at + offsetof(FalakLambertMultiRev, short_period); }
+    return at + offsetof(FalakLambertMultiRev, long_period);
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_lambert_multi_rev_eq(a: *FalakLambertMultiRev, b: *FalakLambertMultiRev): i64 {
+    if (a.revolutions != b.revolutions) { return 0; }
+    return _falak_same_f64s(_falak_multi_rev_solution(a, 0), _falak_multi_rev_solution(b, 0), 12);
+}
+
+# Appends the two as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_lambert_multi_rev_to_json(m: *FalakLambertMultiRev, out: *FalakBuf): i64 {
+    var before = out.len;
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "revolutions") | _falak_buf_int(out, m.revolutions);
+    e = e | _falak_json_put_key(out, "short_period");
+    e = e | falak_lambert_solution_to_json(_falak_multi_rev_solution(m, 0), out);
+    e = e | _falak_json_put_key(out, "long_period");
+    e = e | falak_lambert_solution_to_json(_falak_multi_rev_solution(m, 1), out) | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Reads the `n` bytes at `p` as the JSON of two solutions into `out`, as falak_lambert_solution_from_json does.
+fn falak_lambert_multi_rev_from_json(out: *FalakLambertMultiRev, p, n, err: *FalakError): i64 {
+    var r: FalakJson;
+    var read: FalakLambertMultiRev;
+    var v = _falak_json_struct(&r, _falak_json_open(&r, p, n, err), 3);
+    read.revolutions = _falak_json_int(&r, _falak_json_field(&r, v, 0, "revolutions"), 0, _FALAK_U32_MAX);
+    var short = _falak_multi_rev_solution(&read, 0);
+    var long = _falak_multi_rev_solution(&read, 1);
+    _falak_json_record(&r, _falak_json_field(&r, v, 1, "short_period"), short, "3v1\03v2\0");
+    _falak_json_record(&r, _falak_json_field(&r, v, 2, "long_period"), long, "3v1\03v2\0");
+    var e = _falak_json_close(&r);
+    if (e == FALAK_ERR_NONE) { memcpy(out, &read, sizeof(FalakLambertMultiRev)); }
+    return e;
+}
+
+# ── the geometry ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# What the time of flight depends on besides the unknown, for positions an angle θ apart the short way, and the
+# directions of the velocities.
+struct FalakLambertGeometry {
+    r1: f64;
+    r2: f64;
+    # 1 for a transfer under half a turn.
+    short_way;
+    # cos(θ/2), sin(θ/2) and 1 − cos(θ/2).
+    cos_half: f64;
+    sin_half: f64;
+    one_minus_cos_half: f64;
+    # (√r₁ − √r₂)² and 2√(r₁r₂).
+    radial: f64;
+    two_sqrt_r1r2: f64;
+    # Lambert's A, √(2r₁r₂)·cos(θ/2): negative the long way round.
+    a: f64;
+    # √(r₂/r₁) − 1 and √(r₁/r₂) − 1.
+    ratio1: f64;
+    ratio2: f64;
+    # The unit vectors along each radius, and across it from r₁ towards r₂.
+    along1: FalakVec3;
+    along2: FalakVec3;
+    across1: FalakVec3;
+    across2: FalakVec3;
+}
+
+# Fills what `g` has of the radii and of θ, told by its sine and cosine: each part without cancellation at any angle.
+fn _falak_lambert_shape(g: *FalakLambertGeometry, r1: f64, r2: f64, sin_theta: f64, cos_theta: f64, short_way): i64 {
+    var plus: f64 = 1.0 + cos_theta;
+    var minus: f64 = 1.0 - cos_theta;
+    if (cos_theta >= 0.0) {
+        minus = sin_theta * sin_theta / plus;
+    } else {
+        plus = sin_theta * sin_theta / minus;
+    }
+    var cos_half: f64 = f64_sqrt(0.5 * plus);
+    var root1: f64 = f64_sqrt(r1);
+    var root2: f64 = f64_sqrt(r2);
+    var t: f64 = (r1 - r2) / (root1 + root2);
+    var a: f64 = _FALAK_SQRT_2 * root1 * root2 * cos_half;
+    if (short_way == 0) { a = -a; }
+    g.r1 = r1;
+    g.r2 = r2;
+    g.short_way = short_way;
+    g.cos_half = cos_half;
+    g.sin_half = f64_sqrt(0.5 * minus);
+    g.one_minus_cos_half = 0.5 * minus / (1.0 + cos_half);
+    g.radial = t * t;
+    g.two_sqrt_r1r2 = 2.0 * root1 * root2;
+    g.a = a;
+    g.ratio1 = (r2 - r1) / (root1 * (root1 + root2));
+    g.ratio2 = (r1 - r2) / (root2 * (root1 + root2));
+    return 0;
+}
+
+# Makes `out` the vector product a × b.
+fn _falak_cross(out: *FalakVec3, a: *FalakVec3, b: *FalakVec3): i64 {
+    var x: f64 = a.y * b.z - a.z * b.y;
+    var y: f64 = a.z * b.x - a.x * b.z;
+    var z: f64 = a.x * b.y - a.y * b.x;
+    return _falak_vec3_set(out, x, y, z);
+}
+
+# Makes `g` the geometry of the transfer between two finite positions, or returns the code of why there is none.
+fn _falak_lambert_geometry(g: *FalakLambertGeometry, r1_vec: *FalakVec3, r2_vec: *FalakVec3, prograde,
+  err: *FalakError): i64 {
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var r1: f64 = f64_sqrt(r1_vec.x * r1_vec.x + r1_vec.y * r1_vec.y + r1_vec.z * r1_vec.z);
+    var r2: f64 = f64_sqrt(r2_vec.x * r2_vec.x + r2_vec.y * r2_vec.y + r2_vec.z * r2_vec.z);
+    if (r1 < 0.0000000001 || r2 < 0.0000000001) {
+        return _falak_fail(err, bad, "position vectors must be non-zero", 0, 0);
+    }
+    var both: f64 = r1 * r2;
+    if (_falak_is_finite(both) == 0) {
+        return _falak_fail(err, bad, "position vector magnitudes are too large to represent", 0, 0);
+    }
+    var n: FalakVec3;
+    _falak_cross(&n, r1_vec, r2_vec);
+    var area: f64 = f64_sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+    var dot: f64 = r1_vec.x * r2_vec.x + r1_vec.y * r2_vec.y + r1_vec.z * r2_vec.z;
+    var sin_theta: f64 = area / both;
+    if (sin_theta < _FALAK_LAMBERT_COLLINEAR_TOL) {
+        var line = "degenerate transfer geometry: positions are collinear (transfer angle 0° or 180°), "
+            + "so the transfer plane is undefined";
+        return _falak_fail(err, bad, line, 0, 0);
+    }
+    var up = n.z >= 0.0;
+    var wanted = prograde != 0;
+    _falak_lambert_shape(g, r1, r2, sin_theta, dot / both, up == wanted);
+    var at = g;
+    _falak_vec3_set(at + offsetof(FalakLambertGeometry, along1), r1_vec.x / r1, r1_vec.y / r1, r1_vec.z / r1);
+    _falak_vec3_set(at + offsetof(FalakLambertGeometry, along2), r2_vec.x / r2, r2_vec.y / r2, r2_vec.z / r2);
+    var t: FalakVec3;
+    var size: f64 = area * r1;
+    _falak_cross(&t, &n, r1_vec);
+    _falak_vec3_set(at + offsetof(FalakLambertGeometry, across1), t.x / size, t.y / size, t.z / size);
+    size = area * r2;
+    _falak_cross(&t, &n, r2_vec);
+    _falak_vec3_set(at + offsetof(FalakLambertGeometry, across2), t.x / size, t.y / size, t.z / size);
+    return FALAK_ERR_NONE;
+}
+
+# ── the time of flight by z ─────────────────────────────────────────────────────────────────────────────────────────
+
+# Stumpff's functions C(z) = (1 − cos √z)/z and S(z) = (√z − sin √z)/√z³ with their derivatives; and sin² and cos² of
+# √z/4, or for a negative z sinh² and cosh² of √−z/4.
+struct FalakStumpff { c2: f64; c3: f64; dc2: f64; dc3: f64; q_sin2: f64; q_cos2: f64; }
+
+# Makes `st` those of z: by their series for |z| < 1, where the closed forms cancel.
+fn _falak_stumpff(st: *FalakStumpff, z: f64): i64 {
+    var size: f64 = f64_abs(z);
+    var s: f64 = f64_sqrt(size);
+    var sq: f64 = 0.0;                                                  # lit: until one of the two below is at it
+    var cq: f64 = 0.0;                                                  # lit: ...
+    if (z >= 0.0) {
+        sq, cq = _falak_sin_cos(0.25 * s);
+    } else {
+        sq = _falak_sinh(0.25 * s);
+        cq = _falak_cosh(0.25 * s);
+    }
+    var q_sin2: f64 = sq * sq;
+    st.q_sin2 = q_sin2;
+    st.q_cos2 = cq * cq;
+    if (size < 1.0) {
+        var w: f64 = -z;
+        st.c2 = _falak_horner(&_FALAK_C2_SERIES, 10, w);
+        st.c3 = _falak_horner(&_FALAK_C3_SERIES, 10, w);
+        st.dc2 = _falak_horner(&_FALAK_DC2_SERIES, 9, w);
+        st.dc3 = _falak_horner(&_FALAK_DC3_SERIES, 9, w);
+        return 0;
+    }
+    # The sine and cosine, or the hyperbolic ones, of √|z|/2 and the sine of √|z|.
+    var sin_h: f64 = 2.0 * sq * cq;
+    var cos_h: f64 = 1.0 + 2.0 * q_sin2;
+    if (z > 0.0) { cos_h = 1.0 - 2.0 * q_sin2; }
+    var sin_s: f64 = 2.0 * sin_h * cos_h;
+    var c2: f64 = 2.0 * sin_h * sin_h / size;
+    var c3: f64 = (sin_s - s) / (size * s);
+    if (z > 0.0) { c3 = (s - sin_s) / (size * s); }
+    st.c2 = c2;
+    st.c3 = c3;
+    st.dc2 = (1.0 - z * c3 - 2.0 * c2) / (2.0 * z);
+    st.dc3 = (c2 - 3.0 * c3) / (2.0 * z);
+    return 0;
+}
+
+# 1 − k cos(√z/2) the short way and 1 + k cos(√z/2) the long way, k = cos(θ/2), times 2√(r₁r₂), and (√r₁ − √r₂)²: y(z)
+# of the universal variable, as a sum of positive terms but for a fast transfer the short way.
+#must_use
+fn _falak_lambert_y(g: *FalakLambertGeometry, z: f64, st: *FalakStumpff): f64 {
+    var k: f64 = 2.0 * g.cos_half;
+    var core: f64 = g.one_minus_cos_half;
+    if (g.short_way == 0) {
+        core = core + k * st.q_cos2;
+    } elif (z >= 0.0) {
+        core = core + k * st.q_sin2;
+    } else {
+        core = core - k * st.q_sin2;
+    }
+    return g.radial + g.two_sqrt_r1r2 * core;
+}
+
+# C(w) − S(w) at w = z/4, whose half-angle terms `st` has.
+#must_use
+fn _falak_c2_minus_c3(w: f64, st: *FalakStumpff): f64 {
+    var size: f64 = f64_abs(w);
+    if (size < 0.25) {
+        var c: f64 = _falak_horner(&_FALAK_C2_SERIES, 10, -w);
+        var s: f64 = _falak_horner(&_FALAK_C3_SERIES, 10, -w);
+        return c - s;
+    }
+    var h: f64 = f64_sqrt(size);
+    var gap: f64 = _falak_sinh_minus_x(h);
+    if (w > 0.0) { gap = _falak_x_minus_sin(h); }
+    return 2.0 * st.q_sin2 / size - gap / (size * h);
+}
+
+# (r₁ + r₂)S(z) ± √(r₁r₂)cos(θ/2)·(C(z/4) − S(z/4))/2, which √y/C^(3/2) makes the scaled time of flight. 1.1.0 adds x³S
+# and A√y; the long way A is negative, and for a fast transfer the two nearly cancel. Here that part is gone (ADR 007
+# row A25).
+#must_use
+fn _falak_tof_factor(g: *FalakLambertGeometry, z: f64, st: *FalakStumpff): f64 {
+    var rest: f64 = _falak_c2_minus_c3(0.25 * z, st);
+    var half: f64 = 0.25 * g.two_sqrt_r1r2 * g.cos_half * rest;
+    if (g.short_way == 0) { half = -half; }
+    return (g.r1 + g.r2) * st.c3 + half;
+}
+
+# √μ times the time of flight at z, and its derivative: (0, NaN) where no orbit has this z.
+#must_use
+fn _falak_lambert_scaled_tof(g: *FalakLambertGeometry, z: f64): (f64, f64) {
+    var st: FalakStumpff;
+    _falak_stumpff(&st, z);
+    var y: f64 = _falak_lambert_y(g, z, &st);
+    if (!(y > 0.0)) { return (0.0, F64_NAN); }
+    var c2: f64 = st.c2;
+    if (!(c2 > 0.0)) { return (F64_INFINITY, F64_NAN); }
+    var x: f64 = f64_sqrt(y / c2);
+    var sqrt_y: f64 = f64_sqrt(y);
+    var x3: f64 = x * x * x;
+    var factor: f64 = _falak_tof_factor(g, z, &st);
+    var f: f64 = x3 / y * factor;
+    var dy: f64 = 0.25 * g.a * f64_sqrt(c2);
+    var df: f64 = 1.5 * x * st.c3 * (dy * c2 - y * st.dc2) / (c2 * c2) + x3 * st.dc3 + 0.5 * g.a * dy / sqrt_y;
+    return (f, df);
+}
+
+# The z under which no transfer the short way has a time of flight: where y is 0.
+#must_use
+fn _falak_z_lower_bound(g: *FalakLambertGeometry): f64 {
+    var sinh2: f64 = (g.one_minus_cos_half + g.radial / g.two_sqrt_r1r2) / (2.0 * g.cos_half);
+    var q: f64 = _falak_asinh(f64_sqrt(sinh2));
+    return -16.0 * q * q;
+}
+
+# Puts the z whose scaled time of flight is `target` at `out`.
+fn _falak_lambert_solve_z(out, g: *FalakLambertGeometry, target: f64, err: *FalakError): i64 {
+    var f0, df0 = _falak_lambert_scaled_tof(g, 0.0);
+    if (f64_abs(f0 - target) <= _FALAK_LAMBERT_TOL * target) {                # a parabola, but for one step
+        var polished: f64 = (f0 - target) / df0;
+        polished = -polished;
+        if (_falak_is_finite(polished) == 0) { polished = 0.0; }
+        return _falak_give(out, polished, 0);
+    }
+    if (f0 < target) {                                                        # an ellipse
+        var mean: f64 = 0.5 * (g.r1 + g.r2);
+        var guess: f64 = target / mean * (target / mean) / mean;
+        var z: f64 = 0.5 * _FALAK_LAMBERT_Z_MAX;
+        if (guess > 0.0 && guess <= z) { z = guess; }
+        var f, df = _falak_lambert_scaled_tof(g, z);
+        return _falak_lambert_newton(out, g, target, 0.0, _FALAK_LAMBERT_Z_MAX, z, f, df, err);
+    }
+    var lo: f64 = -4.0;                                                       # a hyperbola
+    var hi: f64 = 0.0;
+    if (g.short_way == 1) {
+        lo = _falak_z_lower_bound(g);
+    } else {
+        var k = 0;
+        var found = 0;
+        while (k < _FALAK_LAMBERT_MAX_EXPANSIONS && found == 0) {
+            var f_lo, df_lo = _falak_lambert_scaled_tof(g, lo);
+            if (f_lo < target) {
+                found = 1;
+            } else {
+                hi = lo;
+                lo = lo * 4.0;
+                k = k + 1;
+            }
+        }
+        if (found == 0) {
+            var fast = "Lambert solver: time of flight too short to bracket the long-way hyperbolic solution";
+            return _falak_no_convergence(err, _FALAK_LAMBERT_MAX_EXPANSIONS, fast, 0, 0);
+        }
+    }
+    return _falak_lambert_newton(out, g, target, lo, hi, 0.0, f0, df0, err);
+}
+
+# Puts at `out` the z between `lo` and `hi` whose scaled time of flight, which rises with z, is `target`: Newton's
+# method held to the bracket, from z with its time f and slope df. One step follows the last, from a part in 10¹² to the
+# rounding.
+fn _falak_lambert_newton(out, g: *FalakLambertGeometry, target: f64, lo: f64, hi: f64, z: f64, f: f64, df: f64,
+  err: *FalakError): i64 {
+    var dx_old: f64 = hi - lo;
+    var dx: f64 = dx_old;
+    var k = 0;
+    while (k < _FALAK_LAMBERT_MAX_ITER) {
+        var diff: f64 = f - target;
+        var off: f64 = f64_abs(diff);
+        var step: f64 = diff / df;
+        var newton: f64 = z - step;
+        if (off <= _FALAK_LAMBERT_TOL * target) {
+            if (_falak_is_finite(newton) == 1 && newton >= lo && newton <= hi) { z = newton; }
+            return _falak_give(out, z, 0);
+        }
+        if (diff < 0.0) { lo = _falak_max(lo, z); } else { hi = _falak_min(hi, z); }
+        var edge: f64 = _falak_max(f64_abs(lo), f64_abs(hi));
+        if (hi - lo <= 4.0 * F64_EPSILON * edge) {
+            if (off <= _FALAK_LAMBERT_TOL_LOOSE * target) { return _falak_give(out, z, 0); }
+            var stalled = "Lambert solver stalled at z = {} with relative time-of-flight error {:.3e} "
+                + "(ill-conditioned geometry)";
+            return _falak_no_convergence(err, k, stalled, z, diff / target);
+        }
+        var inside = newton > lo && newton < hi;
+        var ok = df > 0.0 && _falak_is_finite(step) == 1 && inside == 1 && f64_abs(2.0 * step) <= f64_abs(dx_old);
+        dx_old = dx;
+        if (ok == 1 && f64_abs(step) > 4.0 * F64_EPSILON * f64_abs(z)) {
+            dx = step;
+            z = newton;
+        } elif (ok == 1 && off <= _FALAK_LAMBERT_TOL_LOOSE * target) {
+            return _falak_give(out, newton, 0);
+        } else {
+            dx = 0.5 * (hi - lo);
+            z = lo + dx;
+        }
+        f, df = _falak_lambert_scaled_tof(g, z);
+        k = k + 1;
+    }
+    var gave_up = "Lambert solver did not converge (z = {})";
+    return _falak_no_convergence(err, _FALAK_LAMBERT_MAX_ITER, gave_up, z, 0);
+}
+
+# ── the velocities ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Puts the velocities at `out` for y and `part`, 1 − cos(ΔE/2) the short way and 1 + cos(ΔE/2) the long way: along and
+# across each radius. With k = cos(θ/2) and c the other cosine, v₁ is √(2μ/y)(±k√(r₂/r₁) − c) along r₁ and
+# √(2μ/y)√(r₂/r₁)sin(θ/2) across it. Near half a turn a small k is in both r₂ − f·r₁ and g, which 1.1.0 divides; here it
+# is gone.
+fn _falak_lambert_velocities_at(out: *FalakLambertSolution, g: *FalakLambertGeometry, y: f64, part: f64, mu: f64,
+  err: *FalakError): i64 {
+    var lagrange: f64 = g.a * f64_sqrt(y / mu);
+    if (_falak_is_finite(lagrange) == 0 || f64_abs(lagrange) < F64_MIN_POSITIVE) {
+        var lost = "Lambert: degenerate Lagrange coefficient g = {} (y = {})";
+        return _falak_fail(err, FALAK_ERR_MATH, lost, lagrange, y);
+    }
+    var root: f64 = f64_sqrt(2.0 * mu / y);
+    var k: f64 = g.cos_half;
+    var rest: f64 = part - g.one_minus_cos_half;
+    var vr1: f64 = k * g.ratio1 + rest;
+    var vr2: f64 = -rest - k * g.ratio2;
+    var vt1: f64 = (1.0 + g.ratio1) * g.sin_half;
+    var vt2: f64 = (1.0 + g.ratio2) * g.sin_half;
+    if (g.short_way == 0) {
+        vr1 = -rest - k * g.ratio1;
+        vr2 = rest + k * g.ratio2;
+        vt1 = -vt1;
+        vt2 = -vt2;
+    }
+    var x: FalakLambertSolution;
+    var at = &x;
+    var u: f64 = vr1 * g.along1.x + vt1 * g.across1.x;
+    var v: f64 = vr1 * g.along1.y + vt1 * g.across1.y;
+    var w: f64 = vr1 * g.along1.z + vt1 * g.across1.z;
+    _falak_vec3_set(at, root * u, root * v, root * w);
+    u = vr2 * g.along2.x + vt2 * g.across2.x;
+    v = vr2 * g.along2.y + vt2 * g.across2.y;
+    w = vr2 * g.along2.z + vt2 * g.across2.z;
+    _falak_vec3_set(at + offsetof(FalakLambertSolution, v2), root * u, root * v, root * w);
+    var i = 0;
+    while (i < 6) {
+        var c: f64 = load64(at + 8 * i);
+        if (_falak_is_finite(c) == 0) {
+            return _falak_fail(err, FALAK_ERR_MATH, "Lambert: solution velocities are not finite", 0, 0);
+        }
+        i = i + 1;
+    }
+    memcpy(out, &x, sizeof(FalakLambertSolution));
+    return FALAK_ERR_NONE;
+}
+
+# Puts the velocities at `out` for z, whose scaled time of flight is `target`. y comes from the time, √y = F·C^(3/2)
+# over the factor above, which hardly depends on z; by z it is what is left of two larger terms when the transfer is
+# fast.
+fn _falak_lambert_velocities(out: *FalakLambertSolution, g: *FalakLambertGeometry, z: f64, target: f64, mu: f64,
+  err: *FalakError): i64 {
+    var st: FalakStumpff;
+    _falak_stumpff(&st, z);
+    var part: f64 = 2.0 * st.q_cos2;
+    if (g.short_way == 1) {
+        part = 2.0 * st.q_sin2;
+        if (z < 0.0) { part = -2.0 * st.q_sin2; }
+    }
+    var c2: f64 = st.c2;
+    var factor: f64 = _falak_tof_factor(g, z, &st);
+    var root_y: f64 = target * c2 * f64_sqrt(c2) / factor;
+    return _falak_lambert_velocities_at(out, g, root_y * root_y, part, mu, err);
+}
+
+# ── the time of flight by the angle within a turn ───────────────────────────────────────────────────────────────────
+# The change of eccentric anomaly is 2π·turns + 2h on the side +1, with h from 0 to π/2 or past it, and 2π·turns − 2h on
+# the side −1, where h counts back from the turn's end. Each solution is sought on the side where its h is small.
+
+# (y, 1 ∓ cos(ΔE/2)) at the angle h of a side, as _falak_lambert_velocities_at takes them.
+#must_use
+fn _falak_turn_shape(g: *FalakLambertGeometry, side, h: f64): (f64, f64) {
+    var near = side > 0;
+    var s, c = _falak_sin_cos(0.5 * h);
+    var q: f64 = c;
+    if (near == g.short_way) { q = s; }
+    var part: f64 = 2.0 * q * q;
+    var y: f64 = g.radial + g.two_sqrt_r1r2 * (g.one_minus_cos_half + g.cos_half * part);
+    return (y, part);
+}
+
+# √μ times the time of flight at the angle h of a side, with its first and second derivative. y is r₁ + r₂ ∓ B cos h,
+# and the time y^(3/2)·Φ/(2√2·sin³h) + B√y/√2 with Φ = 2π·turns ± (2h − sin 2h).
+#must_use
+fn _falak_turn_tof(g: *FalakLambertGeometry, turns: f64, side, h: f64): (f64, f64, f64) {
+    var s, c = _falak_sin_cos(h);
+    var b: f64 = g.two_sqrt_r1r2 * g.cos_half;
+    if (g.short_way == 0) { b = g.two_sqrt_r1r2 * -g.cos_half; }
+    var y, part = _falak_turn_shape(g, side, h);
+    var two: f64 = _falak_x_minus_sin(2.0 * h);
+    var sb: f64 = b;                                                    # y′ is sb·sin h
+    var phi: f64 = _FALAK_TAU * turns + two;
+    var dphi: f64 = 4.0 * s * s;
+    var d2phi: f64 = 8.0 * s * c;                                       # lit: ADR 007 row A26
+    if (side < 0) {
+        sb = -b;
+        phi = _FALAK_TAU * turns - two;
+        dphi = -4.0 * s * s;
+        d2phi = -8.0 * s * c;                                           # lit: ADR 007 row A26
+    }
+    var sqrt_y: f64 = f64_sqrt(y);
+    var s3: f64 = s * s * s;
+    var k: f64 = 1.0 / (2.0 * _FALAK_SQRT_2);
+    var f: f64 = k * y * sqrt_y * phi / s3 + b * sqrt_y / _FALAK_SQRT_2;
+    var e1: f64 = 1.5 * sb * phi / (s * s) + y * (dphi / s3 - 3.0 * phi * c / (s3 * s));
+    var df: f64 = k * sqrt_y * e1 + b * sb * s / (2.0 * _FALAK_SQRT_2 * sqrt_y);
+    var first: f64 = 1.5 * sb * (dphi / (s * s) - 2.0 * phi * c / s3);
+    var second: f64 = sb * s * (dphi / s3 - 3.0 * phi * c / (s3 * s));
+    var third: f64 = d2phi / s3 - 6.0 * dphi * c / (s3 * s);            # lit: ADR 007 row A26
+    third = third + 3.0 * phi / s3 + 12.0 * phi * c * c / (s3 * s * s);     # lit: ADR 007 row A26
+    var de1: f64 = first + second + y * third;
+    var bend: f64 = c / sqrt_y - 0.5 * sb * s * s / (y * sqrt_y);
+    var d2f: f64 = k * (0.5 * sb * s / sqrt_y * e1 + sqrt_y * de1) + b * sb / (2.0 * _FALAK_SQRT_2) * bend;
+    return (f, df, d2f);
+}
+
+# The least scaled time of flight with some number of whole turns: its side and angle, the time, and its second
+# derivative.
+struct FalakLeastTurn { side; h: f64; f: f64; d2: f64; }
+
+# Finds the least with `revolutions` whole turns, from the middle of the turn and on the side of it that it lies:
+# Newton's method on the slope, held to a bracket.
+fn _falak_lambert_min_turn(out: *FalakLeastTurn, g: *FalakLambertGeometry, revolutions, err: *FalakError): i64 {
+    var turns: f64 = f64_from(revolutions);
+    var side = 1;
+    var h: f64 = _FALAK_FRAC_PI_2;
+    var f, slope, d2 = _falak_turn_tof(g, turns, side, h);
+    if (!(slope >= 0.0)) {                                              # falling at the middle: the least is after it
+        side = -1;
+        turns = turns + 1.0;
+        f, slope, d2 = _falak_turn_tof(g, turns, side, h);
+    }
+    var lo: f64 = 0.0;
+    var hi: f64 = _FALAK_FRAC_PI_2;
+    var dx_old: f64 = hi - lo;
+    var dx: f64 = dx_old;
+    var k = 0;
+    while (k < _FALAK_LAMBERT_MAX_ITER) {
+        var step: f64 = slope / d2;
+        var done = slope == 0.0;
+        if (slope < 0.0) {
+            lo = h;
+        } elif (slope > 0.0) {
+            hi = h;
+        } elif (done == 0) {
+            var lost = "Lambert minimum time of flight: non-finite slope at h = {} (degenerate geometry)";
+            return _falak_no_convergence(err, k, lost, h, 0);
+        }
+        if (d2 > 0.0 && f64_abs(step) <= _FALAK_LAMBERT_MIN_Z_TOL * h) { done = 1; }
+        if (done == 1 || hi - lo <= 4.0 * F64_EPSILON * hi) {
+            out.side = side;
+            out.h = h;
+            out.f = f;
+            out.d2 = d2;
+            return FALAK_ERR_NONE;
+        }
+        var newton: f64 = h - step;
+        var inside = newton > lo && newton < hi;
+        var ok = d2 > 0.0 && _falak_is_finite(step) == 1 && inside == 1 && f64_abs(2.0 * step) <= f64_abs(dx_old);
+        dx_old = dx;
+        if (ok == 1) {
+            dx = step;
+            h = newton;
+        } else {
+            dx = 0.5 * (hi - lo);
+            h = lo + dx;
+        }
+        f, slope, d2 = _falak_turn_tof(g, turns, side, h);
+        k = k + 1;
+    }
+    var gave_up = "Lambert minimum time of flight did not converge (h = {})";
+    return _falak_no_convergence(err, _FALAK_LAMBERT_MAX_ITER, gave_up, h, 0);
+}
+
+# Puts at `out` the h between 0 and `hi` of a side whose scaled time of flight, which falls as h grows, is `target`: as
+# _falak_lambert_newton does, from `guess`, or the middle when that is outside.
+fn _falak_lambert_turn_branch(out, g: *FalakLambertGeometry, turns: f64, side, target: f64, hi: f64, guess: f64,
+  err: *FalakError): i64 {
+    var lo: f64 = 0.0;
+    var h: f64 = 0.5 * (lo + hi);
+    if (guess > lo && guess < hi) { h = guess; }
+    var dx_old: f64 = hi - lo;
+    var dx: f64 = dx_old;
+    var k = 0;
+    while (k < _FALAK_LAMBERT_MAX_ITER) {
+        var f, df, d2 = _falak_turn_tof(g, turns, side, h);
+        var diff: f64 = f - target;
+        var off: f64 = f64_abs(diff);
+        var step: f64 = diff / df;
+        var newton: f64 = h - step;
+        if (off <= _FALAK_LAMBERT_TOL * target) {
+            if (_falak_is_finite(newton) == 1 && newton >= lo && newton <= hi) { h = newton; }
+            return _falak_give(out, h, 0);
+        }
+        if (diff > 0.0) { lo = h; } else { hi = h; }
+        if (hi - lo <= 4.0 * F64_EPSILON * hi) {
+            if (off <= _FALAK_LAMBERT_MULTI_REV_TOL_LOOSE * target) { return _falak_give(out, h, 0); }
+            var stalled = "Lambert solver stalled at h = {} with relative time-of-flight error {:.3e} "
+                + "(ill-conditioned geometry)";
+            return _falak_no_convergence(err, k, stalled, h, diff / target);
+        }
+        var inside = newton > lo && newton < hi;
+        var ok = df < 0.0 && _falak_is_finite(step) == 1 && inside == 1 && f64_abs(2.0 * step) <= f64_abs(dx_old);
+        dx_old = dx;
+        if (ok == 1) {
+            dx = step;
+            h = newton;
+        } else {
+            dx = 0.5 * (hi - lo);
+            h = lo + dx;
+        }
+        k = k + 1;
+    }
+    var gave_up = "Lambert solver did not converge (h = {})";
+    return _falak_no_convergence(err, _FALAK_LAMBERT_MAX_ITER, gave_up, h, 0);
+}
+
+# ── the three functions ─────────────────────────────────────────────────────────────────────────────────────────────
+
+# Solves Lambert's problem with no whole turn: such a transfer exists, and only one, for every positive time `tof`. The
+# file's header says what `prograde` is and which codes there are.
+fn falak_lambert(out: *FalakLambertSolution, r1_vec: *FalakVec3, r2_vec: *FalakVec3, tof: f64, mu: f64, prograde,
+  err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_DEBUG, "falak::transfer::lambert");
+    defer { sakshi_span_exit_at(SK_DEBUG); }
+    #endif
+    var code = falak_require_finite_vec3(r1_vec, "lambert: r1_vec", err);
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite_vec3(r2_vec, "lambert: r2_vec", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(tof, "lambert: tof", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "lambert: mu", err); }
+    var g: FalakLambertGeometry;
+    if (code == FALAK_ERR_NONE) { code = _falak_lambert_geometry(&g, r1_vec, r2_vec, prograde, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var target: f64 = f64_sqrt(mu) * tof;
+    # Past the middle of the turn the angle from its end is the unknown: z runs into 4π² there, and has no digits for
+    # it.
+    var middle, slope, bend = _falak_turn_tof(&g, 1.0, -1, _FALAK_FRAC_PI_2);
+    if (target > middle) {
+        var h: f64 = 0.0;
+        code = _falak_lambert_turn_branch(&h, &g, 1.0, -1, target, _FALAK_FRAC_PI_2, 0.0, err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        var y, part = _falak_turn_shape(&g, -1, h);
+        return _falak_lambert_velocities_at(out, &g, y, part, mu, err);
+    }
+    var z: f64 = 0.0;
+    code = _falak_lambert_solve_z(&z, &g, target, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    return _falak_lambert_velocities(out, &g, z, target, mu, err);
+}
+
+# FALAK_ERR_NONE when `revolutions` is from 1 to what a u32 counts, or FALAK_ERR_INVALID_PARAMETER.
+fn _falak_require_revolutions(revolutions, what: cstring, err: *FalakError): i64 {
+    if (revolutions < 1) {
+        var none = "{s} must be at least 1; use `lambert` for zero-revolution transfers, "
+            + "which exist for every positive time of flight";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, none, what, 0);
+    }
+    if (revolutions > _FALAK_U32_MAX) {
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "{s} must fit a u32, got {i}", what, revolutions);
+    }
+    return FALAK_ERR_NONE;
+}
+
+# Solves Lambert's problem with `revolutions` whole turns, from 1. There are two such transfers, both ellipses, when
+# `tof` is more than falak_lambert_min_time_of_flight, and at it they are one, which is then in both fields. Under it
+# the code is FALAK_ERR_INVALID_PARAMETER, and the message says what the least is.
+fn falak_lambert_multi_rev(out: *FalakLambertMultiRev, r1_vec: *FalakVec3, r2_vec: *FalakVec3, tof: f64, mu: f64,
+  prograde, revolutions, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_DEBUG, "falak::transfer::lambert_multi_rev");
+    defer { sakshi_span_exit_at(SK_DEBUG); }
+    #endif
+    var code = falak_require_finite_vec3(r1_vec, "lambert_multi_rev: r1_vec", err);
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite_vec3(r2_vec, "lambert_multi_rev: r2_vec", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(tof, "lambert_multi_rev: tof", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "lambert_multi_rev: mu", err); }
+    if (code == FALAK_ERR_NONE) {
+        code = _falak_require_revolutions(revolutions, "lambert_multi_rev: revolutions", err);
+    }
+    var g: FalakLambertGeometry;
+    if (code == FALAK_ERR_NONE) { code = _falak_lambert_geometry(&g, r1_vec, r2_vec, prograde, err); }
+    var least: FalakLeastTurn;
+    if (code == FALAK_ERR_NONE) { code = _falak_lambert_min_turn(&least, &g, revolutions, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var root_mu: f64 = f64_sqrt(mu);
+    var target: f64 = root_mu * tof;
+    if (target < least.f * (1.0 - _FALAK_LAMBERT_TOL)) {
+        var under = "time of flight {} s is below the minimum {} s for a {i}-revolution transfer "
+            + "between these positions";
+        return _falak_fail4(err, FALAK_ERR_INVALID_PARAMETER, under, tof, least.f / root_mu, revolutions, 0);
+    }
+    # The solution before the least time, on the side +1, and the one after it, on the side −1.
+    var found: FalakLambertMultiRev;
+    var axes: f64[2];
+    var dh: f64 = f64_sqrt(2.0 * (target - least.f) / least.d2);        # the least time's parabola says where to start
+    var merged = target <= least.f * (1.0 + _FALAK_LAMBERT_TOL);
+    var turns: f64 = f64_from(revolutions);
+    var side = 1;
+    var i = 0;
+    while (i < 2) {
+        var at = side;
+        var h: f64 = least.h;
+        if (merged == 1) {
+            at = least.side;
+        } else {
+            if (least.side != side) { h = _FALAK_PI - least.h; }
+            code = _falak_lambert_turn_branch(&h, &g, turns, side, target, h, h - dh, err);
+            if (code != FALAK_ERR_NONE) { return code; }
+        }
+        var y, part = _falak_turn_shape(&g, at, h);
+        var s: f64 = _falak_sin(h);
+        axes[i] = y / (2.0 * s * s);
+        code = _falak_lambert_velocities_at(_falak_multi_rev_solution(&found, i), &g, y, part, mu, err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        side = -1;
+        turns = turns + 1.0;
+        i = i + 1;
+    }
+    var second = axes[0] > axes[1];                                     # the smaller semi-major axis goes first
+    out.revolutions = revolutions;
+    var size = sizeof(FalakLambertSolution);
+    memcpy(_falak_multi_rev_solution(out, 0), _falak_multi_rev_solution(&found, second), size);
+    memcpy(_falak_multi_rev_solution(out, 1), _falak_multi_rev_solution(&found, 1 - second), size);
+    return FALAK_ERR_NONE;
+}
+
+# Puts at `out` the least time (s) of a transfer with `revolutions` whole turns, from 1. Without one every time will do.
+fn falak_lambert_min_time_of_flight(out, r1_vec: *FalakVec3, r2_vec: *FalakVec3, mu: f64, prograde, revolutions,
+  err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_DEBUG, "falak::transfer::lambert_min_time_of_flight");
+    defer { sakshi_span_exit_at(SK_DEBUG); }
+    #endif
+    var code = falak_require_finite_vec3(r1_vec, "lambert_min_time_of_flight: r1_vec", err);
+    if (code == FALAK_ERR_NONE) {
+        code = falak_require_finite_vec3(r2_vec, "lambert_min_time_of_flight: r2_vec", err);
+    }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "lambert_min_time_of_flight: mu", err); }
+    if (code == FALAK_ERR_NONE) {
+        code = _falak_require_revolutions(revolutions, "lambert_min_time_of_flight: revolutions", err);
+    }
+    var g: FalakLambertGeometry;
+    if (code == FALAK_ERR_NONE) { code = _falak_lambert_geometry(&g, r1_vec, r2_vec, prograde, err); }
+    var least: FalakLeastTurn;
+    if (code == FALAK_ERR_NONE) { code = _falak_lambert_min_turn(&least, &g, revolutions, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    return _falak_give(out, least.f / f64_sqrt(mu), 0);
+}

@@ -662,9 +662,11 @@ def lambert_turn_branch(geom, turns, side, target, lo, hi, guess):
 
 
 def validate_revolutions(context, revolutions):
-    if revolutions == 0:
+    if revolutions < 1:
         raise invalid(f"{context} must be at least 1; use `lambert` for zero-revolution transfers, which exist for every positive time "
                       "of flight")
+    if revolutions >= 2 ** 32:
+        raise invalid(f"{context} must fit a u32, got {revolutions}")
 
 
 def lambert_multi_rev(r1_vec, r2_vec, tof, mu, prograde, revolutions):

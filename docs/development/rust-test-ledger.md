@@ -5,7 +5,7 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**247 of 403 tests, 27 of 42 benches, 0 of 5 examples accounted for**.
+**269 of 403 tests, 30 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
@@ -13,7 +13,7 @@
 | M2 | 52 of 52 | 9 of 9 |  |
 | M3 | 82 of 82 | 9 of 9 |  |
 | M4 | 73 of 73 | 5 of 5 |  |
-| M5 | 30 of 52 | 4 of 7 |  |
+| M5 | 52 of 52 | 7 of 7 |  |
 | M6 | 0 of 48 | 0 of 5 |  |
 | M7 | 0 of 59 | 0 of 7 |  |
 | M8 | 0 of 13 |  |  |
@@ -371,38 +371,38 @@
 | `src/transfer.rs` | `phasing_invalid` | M5 | `tests/transfer.tcyr:148` |
 | `src/transfer.rs` | `phasing_rejects_unphysical_orbit` | M5 | `tests/transfer.tcyr:148` |
 | `src/transfer.rs` | `lambert_recovers_known_orbit` | M7 | — |
-| `src/transfer.rs` | `lambert_circular_orbit` | M5 | — |
-| `src/transfer.rs` | `lambert_textbook_examples` | M5 | — |
-| `src/transfer.rs` | `lambert_near_hohmann` | M5 | — |
-| `src/transfer.rs` | `lambert_near_180_degrees_is_accurate` | M5 | — |
-| `src/transfer.rs` | `lambert_invalid_inputs` | M5 | — |
-| `src/transfer.rs` | `lambert_rejects_non_finite` | M5 | — |
-| `src/transfer.rs` | `lambert_retrograde` | M5 | — |
-| `src/transfer.rs` | `lambert_prograde_means_direction_of_motion` | M5 | — |
+| `src/transfer.rs` | `lambert_circular_orbit` | M5 | `tests/lambert.tcyr:136` |
+| `src/transfer.rs` | `lambert_textbook_examples` | M5 | `tests/lambert.tcyr:136` |
+| `src/transfer.rs` | `lambert_near_hohmann` | M5 | `tests/lambert.tcyr:136` |
+| `src/transfer.rs` | `lambert_near_180_degrees_is_accurate` | M5 | `tests/lambert.tcyr:137` |
+| `src/transfer.rs` | `lambert_invalid_inputs` | M5 | `tests/lambert.tcyr:199` |
+| `src/transfer.rs` | `lambert_rejects_non_finite` | M5 | `tests/lambert.tcyr:199` |
+| `src/transfer.rs` | `lambert_retrograde` | M5 | `tests/lambert.tcyr:137` |
+| `src/transfer.rs` | `lambert_prograde_means_direction_of_motion` | M5 | `tests/lambert.tcyr:138` |
 | `src/transfer.rs` | `combined_maneuver_pure_altitude` | M5 | `tests/transfer.tcyr:189` |
 | `src/transfer.rs` | `combined_maneuver_pure_plane_change` | M5 | `tests/transfer.tcyr:189` |
 | `src/transfer.rs` | `combined_maneuver_saves_over_separate` | M5 | `tests/transfer.tcyr:190` |
 | `src/transfer.rs` | `combined_maneuver_leo_to_geo_reference` | M5 | `tests/transfer.tcyr:190` |
 | `src/transfer.rs` | `combined_maneuver_savings_non_negative` | M5 | `tests/transfer.tcyr:191` |
 | `src/transfer.rs` | `combined_maneuver_invalid` | M5 | `tests/transfer.tcyr:191` |
-| `src/transfer.rs` | `lambert_hyperbolic_short_tof` | M5 | — |
-| `src/transfer.rs` | `lambert_180_degrees_rejected` | M5 | — |
-| `src/transfer.rs` | `lambert_zero_degrees_rejected` | M5 | — |
-| `src/transfer.rs` | `lambert_3d_inclined` | M5 | — |
-| `src/transfer.rs` | `lambert_tof_beyond_mean_period` | M5 | — |
-| `src/transfer.rs` | `lambert_short_way_hyperbolic` | M5 | — |
-| `src/transfer.rs` | `lambert_long_way_stays_zero_revolution` | M5 | — |
-| `src/transfer.rs` | `lambert_near_parabolic` | M5 | — |
-| `src/transfer.rs` | `lambert_small_transfer_angles` | M5 | — |
+| `src/transfer.rs` | `lambert_hyperbolic_short_tof` | M5 | `tests/lambert.tcyr:252` |
+| `src/transfer.rs` | `lambert_180_degrees_rejected` | M5 | `tests/lambert.tcyr:199` |
+| `src/transfer.rs` | `lambert_zero_degrees_rejected` | M5 | `tests/lambert.tcyr:200` |
+| `src/transfer.rs` | `lambert_3d_inclined` | M5 | `tests/lambert.tcyr:137` |
+| `src/transfer.rs` | `lambert_tof_beyond_mean_period` | M5 | `tests/lambert.tcyr:301` |
+| `src/transfer.rs` | `lambert_short_way_hyperbolic` | M5 | `tests/lambert.tcyr:252` |
+| `src/transfer.rs` | `lambert_long_way_stays_zero_revolution` | M5 | `tests/lambert.tcyr:301` |
+| `src/transfer.rs` | `lambert_near_parabolic` | M5 | `tests/lambert.tcyr:252` |
+| `src/transfer.rs` | `lambert_small_transfer_angles` | M5 | `tests/lambert.tcyr:302` |
 | `src/transfer.rs` | `lambert_multi_rev_der_example` | M7 | — |
 | `src/transfer.rs` | `lambert_multi_rev_reaches_target` | M7 | — |
-| `src/transfer.rs` | `lambert_min_tof_matches_brute_force_scan` | M5 | — |
-| `src/transfer.rs` | `lambert_multi_rev_circular_orbit` | M5 | — |
+| `src/transfer.rs` | `lambert_min_tof_matches_brute_force_scan` | M5 | `tests/lambert.tcyr:429` |
+| `src/transfer.rs` | `lambert_multi_rev_circular_orbit` | M5 | `tests/lambert.tcyr:456` |
 | `src/transfer.rs` | `lambert_multi_rev_at_and_below_min_tof` | M7 | — |
 | `src/transfer.rs` | `lambert_multi_rev_many_revolutions` | M7 | — |
-| `src/transfer.rs` | `lambert_multi_rev_tof_curve_is_unimodal` | M5 | — |
-| `src/transfer.rs` | `lambert_multi_rev_invalid_inputs` | M5 | — |
-| `src/transfer.rs` | `lambert_multi_rev_serde_roundtrip` | M5 | — |
+| `src/transfer.rs` | `lambert_multi_rev_tof_curve_is_unimodal` | M5 | `tests/lambert.tcyr:598` |
+| `src/transfer.rs` | `lambert_multi_rev_invalid_inputs` | M5 | `tests/lambert.tcyr:456` |
+| `src/transfer.rs` | `lambert_multi_rev_serde_roundtrip` | M5 | `tests/lambert.tcyr:457` |
 | `src/transfer.rs` | `combined_maneuver_per_burn_fields` | M5 | `tests/transfer.tcyr:192` |
 | `src/transfer.rs` | `combined_maneuver_optimal_leo_geo_reference` | M5 | `tests/transfer.tcyr:313` |
 | `src/transfer.rs` | `combined_maneuver_optimal_matches_brute_force` | M5 | `tests/transfer.tcyr:314` |
@@ -434,7 +434,7 @@
 | `benches/benchmarks.rs` | `hohmann(LEO→GEO)` | M5 | `tests/transfer.bcyr:54` |
 | `benches/benchmarks.rs` | `bi_elliptic` | M5 | `tests/transfer.bcyr:54` |
 | `benches/benchmarks.rs` | `plane_change` | M5 | `tests/transfer.bcyr:54` |
-| `benches/benchmarks.rs` | `lambert(90°)` | M5 | — |
+| `benches/benchmarks.rs` | `lambert(90°)` | M5 | `tests/lambert.bcyr:61` |
 | `benches/benchmarks.rs` | `perifocal_to_eci` | M3 | `tests/frame.bcyr:56` |
 | `benches/benchmarks.rs` | `ecef_to_geodetic` | M3 | `tests/frame.bcyr:56` |
 | `benches/benchmarks.rs` | `calendar_to_jd` | M3 | `tests/ephemeris.bcyr:57` |
@@ -450,7 +450,7 @@
 | `benches/benchmarks.rs` | `orbital_to_gravity_force` | M4 | `tests/forces.bcyr:61` |
 | `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.999;M=0.03)` | M2 | `tests/kepler.bcyr:64` |
 | `benches/benchmarks.rs` | `solve_kepler_hyperbolic(e=2;M=100)` | M2 | `tests/kepler.bcyr:64` |
-| `benches/benchmarks.rs` | `lambert(300d;heliocentric)` | M5 | — |
+| `benches/benchmarks.rs` | `lambert(300d;heliocentric)` | M5 | `tests/lambert.bcyr:61` |
 | `benches/benchmarks.rs` | `precess_j2000_to_date` | M3 | `tests/frame.bcyr:56` |
 | `benches/benchmarks.rs` | `nutation` | M3 | `tests/frame.bcyr:56` |
 | `benches/benchmarks.rs` | `rise_transit_set` | M3 | `tests/ephemeris.bcyr:57` |
@@ -461,7 +461,7 @@
 | `benches/benchmarks.rs` | `osculating_to_mean_brouwer` | M7 | — |
 | `benches/benchmarks.rs` | `mean_to_osculating` | M7 | — |
 | `benches/benchmarks.rs` | `propagate::encke_rectified(1d;dt=60;J2;1e-3)` | M7 | — |
-| `benches/benchmarks.rs` | `lambert_multi_rev(N=1;100deg)` | M5 | — |
+| `benches/benchmarks.rs` | `lambert_multi_rev(N=1;100deg)` | M5 | `tests/lambert.bcyr:61` |
 | `benches/benchmarks.rs` | `combined_maneuver_optimal(LEO->GEO;28.5deg)` | M5 | `tests/transfer.bcyr:54` |
 | `benches/benchmarks.rs` | `planetary_position(Mars)` | M3 | `tests/ephemeris.bcyr:57` |
 | `benches/benchmarks.rs` | `nbody_step_adaptive_with(2;extrapolated)` | M6 | — |

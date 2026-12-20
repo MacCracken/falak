@@ -127,6 +127,9 @@ FNS = [
     Fn("transfer::combined_maneuver", "falak_combined_maneuver", "ffff", "!fffffffff", "C", transfer.combined_maneuver),
     Fn("transfer::combined_maneuver_optimal", "falak_combined_maneuver_optimal", "ffff", "!fffffffff", "D", transfer.combined_maneuver_optimal),
     Fn("transfer::rotation_delta_v_derivs", "_falak_rotation_delta_v_derivs", "fff", "=fff", "C", transfer.rotation_delta_v_derivs),
+    Fn("transfer::lambert", "falak_lambert", "VVffi", "!ffffff", "D", lambda a, b, t, m, way: transfer.lambert(a, b, t, m, bool(way))),
+    Fn("transfer::lambert_multi_rev", "falak_lambert_multi_rev", "VVffii", "!i" + "f" * 12, "D", lambda a, b, t, m, way, n: transfer.lambert_multi_rev(a, b, t, m, bool(way), n)),
+    Fn("transfer::lambert_min_time_of_flight", "falak_lambert_min_time_of_flight", "VVfii", "!f", "D", lambda a, b, m, way, n: transfer.lambert_min_time_of_flight(a, b, m, bool(way), n)),
     Fn("bridge::stellar_mass_to_mu", "falak_stellar_mass_to_mu", "f", "f", "B", bridge.stellar_mass_to_mu),
     Fn("bridge::luminosity_to_habitable_zone_au", "falak_luminosity_to_habitable_zone_au", "f", "f", "B", bridge.luminosity_to_habitable_zone_au),
     Fn("bridge::orbital_to_gravity_force", "falak_orbital_to_gravity_force", "Vff", "f", "B", bridge.orbital_to_gravity_force),
@@ -397,7 +400,107 @@ EDGES |= {
     "transfer::combined_maneuver_optimal": COMBINED + [(6.671e6, b, d, MU_E) for b, d in ON_GRID],
     "transfer::rotation_delta_v_derivs": [(d, ab, a) for d in (0.0, 100.0, -100.0) for ab in (5.5e7, 0.0) for a in (0.0, -0.0, 1e-200, 1e-9, 0.5, PI / 2, PI)] + each_wild((100.0, 5.5e7, 0.5)),
 }
+
+
+def planar(r, deg):
+    return (r * math.cos(math.radians(deg)), r * math.sin(math.radians(deg)), 0.0)
+
+
+def far_apart(rng):
+    """Two positions as no mission has them: radii up to 1e8 times apart, or an angle down to the collinear limit."""
+    p = T.vec(rng, 1e3, 1e13)
+    k, angle = T.lg(rng, 1e-8, 1e8), rng.choice((rng.uniform(0.05, 3.09), T.lg(rng, 1.1e-8, 0.1), PI - T.lg(rng, 1.1e-8, 0.1)))
+    u = T.direction(rng)
+    d, m = sum(a * b for a, b in zip(p, u)) / sum(a * a for a in p), math.dist(p, (0, 0, 0))
+    w = [a - d * b for a, b in zip(u, p)]
+    s = math.dist(w, (0, 0, 0))
+    return (*p, *(k * (math.cos(angle) * a + math.sin(angle) * b * m / s) for a, b in zip(p, w)))
+
+
+# (r₁, r₂, time, μ, prograde) far past any mission's, one for each way that Lambert's problem is refused: found by a search of random f64s of every size.
+PAST = [(7.759461124768795e+85, 0.0, 0.0, -3.201609576987658e+84, 2.506869579082193e+79, 0.0, 2.9507925735824396e+16, 7.635132210973301e+224, 0),
+       (1.5910812165979517e+148, 0.0, 0.0, -6.214888272546587e+159, 3.682886512118682e+156, 0.0, 5.430577940220691e+112, 0.0017520840929594697, 0),
+       (1.3878617068713834e-08, 0.0, 0.0, 9.886726158561342e-12, 1.7122426881515614e-12, 0.0, 372502458.5707704, 2.684360880800131e-28, 1),
+       (1.8326283155930013e+125, 0.0, 0.0, 2.8443305311218715e+131, 1.981858942979834e+125, 0.0, 9.576852212265215e-92, 8.721658367085441e+250, 0),
+       (16579819939343.434, 0.0, 0.0, -3129.811143306043, 0.1749089440382748, 0.0, 5.402236361891389e-76, 1.3500243380125327e+186, 0),
+       (8.985185679583488e+87, 0.0, 0.0, 1.5974480445379523e+81, 8.777644208376487e+79, 0.0, 5.662497787453019e+268, 1.9096647234589615e-279, 1),
+       (4.600992244716757e+22, 0.0, 0.0, -15049669791424.941, 3515134630467.205, 0.0, 2.244025713727749e+286, 4.620332088918399e-295, 0),
+       (1.3427978615171596e+58, 0.0, 0.0, -2.6013305349787805e+61, 1.0619302682234374e+56, 0.0, 2.832058402776822e+289, 5.179267481775511e-266, 1),
+       (6.095485796429691e+139, 0.0, 0.0, 5.332160596506509e+137, 2.1775619923830745e+137, 0.0, 6.943480733479311e+294, 6.393081288118889e+174, 1),
+       (8.571535489111363e+19, 0.0, 0.0, 1.2521187299483048e+20, 3941557597128.257, 0.0, 3.09537490217309e+135, 3.076758100229566e+163, 1),
+       (3.966638144374978e+129, 0.0, 0.0, -1.147621189476874e+131, 1.1869766838398124e+131, 0.0, 6.125336633524225e+268, 3.436798485749182e-145, 1),
+       (5.665720912353361e+61, 0.0, 0.0, 4.024563150090106e+63, 1.0870413861001111e+64, 0.0, 8.345413598427724e-188, 7.591521639896967e+192, 1),
+       (1.1247659021205084e+65, 0.0, 0.0, 3.390767562847821e+60, 1.7332715397159622e+60, 0.0, 4.9672200181542074e+221, 9.315352022053306e-251, 0),
+       (2.4308275751139927e+41, 0.0, 0.0, -5.21285164362271e+29, 6.757209427040217e+29, 0.0, 3.917493215210881e+143, 3.0458219322204033e-274, 0),
+       (9.378779757268927e+88, 0.0, 0.0, -1.8362557180853081e+92, 5.249256190775572e+84, 0.0, 1.1786236833722764e+295, 2.1951308310765757e+31, 1),
+       (5.058927493043674e-08, 0.0, 0.0, 7.781517886153204e-08, 5.049539431541777e-08, 0.0, 8.823639021866618e-162, 7.643782325207761e+298, 1)]
+
+
+# Problems that land on a comparison to the last bit. Found by searches that ran the model with the comparison changed, until the answer was another.
+# The solver passes a z where y is 0; the time is that of z = -4, -16 or -64, which the long way's bracket tries; and velocities that are infinite, with no NaN among them.
+LANDS = [(1428517.125031941, 0.0, 0.0, 1428380.1012397115, 19785.42119729084, 0.0, 1.666105709857495e-08, 3.986004418e14, 1),
+         (8578858.254958017, 0.0, 0.0, 15977541.227516284, 288271.9140255692, 0.0, 3.7794525215357433e-35, 3.986004418e14, 1),
+         (3593046.728012972, 0.0, 0.0, 6877244.463274929, 68277.5938398417, 0.0, 3.1724739991702205e-21, 3.986004418e14, 1),
+         *((7e6, 0.0, 0.0, 0.0, 7e6, 0.0, t, 1.0, 0) for t in (18259586718.494583, 13203639497.717567, 5612199492.74482)),
+         *((7e6, 1e6, -2e6, -3e6, 8e6, 4e6, t, 1.0, 0) for t in (24711873572.41697, 17075484943.892216, 6836448193.240495)),
+         *((7e6, 1e6, -2e6, -3e6, 8e6, 4e6, t, 1.7e308, 1) for t in (1e-143, 1e-140))]
+# (the second position): from 7000 km on the x axis, three turns the long way, whose least time is in the very middle of the turn.
+MIDDLE = [(-172534334.8544027, 158043916.18593007, 0.0), (-37086341.819612004, 13185300.863684628, 0.0)]
+
+
+def lambert_edges():
+    """(for lambert, for lambert_multi_rev, for the least time): the published examples, the sides of every branch, refusals, and problems far past any mission's."""
+    rng = random.Random("lambert")
+    q1, q2, sun = (7e6, 0.0, 0.0), planar(7e6, 90.0), T.SUN
+    period = kepler.orbital_period(7e6, MU_E)
+    pairs = [(q1, planar(9e6, 100.0)), (q1, planar(7.5e6, 300.0)), ((7e6, 1e6, -2e6), (-3e6, 8e6, 4e6)), (q1, planar(7e6, 10.0)), (q1, (0.0, 5e6, 5e6)), (q1, planar(7e6, 179.9999)),
+             (q1, planar(7e6, 1e-5)), ((0.0, 0.0, 7e6), (9e6, 0.0, 1e6)), ((0.0, 7e6, 1e6), (0.0, -1e6, 8e6)), ((22592145.603, -1599915.239, -19783950.506), (1922067.697, 4054157.051, -8925727.465))]
+    single = [(5e6, 1e7, 2.1e6, -14.6e6, 2.5e6, 7e6, 3600.0, 3.986e14, 1), (15945.34e3, 0.0, 0.0, 12214.83899e3, 10249.46731e3, 0.0, 4560.0, 3.986e14, 1),
+              *((1e11, 0.0, 0.0, 0.0, 1.5e11, 0.0, d * 86400.0, sun, w) for d in (100.0, 279.0, 280.0, 300.0, 400.0, 1e5) for w in (0, 1))]
+    for a, b in pairs:
+        for w in (0, 1):
+            g = transfer.lambert_geometry(a, b, bool(w))
+            flat, middle = transfer.lambert_scaled_tof(g, 0.0)[0] / math.sqrt(MU_E), transfer.turn_tof(g, 1.0, -1, PI / 2)[0] / math.sqrt(MU_E)
+            times = [flat, *(flat * (1.0 + s * 10.0 ** -e) for e in (14, 13, 12, 11, 8, 4, 2) for s in (1, -1)), *about(middle), middle * 1.5, flat * 0.5, flat * 0.01, flat * 1e-6, flat * 1e-12, flat * 1e-30, period, 1e9]
+            single += [(*a, *b, t, MU_E, w) for t in times]
+    many, least = [], []
+    for a, b in pairs:
+        for w in (0, 1):
+            for n in (1, 2, 5, 1000, 4294967295):
+                t = transfer.lambert_min_time_of_flight(a, b, MU_E, bool(w), n)
+                least.append((*a, *b, MU_E, w, n))
+                many += [(*a, *b, t * k, MU_E, w, n) for k in (1.0, 1.0 - 1e-13, 1.0 + 1e-13, 0.999, 1.0 + 1e-9, 1.05, 3.0)]
+    for _ in range(150):
+        e, mu, w = far_apart(rng), rng.choice((MU_E, sun, T.lg(rng, 1e3, 1e22))), rng.randrange(2)
+        size = math.sqrt((0.5 * (math.dist(e[:3], (0, 0, 0)) + math.dist(e[3:], (0, 0, 0)))) ** 3 / mu)
+        single += [(*e, size * T.lg(rng, *span), mu, w) for span in ((1e-9, 0.05), (0.05, 30.0), (30.0, 1e8))]
+        n = int(T.lg(rng, 1.0, 4294967295.0))
+        try:
+            t = transfer.lambert_min_time_of_flight(e[:3], e[3:], mu, bool(w), n)
+        except FalakError:
+            continue
+        least.append((*e, mu, w, n))
+        many.append((*e, t * (1.0 + T.lg(rng, 1e-15, 1e6)), mu, w, n))
+    single += PAST + LANDS
+    for b in MIDDLE:
+        least.append((*q1, *b, MU_E, 0, 3))
+        many += [(*q1, *b, transfer.lambert_min_time_of_flight(q1, b, MU_E, False, 3) * k, MU_E, 0, 3) for k in (1.0, 1.0 + 1e-9, 1.01, 2.0)]
+    many += [(*a, n) for a in PAST for n in (1, 7, 4294967295)]
+    least += [(*a[:6], *a[7:], 3) for a in PAST]
+    none = [(0.0, 0.0, 0.0), (1e-11, 0.0, 0.0), (14e6, 0.0, 0.0), (-7e6, 0.0, 0.0), (7e6, 0.0, 0.0), (7e6, 0.069, 0.0), (7e6, 0.071, 0.0), (1e154, 1e154, 0.0), (1e200, 0.0, 1e200)]
+    wild1, wild2 = each_wild((*q1, *q2, 1500.0, MU_E)), each_wild((*q1, *q2, MU_E))
+    single += [(*a, *b, 1500.0, MU_E, w) for v in none for a, b in ((q1, v), (v, q1)) for w in (0, 1)] + [(*q1, *q2, t, MU_E, 1) for t in SIGNS] + [(*q1, *q2, 1500.0, m, 1) for m in (*SIGNS, 1e-300, 1e300)]
+    single += [(*a, 1) for a in wild1] + [(*q1, *q2, 1500.0, MU_E, w) for w in (2, -1)]
+    many += [(*q1, *v, 1e5, MU_E, 1, 1) for v in none] + [(*q1, *q2, 1e5, MU_E, 1, n) for n in (0, -1, 4294967296)] + [(*q1, *q2, t, MU_E, 1, 1) for t in SIGNS] + [(*q1, *q2, 1e5, m, 1, 1) for m in SIGNS] + [(*a, 1, 1) for a in wild1]
+    least += [(*q1, *v, MU_E, 0, 2) for v in none] + [(*q1, *q2, MU_E, 1, n) for n in (0, -1, 4294967296)] + [(*q1, *q2, m, 1, 1) for m in SIGNS] + [(*a, 1, 1) for a in wild2]
+    return single, many, least
+
+
+EDGES |= dict(zip(("transfer::lambert", "transfer::lambert_multi_rev", "transfer::lambert_min_time_of_flight"), lambert_edges()))
 SAMPLES = {c.name: c.sample for c in T.CASES}
+SAMPLES["transfer.lambert"] = lambda r: (lambda a: (*a[:8], int(a[8])))(T.lambert_args(r))
+SAMPLES["transfer.lambert_multi_rev"] = lambda r: (lambda a: (*a[:8], int(a[8]), a[9]))(T.multi_args(r))
+SAMPLES["transfer.lambert_min_time_of_flight"] = lambda r: (lambda a: (*a[:6], a[7], int(a[8]), a[9]))(T.multi_args(r))
 SAMPLES["transfer.rotation_delta_v_derivs"] = lambda r: (T.sgn(r) * T.lg(r, 1e-6, 1e4), T.lg(r, 1.0, 1e9), T.bend(r))
 SAMPLES["maneuver.ImpulsiveBurn.new"] = SAMPLES["maneuver.ImpulsiveBurn.magnitude"]
 SAMPLES |= {f"maneuver.ImpulsiveBurn.{n}": lambda r: (T.sgn(r) * T.lg(r, 1e-3, 1e5),) for n in ("prograde", "retrograde", "normal", "radial")}
@@ -524,4 +627,12 @@ def parity_fns(mark):
         else:
             lines.append(f"        return 1 + {'_par_got(105, ' if f.outs == 'i' else '_par_got_f('}{f.port}({', '.join(args)}));")
         lines.append("    }")
-    return "\n".join(lines + ["    return 0;", "}"]) + "\n"
+    return "\n".join([y for x in lines for y in wrapped(x)] + ["    return 0;", "}"]) + "\n"
+
+
+def wrapped(line):
+    """A line of code in pieces of at most 120 columns, broken after a comma and indented as `cyrius fmt` has it."""
+    if len(line) <= 120:
+        return [line]
+    cut = line.rindex(", ", 0, 119) + 1
+    return [line[:cut], " " * (len(line) - len(line.lstrip()) + 2) + line[cut + 1:]]

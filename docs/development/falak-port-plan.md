@@ -487,3 +487,4 @@ entry built up by milestone with a **Breaking** section.
   ([`port-parity.md`](port-parity.md), P8).
 - **2026-12-19, M4 is complete**, in two parts, with the move to cyrius 6.7.23 between them. It found one conflict that P4 had not, A29, which the maintainer
   accepted the same day.
+- **2026-12-19, M5 is complete**, in two parts, with no new conflict.

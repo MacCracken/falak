@@ -62,12 +62,12 @@ bash scripts/gates.sh                                  # all of the above that g
 
 | Module | Rows | Class | What it is |
 |---|---:|---|---|
-| `constants` | 1,238 | A | each constant of `src/constants.cyr` and coefficient of `src/nutation_data.cyr` and `src/ephemeris_data.cyr`, read back from the compiled files |
+| `constants` | 1,276 | A | each constant of `src/constants.cyr` and coefficient of `src/nutation_data.cyr`, `src/ephemeris_data.cyr` and `src/lambert_data.cyr`, read back from the compiled files |
 | `math` | 11,131 | A, B, C | each transcendental 1.1.0 calls, on its specials, the ends of its kernels' branches and falak's ranges; and Rust's float methods |
 | `text` | 2,946 | A | `{}`, `{:.4}` and `{:.3e}` of an f64. P7 prints more values on every target |
 | `error` | 648 | A | `FalakError`'s text by the spec's own attributes, the four checks of `error.rs`, and a message's placeholders |
-| `json` | 4,781 | A | what serde_json writes, and what it reads and refuses, for every kind of field and twenty-two whole types |
-| `orbit`, `kepler`, `frame`, `ephemeris`, `perturbation`, `cr3bp`, `maneuver`, `transfer`, `bridge` | 1,423, 7,855, 3,233, 5,087, 1,645, 2,061, 2,795, 1,949 and 2,415 | A to D | their functions on the truth gate's samples and every branch point, refusals with their text |
+| `json` | 4,893 | A | what serde_json writes, and what it reads and refuses, for every kind of field and twenty-three whole types |
+| `orbit`, `kepler`, `frame`, `ephemeris`, `perturbation`, `cr3bp`, `maneuver`, `transfer`, `bridge` | 1,423, 7,855, 3,233, 5,087, 1,645, 2,061, 2,795, 4,742 and 2,415 | A to D | their functions on the truth gate's samples and every branch point, refusals with their text |
 | `logging` | 548 | A | the level that each `FALAK_LOG` value and each default gives |
 
 `tests/parity.tcyr` replays every module that `tests/golden/modules.txt` lists, on the three targets, but `logging`, which

@@ -13,6 +13,7 @@ from model.num import FalakError
 
 from . import forces as F
 from . import motion as M
+from . import real as TR
 from . import sky as S
 from . import transfers as R
 
@@ -196,7 +197,7 @@ def lambert_model(x1, y1, z1, x2, y2, z2, tof, mu, prograde):
 def multi_args(r):
     while True:
         p, q = endpoints(r)
-        mu, way, n = r.choice((EARTH, SUN)), r.random() < 0.5, r.choice((1, 2, 3, 10, r.randrange(1, 60), int(lg(r, 60.0, 1e7))))
+        mu, way, n = r.choice((EARTH, SUN)), r.random() < 0.5, r.choice((1, 2, 3, 10, r.randrange(1, 60), int(lg(r, 60.0, 4294967295.0))))
         try:
             t = transfer.lambert_min_time_of_flight(p, q, mu, way, n)
         except FalakError:
@@ -204,25 +205,38 @@ def multi_args(r):
         return (*p, *q, t * (1.0 + lg(r, 1e-6, 3.0)), mu, way, n)
 
 
+def halve(a, b, high):
+    """The f64 between a and b where `high`, true at a and false at b, turns: by halving, with no solver of either version."""
+    while True:
+        m = 0.5 * (a + b)
+        if m in (a, b):
+            return m
+        a, b = (m, b) if high(m) else (a, m)
+
+
+def least_turn(g, n):
+    """(side, turns, h) of the least time of flight with n whole turns: where the slope of turn_tof, a case of its own, changes sign."""
+    side, turns = (1, float(n)) if transfer.turn_tof(g, float(n), 1, PI / 2)[1] >= 0.0 else (-1, n + 1.0)
+    return side, turns, halve(0.0, PI / 2, lambda h: transfer.turn_tof(g, turns, side, h)[1] < 0.0)
+
+
+def whole_z(turns, side, h):
+    """The universal variable (2π·turns ± 2h)² at the truth's precision: an f64 of it cannot tell the solutions apart from about 10⁷ turns on."""
+    return (TR.tau() * int(turns) + (2 if side > 0 else -2) * TR.Real(h)) ** 2
+
+
 def multi_start(x1, y1, z1, x2, y2, z2, tof, mu, prograde, n):
     """The z of each solution, in the order the model returns them."""
-    g = transfer.lambert_geometry((x1, y1, z1), (x2, y2, z2), prograde).with_revolutions(n)
+    g = transfer.lambert_geometry((x1, y1, z1), (x2, y2, z2), prograde)
     target = transfer.sqrt(mu) * tof
-    zm, fm, _ = v110.lambert_min_z(g, n)
-    if target <= fm * (1.0 + transfer.LAMBERT_TOL):
+    side, turns, least = least_turn(g, n)
+    if target <= transfer.turn_tof(g, turns, side, least)[0] * (1.0 + transfer.LAMBERT_TOL):
         raise FalakError("skip", "at the minimum")
-    lo, hi = v110.multi_rev_interval(n)
-
-    def root(a, b):
-        """The z between a, where the time is too long, and b, where it is too short, by halving: no solver of either version."""
-        while True:
-            m = 0.5 * (a + b)
-            if m in (a, b):
-                return m
-            a, b = (m, b) if v110.lambert_scaled_tof(g, m)[0] > target else (a, m)
-    a, b = root(lo, zm), root(hi, zm)
-    if not v110.lambert_semi_major_axis(g, a) <= v110.lambert_semi_major_axis(g, b):
-        a, b = b, a
+    found = []
+    for way, turns in ((1, float(n)), (-1, n + 1.0)):
+        h = halve(0.0, least if way == side else PI - least, lambda h: transfer.turn_tof(g, turns, way, h)[0] > target)
+        found.append((transfer.turn_shape(g, way, h)[0] / math.sin(h) ** 2, whole_z(turns, way, h)))
+    (_, a), (_, b) = sorted(found, key=lambda x: x[0])
     return g.short_way, a, b
 
 
@@ -237,8 +251,9 @@ def multi_model(x1, y1, z1, x2, y2, z2, tof, mu, prograde, n):
 
 
 def min_start(x1, y1, z1, x2, y2, z2, mu, prograde, n):
-    g = transfer.lambert_geometry((x1, y1, z1), (x2, y2, z2), prograde).with_revolutions(n)
-    return g.short_way, v110.lambert_min_z(g, n)[0]
+    g = transfer.lambert_geometry((x1, y1, z1), (x2, y2, z2), prograde)
+    side, turns, h = least_turn(g, n)
+    return g.short_way, whole_z(turns, side, h)
 
 
 def mean_args(r):
@@ -554,9 +569,9 @@ CASES = [
     Case("transfer.combined_maneuver_optimal", lambda r: (*far_radii(r), bend(r), mu_(r)), transfer.combined_maneuver_optimal,
          R.optimal, "rrrrrrraa", 10, R.optimal_start, exact_prepare=True),
     Case("transfer.lambert", lambert_args, lambert_model, lambda *v: R.lambert(*v[:8], *v[9]), "vvvvvv", 4, lambert_start),
-    Case("transfer.lambert_multi_rev", multi_args, multi_model, multi_truth, "v" * 12, 8, multi_start),
+    Case("transfer.lambert_multi_rev", multi_args, multi_model, multi_truth, "v" * 12, 8, multi_start, exact_prepare=True),
     Case("transfer.lambert_min_time_of_flight", lambda r: (lambda v: (*v[:6], *v[7:]))(multi_args(r)),
-         lambda *v: transfer.lambert_min_time_of_flight(v[:3], v[3:6], *v[6:]), lambda *v: R.lambert_minimum(*v[:7], *v[9]), "r", 8, min_start),
+         lambda *v: transfer.lambert_min_time_of_flight(v[:3], v[3:6], *v[6:]), lambda *v: R.lambert_minimum(*v[:7], *v[9]), "r", 8, min_start, exact_prepare=True),
     Case("transfer.turn_tof", lambda r: (*radii(r), r.choice((r.uniform(0.0, 1.0), lg(r, 1e-6, 0.1), 1.0 - lg(r, 1e-9, 0.1))), r.random() < 0.5,
                                          r.choice((1, 2, 10, int(lg(r, 10.0, 1e7)))), r.choice((1, -1)),
                                          r.choice((r.uniform(0.1, 1.57), lg(r, 1e-3, 0.1)))),

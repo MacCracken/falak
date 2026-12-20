@@ -352,6 +352,20 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
         var y0, y1, y2 = _falak_rotation_delta_v_derivs(x0, x1, x2);
         return 1 + _par_got_f(y0) + _par_got_f(y1) + _par_got_f(y2);
     }
+    if (_par_eq(p, n, "transfer::lambert") == 1) {
+        var code = falak_lambert(&out, in_at + 0, in_at + 24, x6, x7, load64(in_at + 64), err);
+        return 1 + _par_got_code(code, &out, "ffffff", err, text);
+    }
+    if (_par_eq(p, n, "transfer::lambert_multi_rev") == 1) {
+        var code = falak_lambert_multi_rev(&out, in_at + 0, in_at + 24, x6, x7, load64(in_at + 64),
+          load64(in_at + 72), err);
+        return 1 + _par_got_code(code, &out, "iffffffffffff", err, text);
+    }
+    if (_par_eq(p, n, "transfer::lambert_min_time_of_flight") == 1) {
+        var code = falak_lambert_min_time_of_flight(&out, in_at + 0, in_at + 24, x6, load64(in_at + 56),
+          load64(in_at + 64), err);
+        return 1 + _par_got_code(code, &out, "f", err, text);
+    }
     if (_par_eq(p, n, "bridge::stellar_mass_to_mu") == 1) {
         return 1 + _par_got_f(falak_stellar_mass_to_mu(x0));
     }

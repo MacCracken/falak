@@ -1,0 +1,77 @@
+# lambert.bcyr — the twins of 1.1.0's criterion benches of Lambert's problem, with their inputs. The Rust column is
+# docs/benchmarks-rust-v-cyrius.md's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+include "src/nutation_data.cyr"
+include "src/frame.cyr"
+include "src/transfer.cyr"
+include "src/lambert_data.cyr"
+include "src/lambert.cyr"
+
+const CALLS = 1024;       # calls a window
+const WINDOWS = 15;       # the least of these is the figure to read on a busy host
+const MU = 398600441800000.0;
+
+var out: f64[13];         # the largest result, two solutions and their turns
+var sink = 0;
+var r1: f64[3] = {7000000.0, 0.0, 0.0};
+var r2: f64[3] = {0.0, 7000000.0, 0.0};
+var sun1: f64[3] = {100000000000.0, 0.0, 0.0};
+var sun2: f64[3] = {0.0, 150000000000.0, 0.0};
+var far: f64[3];
+var quarter: f64 = 0.0;
+
+# One bench by number; 0 is the loop's floor.
+fn call(which): i64 {
+    if (which == 0) { return 0; }
+    if (which == 1) { return falak_lambert(&out, &r1, &r2, quarter, MU, 1, 0); }
+    if (which == 2) { return falak_lambert(&out, &sun1, &sun2, 25920000.0, FALAK_MU_SUN, 1, 0); }
+    return falak_lambert_multi_rev(&out, &r1, &far, 12837.94, MU, 1, 1, 0);
+}
+
+# Times WINDOWS windows of CALLS calls of bench `which`.
+fn measure(name, which) {
+    var b = bench_new(name);
+    var w = 0;
+    while (w < WINDOWS) {
+        var i = 0;
+        bench_batch_start(b);
+        while (i < CALLS) {
+            sink = sink + call(which) + load64(&out);
+            i = i + 1;
+        }
+        bench_batch_stop(b, CALLS);
+        w = w + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# rust benches/benchmarks.rs: lambert(90°), lambert(300d;heliocentric), lambert_multi_rev(N=1;100deg)
+fn main(): i64 {
+    alloc_init();
+    falak_orbital_period(&quarter, 7000000.0, MU, 0);
+    quarter = quarter / 4.0;
+    var s, c = _falak_sin_cos(_falak_to_radians(100.0));
+    _falak_vec3_set(&far, 9000000.0 * c, 9000000.0 * s, 0.0);
+    measure("lambert_floor", 0);
+    measure("lambert(90°)", 1);
+    measure("lambert(300d;heliocentric)", 2);
+    measure("lambert_multi_rev(N=1;100deg)", 3);
+    if (sink == 1) { println("sink"); }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

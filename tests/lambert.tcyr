@@ -1,0 +1,635 @@
+# lambert.tcyr — 1.1.0's tests of Lambert's problem in transfer.rs: published examples, and every solution flown by an
+# integration that knows nothing of the solver. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+include "src/nutation_data.cyr"
+include "src/frame.cyr"
+include "src/transfer.cyr"
+include "src/lambert_data.cyr"
+include "src/lambert.cyr"
+
+const MU_EARTH = 398600441800000.0;
+const MU_SUN = 132712440018000000000.0;      # 1.1.0's, for the figures its tests were made with
+const R_LEO = 6671000.0;
+const R_GEO = 42164000.0;
+
+# Asserts that `got` is within `tol` of `want`.
+fn near(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(got - want) < tol, what);
+}
+
+# Asserts that each component of `v` is within `tol` of (x, y, z).
+fn at(v: *FalakVec3, x: f64, y: f64, z: f64, tol: f64, what: cstring): i64 {
+    var far: f64 = _falak_max(f64_abs(v.x - x), f64_abs(v.y - y));
+    far = _falak_max(far, f64_abs(v.z - z));
+    return assert(far < tol, what);
+}
+
+# The length of a vector.
+#must_use
+fn length(v: *FalakVec3): f64 {
+    return f64_sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+}
+
+# The distance between two points.
+#must_use
+fn apart(a: *FalakVec3, b: *FalakVec3): f64 {
+    var d: FalakVec3;
+    _falak_vec3_set(&d, a.x - b.x, a.y - b.y, a.z - b.z);
+    return length(&d);
+}
+
+# Makes `out` the place at this radius and angle (degrees) in the xy plane.
+fn planar(out: *FalakVec3, r: f64, degrees: f64): i64 {
+    var s, c = _falak_sin_cos(_falak_to_radians(degrees));
+    return _falak_vec3_set(out, r * c, r * s, 0.0);
+}
+
+# The two velocities of a solution.
+#must_use
+fn leaving(s: *FalakLambertSolution): *FalakVec3 {
+    return s;
+}
+
+# ... and the second.
+#must_use
+fn reaching(s: *FalakLambertSolution): *FalakVec3 {
+    var p = s;
+    return p + offsetof(FalakLambertSolution, v2);
+}
+
+# The derivative of a place and velocity, six f64s, about a centre at the origin.
+fn rate(out, s, mu: f64): i64 {
+    var x: f64 = load64(s);
+    var y: f64 = load64(s + 8);
+    var z: f64 = load64(s + 16);
+    var r2: f64 = x * x + y * y + z * z;
+    var k: f64 = -mu / (r2 * f64_sqrt(r2));
+    memcpy(out, s + 24, 24);
+    return _falak_vec3_set(out + 24, k * x, k * y, k * z);
+}
+
+# out = s + h·k, six f64s.
+fn step(out, s, h: f64, k): i64 {
+    var i = 0;
+    while (i < 6) {
+        var a: f64 = load64(s + 8 * i);
+        var b: f64 = load64(k + 8 * i);
+        a = a + h * b;
+        store64(out + 8 * i, load64(&a));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Flies from r1 with velocity v1 for `tof` seconds by Runge and Kutta's method in `steps` steps: how far from r2 it
+# ends.
+#must_use
+fn miss(r1: *FalakVec3, r2: *FalakVec3, v1: *FalakVec3, tof: f64, mu: f64, steps): f64 {
+    var s: f64[6];
+    var p: f64[6];
+    var k1: f64[6];
+    var k2: f64[6];
+    var k3: f64[6];
+    var k4: f64[6];
+    memcpy(&s, r1, 24);
+    memcpy(&s + 24, v1, 24);
+    var h: f64 = tof / f64_from(steps);
+    var half: f64 = 0.5 * h;
+    var n = 0;
+    while (n < steps) {
+        rate(&k1, &s, mu);
+        step(&p, &s, half, &k1);
+        rate(&k2, &p, mu);
+        step(&p, &s, half, &k2);
+        rate(&k3, &p, mu);
+        step(&p, &s, h, &k3);
+        rate(&k4, &p, mu);
+        var i = 0;
+        while (i < 6) {
+            s[i] = s[i] + h / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
+            i = i + 1;
+        }
+        n = n + 1;
+    }
+    return apart(&s, r2);
+}
+
+# Solves a transfer that has a solution, and gives how far from r2 its integration ends.
+#must_use
+fn flown(out: *FalakLambertSolution, r1: *FalakVec3, r2: *FalakVec3, tof: f64, mu: f64, prograde): f64 {
+    assert_eq(falak_lambert(out, r1, r2, tof, mu, prograde, 0), FALAK_ERR_NONE, "a transfer");
+    return miss(r1, r2, leaving(out), tof, mu, 20000);
+}
+
+# rust src/transfer.rs: lambert_circular_orbit, lambert_textbook_examples, lambert_near_hohmann
+# rust src/transfer.rs: lambert_near_180_degrees_is_accurate, lambert_retrograde, lambert_3d_inclined
+# rust src/transfer.rs: lambert_prograde_means_direction_of_motion
+fn examples() {
+    test_group("published examples and known orbits");
+    var s: FalakLambertSolution;
+    var r1: FalakVec3;
+    var r2: FalakVec3;
+    var period: f64 = 0.0;
+    falak_orbital_period(&period, 7000000.0, MU_EARTH, 0);
+    var v: f64 = f64_sqrt(MU_EARTH / 7000000.0);
+    _falak_vec3_set(&r1, 7000000.0, 0.0, 0.0);
+    _falak_vec3_set(&r2, 0.0, 7000000.0, 0.0);
+    falak_lambert(&s, &r1, &r2, period / 4.0, MU_EARTH, 1, 0);
+    at(leaving(&s), 0.0, v, 0.0, 0.000000001, "a quarter of a circle in a quarter of its period");
+    falak_lambert(&s, &r1, &r2, period * 0.75, MU_EARTH, 0, 0);
+    at(leaving(&s), 0.0, -v, 0.0, 0.000000001, "the other three, the other way round");
+    at(reaching(&s), v, 0.0, 0.0, 0.000000001, "... at the end");
+
+    # Curtis, Orbital Mechanics for Engineering Students, example 5.2.
+    _falak_vec3_set(&r1, 5000000.0, 10000000.0, 2100000.0);
+    _falak_vec3_set(&r2, -14600000.0, 2500000.0, 7000000.0);
+    falak_lambert(&s, &r1, &r2, 3600.0, 398600000000000.0, 1, 0);
+    at(leaving(&s), -5992.5, 1925.4, 3245.6, 0.1, "Curtis 5.2, leaving");
+    at(reaching(&s), -3312.5, -4196.6, -385.29, 0.1, "... reaching");
+    # Vallado, Fundamentals of Astrodynamics and Applications, example 7-5.
+    _falak_vec3_set(&r1, 15945340.0, 0.0, 0.0);
+    _falak_vec3_set(&r2, 12214838.99, 10249467.31, 0.0);
+    falak_lambert(&s, &r1, &r2, 4560.0, 398600000000000.0, 1, 0);
+    at(leaving(&s), 2058.913, 2915.965, 0.0, 0.01, "Vallado 7-5, leaving");
+    at(reaching(&s), -3451.565, 910.315, 0.0, 0.01, "... reaching");
+
+    var h: FalakHohmannTransfer;
+    falak_hohmann(&h, R_LEO, R_GEO, MU_EARTH, 0);
+    planar(&r1, R_LEO, 0.0);
+    planar(&r2, R_GEO, 179.0);
+    falak_lambert(&s, &r1, &r2, h.time_of_flight, MU_EARTH, 1, 0);
+    var gain: f64 = length(leaving(&s));
+    gain = gain - f64_sqrt(MU_EARTH / R_LEO);
+    near(gain, h.delta_v1, 1.0, "a degree short of half a turn it is nearly Hohmann's");
+    # A millionth of a radian short, where 1.0 missed by 38 km.
+    var sine, cosine = _falak_sin_cos(_FALAK_PI - 0.000001);
+    _falak_vec3_set(&r2, R_GEO * cosine, R_GEO * sine, 0.0);
+    assert(flown(&s, &r1, &r2, h.time_of_flight, MU_EARTH, 1) < 0.001, "a millionth short, it arrives");
+    near(length(leaving(&s)), 10157.661, 0.001, "... at Hohmann's speed");
+
+    planar(&r1, 7000000.0, 0.0);
+    planar(&r2, 7000000.0, 90.0);
+    falak_lambert(&s, &r1, &r2, 1500.0, MU_EARTH, 1, 0);
+    assert(s.v1.y > 0.0, "prograde turns counter-clockwise: the short way to the left");
+    falak_lambert(&s, &r1, &r2, 4500.0, MU_EARTH, 0, 0);
+    assert(s.v1.y < 0.0, "... and retrograde the long way");
+    planar(&r2, 7000000.0, -90.0);
+    assert(flown(&s, &r1, &r2, 4500.0, MU_EARTH, 1) < 0.001, "to the right, prograde is the long way");
+    assert(s.v1.y > 0.0, "... counter-clockwise still");
+    assert(flown(&s, &r1, &r2, 1500.0, MU_EARTH, 0) < 0.001, "... and retrograde the short one");
+    assert(s.v1.y < 0.0, "... clockwise");
+    _falak_vec3_set(&r2, 0.0, 5000000.0, 5000000.0);
+    assert(flown(&s, &r1, &r2, 2000.0, MU_EARTH, 1) < 0.001, "out of the plane");
+    assert(f64_abs(s.v1.z) > 100.0, "... it goes up");
+    return 0;
+}
+
+# rust src/transfer.rs: lambert_invalid_inputs, lambert_rejects_non_finite, lambert_180_degrees_rejected
+# rust src/transfer.rs: lambert_zero_degrees_rejected
+fn refusals() {
+    test_group("what has no transfer");
+    var s: FalakLambertSolution;
+    var r1: FalakVec3;
+    var r2: FalakVec3;
+    var w: FalakVec3;
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var none = FALAK_ERR_NON_FINITE;
+    s.v1.x = 7.0;
+    planar(&r1, 7000000.0, 0.0);
+    planar(&r2, 7000000.0, 90.0);
+    assert_eq(falak_lambert(&s, &r1, &r2, -1.0, MU_EARTH, 1, 0), bad, "a negative time");
+    assert_eq(falak_lambert(&s, &r1, &r2, 1000.0, -1.0, 1, 0), bad, "a negative mu");
+    _falak_vec3_set(&w, 0.0, 0.0, 0.0);
+    assert_eq(falak_lambert(&s, &w, &r2, 1000.0, MU_EARTH, 1, 0), bad, "from the centre");
+    _falak_vec3_set(&w, -7000000.0, 0.0, 0.0);
+    assert_eq(falak_lambert(&s, &r1, &w, 3000.0, MU_EARTH, 1, 0), bad, "half a turn, which has no plane");
+    _falak_vec3_set(&w, 14000000.0, 0.0, 0.0);
+    assert_eq(falak_lambert(&s, &r1, &w, 3000.0, MU_EARTH, 1, 0), bad, "no turn");
+    assert_eq(falak_lambert(&s, &r1, &w, 3000.0, MU_EARTH, 0, 0), bad, "... either way");
+    assert_eq(falak_lambert(&s, &r1, &r1, 3000.0, MU_EARTH, 1, 0), bad, "... nor to the same place");
+    _falak_vec3_set(&w, F64_NAN, 0.0, 0.0);
+    assert_eq(falak_lambert(&s, &w, &r2, 1000.0, MU_EARTH, 1, 0), none, "from a NaN");
+    _falak_vec3_set(&w, 0.0, F64_INFINITY, 0.0);
+    assert_eq(falak_lambert(&s, &r1, &w, 1000.0, MU_EARTH, 1, 0), none, "to an infinity");
+    assert_eq(falak_lambert(&s, &r1, &r2, F64_NAN, MU_EARTH, 1, 0), none, "in a NaN");
+    assert_eq(falak_lambert(&s, &r1, &r2, F64_INFINITY, MU_EARTH, 1, 0), none, "... or for ever");
+    assert_eq(falak_lambert(&s, &r1, &r2, 1000.0, F64_NAN, 1, 0), none, "about a NaN");
+    return assert(s.v1.x == 7.0, "... each with the output as it was");
+}
+
+# Euler's time of flight on the parabola the short way: ((r₁ + r₂ + c)^1.5 − (r₁ + r₂ − c)^1.5)/(6√μ), c being the
+# chord.
+#must_use
+fn parabolic(r1: *FalakVec3, r2: *FalakVec3, mu: f64): f64 {
+    var chord: f64 = apart(r1, r2);
+    var both: f64 = length(r1);
+    both = both + length(r2);
+    var long: f64 = _falak_powf(both + chord, 1.5);
+    var short: f64 = _falak_powf(both - chord, 1.5);
+    return (long - short) / (6.0 * f64_sqrt(mu));
+}
+
+# The energy of a solution where it leaves r1.
+#must_use
+fn energy(s: *FalakLambertSolution, r1: *FalakVec3, mu: f64): f64 {
+    var v: f64 = length(leaving(s));
+    var r: f64 = length(r1);
+    return 0.5 * v * v - mu / r;
+}
+
+# rust src/transfer.rs: lambert_hyperbolic_short_tof, lambert_short_way_hyperbolic, lambert_near_parabolic
+fn fast() {
+    test_group("hyperbolas and parabolas");
+    var s: FalakLambertSolution;
+    var r1: FalakVec3;
+    var r2: FalakVec3;
+    planar(&r1, 7000000.0, 0.0);
+    planar(&r2, 7000000.0, 90.0);
+    assert(flown(&s, &r1, &r2, 500.0, MU_EARTH, 1) < 0.001, "a quarter turn in 500 s");
+    assert(energy(&s, &r1, MU_EARTH) > 0.0, "... is a hyperbola");
+    planar(&r2, 7000000.0, 30.0);
+    falak_lambert(&s, &r1, &r2, 169.29, MU_EARTH, 1, 0);
+    at(leaving(&s), -4839.328757, 20798.463444, 0.0, 0.001, "30° in 169 s");
+    var off = 0;
+    var bound = 0;
+    var k = 1;
+    while (k < 18) {
+        var which = 1;
+        while (which <= 2) {
+            planar(&r2, 7000000.0 * f64_from(which), 10.0 * f64_from(k));
+            var t: f64 = 0.5 * parabolic(&r1, &r2, MU_EARTH);
+            if (!(flown(&s, &r1, &r2, t, MU_EARTH, 1) < 0.001)) { off = off + 1; }
+            if (!(energy(&s, &r1, MU_EARTH) > 0.0)) { bound = bound + 1; }
+            which = which + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(off, 0, "34 in half the parabola's time arrive");
+    assert_eq(bound, 0, "... each on a hyperbola");
+
+    planar(&r2, 14000000.0, 90.0);
+    falak_lambert(&s, &r1, &r2, 1749.16846, MU_EARTH, 1, 0);
+    at(leaving(&s), -0.004003, 10671.734908, 0.0, 0.001, "beside the parabola, at the speed that escapes");
+    var flat: f64 = parabolic(&r1, &r2, MU_EARTH);
+    var delta: f64 = 0.01;
+    off = 0;
+    k = 0;
+    while (k < 6) {
+        assert(flown(&s, &r1, &r2, flat * (1.0 + delta), MU_EARTH, 1) < 0.001, "a little slower");
+        if (k < 2 && !(energy(&s, &r1, MU_EARTH) < 0.0)) { off = off + 1; }
+        assert(flown(&s, &r1, &r2, flat * (1.0 - delta), MU_EARTH, 1) < 0.001, "... and faster");
+        if (k < 2 && !(energy(&s, &r1, MU_EARTH) > 0.0)) { off = off + 1; }
+        delta = delta * 0.01;
+        if (k == 4) { delta = 0.0; }
+        k = k + 1;
+    }
+    return assert_eq(off, 0, "an ellipse on one side of it and a hyperbola on the other");
+}
+
+# rust src/transfer.rs: lambert_tof_beyond_mean_period, lambert_long_way_stays_zero_revolution
+# rust src/transfer.rs: lambert_small_transfer_angles
+fn slow() {
+    test_group("long flights and small angles");
+    var s: FalakLambertSolution;
+    var r1: FalakVec3;
+    var r2: FalakVec3;
+    _falak_vec3_set(&r1, 100000000000.0, 0.0, 0.0);
+    _falak_vec3_set(&r2, 0.0, 150000000000.0, 0.0);
+    assert(flown(&s, &r1, &r2, 279.0 * 86400.0, MU_SUN, 1) < 0.1, "round the Sun in 279 days");
+    near(length(leaving(&s)), 41706.0316, 0.001, "... its speed");
+    assert(flown(&s, &r1, &r2, 280.0 * 86400.0, MU_SUN, 1) < 0.1, "in 280, the mean orbit's period");
+    near(length(leaving(&s)), 41725.4757, 0.001, "... its speed");
+    assert(flown(&s, &r1, &r2, 300.0 * 86400.0, MU_SUN, 1) < 0.1, "in 300");
+    near(length(leaving(&s)), 42097.4894, 0.001, "... its speed");
+    assert(flown(&s, &r1, &r2, 400.0 * 86400.0, MU_SUN, 1) < 0.1, "in 400");
+    near(length(leaving(&s)), 43566.2171, 0.001, "... its speed");
+    var period: f64 = 0.0;
+    falak_orbital_period(&period, 7000000.0, MU_EARTH, 0);
+    planar(&r1, 7000000.0, 0.0);
+    _falak_vec3_set(&r2, 0.0, 7000000.0, 0.0);
+    assert(flown(&s, &r1, &r2, period, MU_EARTH, 1) < 0.001, "a quarter turn in a whole period");
+    at(leaving(&s), 6276.634086, 5034.317423, 0.0, 0.001, "... its velocity");
+    planar(&r2, 7000000.0, 350.0);
+    assert(flown(&s, &r1, &r2, 5245.665, MU_EARTH, 1) < 0.001, "350° the long way");
+    at(leaving(&s), -34.359131, 7352.244408, 0.0, 0.001, "... within one turn");
+    planar(&r2, 7000000.0, 300.0);
+    assert(flown(&s, &r1, &r2, 2914.26, MU_EARTH, 1) < 0.001, "and 300°");
+    at(leaving(&s), -1494.607597, 6361.891328, 0.0, 0.001, "... within one too");
+    # Down to 1e-7 of a radian. 1.1.0 misses by up to half a metre the long way round there.
+    var degrees: f64 = 1.0;
+    var k = 0;
+    while (k < 4) {
+        if (k == 3) { degrees = _falak_to_degrees(0.0000001); }
+        planar(&r2, 7000000.0, degrees);
+        assert(flown(&s, &r1, &r2, period, MU_EARTH, 0) < 0.001, "nearly all the way round");
+        assert(flown(&s, &r1, &r2, 0.9 * period * degrees / 360.0, MU_EARTH, 1) < 0.001, "... and the short way");
+        degrees = degrees / 100.0;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The time from r1 to r2 in n turns and the angle `dnu` on the conic of semi-latus rectum p, by the f and g functions
+# and Kepler's equation; a NaN unless it is an ellipse.
+#must_use
+fn time_on(r1: *FalakVec3, r2: *FalakVec3, dnu: f64, p: f64, mu: f64, n): f64 {
+    var a1: f64 = length(r1);
+    var a2: f64 = length(r2);
+    var sine, cosine = _falak_sin_cos(dnu);
+    var gone: f64 = 1.0 - cosine;
+    var f: f64 = 1.0 - a2 / p * gone;
+    var g: f64 = a1 * a2 * sine / f64_sqrt(mu * p);
+    var g_dot: f64 = 1.0 - a1 / p * gone;
+    var u: FalakVec3;
+    var w: FalakVec3;
+    _falak_vec3_set(&u, (r2.x - f * r1.x) / g, (r2.y - f * r1.y) / g, (r2.z - f * r1.z) / g);
+    _falak_vec3_set(&w, (g_dot * r2.x - r1.x) / g, (g_dot * r2.y - r1.y) / g, (g_dot * r2.z - r1.z) / g);
+    var a: f64 = 1.0 / (2.0 / a1 - (u.x * u.x + u.y * u.y + u.z * u.z) / mu);
+    if (!(a > 0.0)) { return F64_NAN; }
+    var root: f64 = f64_sqrt(mu * a);
+    var sin1: f64 = (r1.x * u.x + r1.y * u.y + r1.z * u.z) / root;
+    var sin2: f64 = (r2.x * w.x + r2.y * w.y + r2.z * w.z) / root;
+    var e1: f64 = _falak_atan2(sin1, 1.0 - a1 / a);
+    var e2: f64 = _falak_atan2(sin2, 1.0 - a2 / a);
+    var turned: f64 = _falak_rem_euclid(e2 - e1, _FALAK_TAU);
+    turned = turned + _FALAK_TAU * f64_from(n);
+    return (turned - (sin2 - sin1)) * f64_sqrt(a * a * a / mu);
+}
+
+# The least of those times over every ellipse: a scan of p over nine orders of magnitude, then a golden-section search.
+#must_use
+fn least_by_scan(r1: *FalakVec3, r2: *FalakVec3, dnu: f64, mu: f64, n): f64 {
+    var scale: f64 = length(r1);
+    scale = f64_sqrt(scale * length(r2));
+    var ratio: f64 = _falak_powf(1000000000.0, 0.0005);
+    var p: f64 = scale * 0.000001;
+    var best: f64 = F64_INFINITY;
+    var where: f64 = p;
+    var k = 0;
+    while (k <= 2000) {
+        var t: f64 = time_on(r1, r2, dnu, p, mu, n);
+        if (t < best) {
+            best = t;
+            where = p;
+        }
+        p = p * ratio;
+        k = k + 1;
+    }
+    var lo: f64 = where / ratio;
+    var hi: f64 = where * ratio;
+    var golden: f64 = f64_sqrt(5.0);
+    golden = 0.5 * (golden - 1.0);
+    k = 0;
+    while (k < 80) {
+        var a: f64 = hi - golden * (hi - lo);
+        var b: f64 = lo + golden * (hi - lo);
+        var ta: f64 = time_on(r1, r2, dnu, a, mu, n);
+        var tb: f64 = time_on(r1, r2, dnu, b, mu, n);
+        if (ta < tb) { hi = b; } else { lo = a; }
+        k = k + 1;
+    }
+    return time_on(r1, r2, dnu, 0.5 * (lo + hi), mu, n);
+}
+
+# Asserts, both ways round and for 1, 2 and 5 turns, that the least time is what a scan of every ellipse finds.
+fn least_is(r1: *FalakVec3, r2: *FalakVec3, mu: f64, what: cstring): i64 {
+    var n: FalakVec3;
+    _falak_cross(&n, r1, r2);
+    var theta: f64 = _falak_atan2(length(&n), r1.x * r2.x + r1.y * r2.y + r1.z * r2.z);
+    var off = 0;
+    var way = 0;
+    while (way < 2) {
+        var dnu: f64 = theta;
+        if ((n.z >= 0.0) != way) { dnu = _FALAK_TAU - theta; }
+        var turns = 1;
+        while (turns <= 5) {
+            var t: f64 = 0.0;
+            if (falak_lambert_min_time_of_flight(&t, r1, r2, mu, way, turns, 0) != FALAK_ERR_NONE) { off = off + 1; }
+            var scan: f64 = least_by_scan(r1, r2, dnu, mu, turns);
+            if (!(f64_abs(t - scan) < 0.000000000001 * scan)) { off = off + 1; }
+            turns = turns * 2 + (turns == 2);           # 1, 2 and 5
+        }
+        way = way + 1;
+    }
+    return assert_eq(off, 0, what);
+}
+
+# rust src/transfer.rs: lambert_min_tof_matches_brute_force_scan
+fn least() {
+    test_group("the least time with whole turns");
+    var r1: FalakVec3;
+    var r2: FalakVec3;
+    planar(&r1, 7000000.0, 0.0);
+    planar(&r2, 9000000.0, 100.0);
+    least_is(&r1, &r2, MU_EARTH, "100° apart");
+    planar(&r2, 7500000.0, 300.0);
+    least_is(&r1, &r2, MU_EARTH, "300°");
+    planar(&r2, 7000000.0, 10.0);
+    least_is(&r1, &r2, MU_EARTH, "10°, at one radius");
+    _falak_vec3_set(&r1, 7000000.0, 1000000.0, -2000000.0);
+    _falak_vec3_set(&r2, -3000000.0, 8000000.0, 4000000.0);
+    least_is(&r1, &r2, MU_EARTH, "out of the plane");
+    _falak_vec3_set(&r1, 100000000000.0, 0.0, 0.0);
+    _falak_vec3_set(&r2, -60000000000.0, 140000000000.0, 10000000000.0);
+    least_is(&r1, &r2, MU_SUN, "round the Sun");
+    var t: f64 = 0.0;
+    var period: f64 = 0.0;
+    planar(&r1, 7000000.0, 0.0);
+    planar(&r2, 7000000.0, 90.0);
+    falak_orbital_period(&period, 7000000.0, MU_EARTH, 0);
+    falak_lambert_min_time_of_flight(&t, &r1, &r2, MU_EARTH, 1, 1, 0);
+    return assert(t > period && t < 1.25 * period, "a quarter of a circle and a turn: less than the circle takes");
+}
+
+# rust src/transfer.rs: lambert_multi_rev_circular_orbit, lambert_multi_rev_invalid_inputs
+# rust src/transfer.rs: lambert_multi_rev_serde_roundtrip
+fn many() {
+    test_group("whole turns");
+    var m: FalakLambertMultiRev;
+    var r1: FalakVec3;
+    var r2: FalakVec3;
+    var w: FalakVec3;
+    var period: f64 = 0.0;
+    planar(&r1, 7000000.0, 0.0);
+    _falak_vec3_set(&r2, 0.0, 7000000.0, 0.0);
+    _falak_vec3_set(&w, 0.0, f64_sqrt(MU_EARTH / 7000000.0), 0.0);
+    falak_orbital_period(&period, 7000000.0, MU_EARTH, 0);
+    var n = 1;
+    while (n < 8) {
+        var t: f64 = (f64_from(n) + 0.25) * period;
+        assert_eq(falak_lambert_multi_rev(&m, &r1, &r2, t, MU_EARTH, 1, n, 0), FALAK_ERR_NONE, "turns and a quarter");
+        assert_eq(m.revolutions, n, "... so many");
+        var first = _falak_multi_rev_solution(&m, 0);
+        var second = _falak_multi_rev_solution(&m, 1);
+        var near_it: f64 = _falak_min(apart(first, &w), apart(second, &w));
+        assert(near_it < 0.000001, "... one of the two is the circle");
+        assert(miss(&r1, &r2, first, t, MU_EARTH, 20000 * n) < 1.0, "the first arrives");
+        assert(miss(&r1, &r2, second, t, MU_EARTH, 20000 * n) < 1.0, "... and the second");
+        n = n * 2;
+    }
+
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var none = FALAK_ERR_NON_FINITE;
+    var err: FalakError;
+    falak_error_init(&err, 0);
+    m.revolutions = 77;
+    var least: f64 = 7.0;
+    planar(&r2, 9000000.0, 100.0);
+    assert_eq(falak_lambert_multi_rev(&m, &r1, &r2, 100000.0, MU_EARTH, 1, 0, &err), bad, "no turn");
+    var points_to = "lambert_multi_rev: revolutions must be at least 1; use `lambert` for zero-revolution transfers, "
+        + "which exist for every positive time of flight";
+    assert_eq(err.msg.len, strlen(points_to), "... says what to call");
+    assert_eq(memeq(err.msg.ptr, points_to, err.msg.len), 1, "... in 1.1.0's words");
+    falak_error_drop(&err);
+    assert_eq(falak_lambert_multi_rev(&m, &r1, &r2, 100000.0, MU_EARTH, 1, 4294967296, 0), bad, "more than a u32");
+    assert_eq(falak_lambert_min_time_of_flight(&least, &r1, &r2, MU_EARTH, 1, 0, 0), bad, "no turn's least time");
+    assert_eq(falak_lambert_multi_rev(&m, &r1, &r2, -1.0, MU_EARTH, 1, 1, 0), bad, "a negative time");
+    assert_eq(falak_lambert_multi_rev(&m, &r1, &r2, 100000.0, -1.0, 1, 1, 0), bad, "a negative mu");
+    _falak_vec3_set(&w, 0.0, 0.0, 0.0);
+    assert_eq(falak_lambert_multi_rev(&m, &w, &r2, 100000.0, MU_EARTH, 1, 1, 0), bad, "from the centre");
+    _falak_vec3_set(&w, 14000000.0, 0.0, 0.0);
+    assert_eq(falak_lambert_multi_rev(&m, &r1, &w, 100000.0, MU_EARTH, 1, 1, 0), bad, "on one line");
+    assert_eq(falak_lambert_min_time_of_flight(&least, &r1, &w, MU_EARTH, 0, 2, 0), bad, "... nor a least time");
+    _falak_vec3_set(&w, -7000000.0, 0.0, 0.0);
+    assert_eq(falak_lambert_multi_rev(&m, &r1, &w, 100000.0, MU_EARTH, 1, 1, 0), bad, "... on both sides");
+    _falak_vec3_set(&w, F64_NAN, F64_NAN, F64_NAN);
+    assert_eq(falak_lambert_multi_rev(&m, &w, &r2, 100000.0, MU_EARTH, 1, 1, 0), none, "from a NaN");
+    assert_eq(falak_lambert_min_time_of_flight(&least, &w, &r2, MU_EARTH, 1, 1, 0), none, "... its least time");
+    _falak_vec3_set(&w, 0.0, F64_INFINITY, 0.0);
+    assert_eq(falak_lambert_multi_rev(&m, &r1, &w, 100000.0, MU_EARTH, 1, 1, 0), none, "to an infinity");
+    assert_eq(falak_lambert_multi_rev(&m, &r1, &r2, F64_NAN, MU_EARTH, 1, 1, 0), none, "in a NaN");
+    assert_eq(falak_lambert_multi_rev(&m, &r1, &r2, 100000.0, F64_INFINITY, 1, 1, 0), none, "about an infinity");
+    assert_eq(falak_lambert_min_time_of_flight(&least, &r1, &r2, F64_NAN, 1, 1, 0), none, "... or a NaN");
+    assert(m.revolutions == 77 && least == 7.0, "... each with the output as it was");
+
+    var out: FalakBuf;
+    var back: FalakLambertMultiRev;
+    falak_buf_init(&out, 0);
+    falak_lambert_multi_rev(&m, &r1, &r2, 20000.0, MU_EARTH, 1, 1, 0);
+    assert_eq(falak_lambert_multi_rev_to_json(&m, &out), FALAK_ERR_NONE, "two solutions' JSON");
+    assert_eq(falak_lambert_multi_rev_from_json(&back, out.ptr, out.len, 0), FALAK_ERR_NONE, "... reads back");
+    assert_eq(falak_lambert_multi_rev_eq(&m, &back), 1, "... the same");
+    back.long_period.v2.z = 1.0;
+    assert_eq(falak_lambert_multi_rev_eq(&m, &back), 0, "... and not with another velocity");
+    assert_eq(falak_lambert_multi_rev_from_json(&back, out.ptr, out.len, 0), FALAK_ERR_NONE, "... once more");
+    back.revolutions = 2;
+    assert_eq(falak_lambert_multi_rev_eq(&m, &back), 0, "... nor with other turns");
+    assert_eq(falak_lambert_multi_rev_from_json(&back, out.ptr, out.len - 1, 0), FALAK_ERR_DESERIALIZE, "cut short");
+    assert_eq(back.revolutions, 2, "... leaves the output");
+    out.len = 0;
+    var one = _falak_multi_rev_solution(&m, 0);
+    var same: FalakLambertSolution;
+    assert_eq(falak_lambert_solution_to_json(one, &out), FALAK_ERR_NONE, "one solution's JSON");
+    assert_eq(falak_lambert_solution_from_json(&same, out.ptr, out.len, 0), FALAK_ERR_NONE, "... reads back");
+    assert_eq(falak_lambert_solution_eq(one, &same), 1, "... the same");
+    same.v2.x = 0.0;
+    assert_eq(falak_lambert_solution_eq(one, &same), 0, "... and not with another velocity");
+    var k = 0;
+    var broken = 0;
+    while (k < 12) {
+        falak_buf_drop(&out);
+        fl_fail_after(k);
+        var code = falak_lambert_multi_rev_to_json(&m, &out);
+        fl_fail_after(-1);
+        if (code != FALAK_ERR_NONE && (code != FALAK_ERR_OUT_OF_MEMORY || out.len != 0)) { broken = broken + 1; }
+        k = k + 1;
+    }
+    assert_eq(broken, 0, "with no memory nothing is written");
+    falak_buf_drop(&out);
+    return 0;
+}
+
+# Asserts what the solver rests on for one geometry and n turns: the time falls from the turn's start to one least and
+# rises to its end, the least is where it says, and the derivatives are the differences'.
+fn one_least(r1: f64, r2: f64, theta: f64, short_way, n): i64 {
+    var g: FalakLambertGeometry;
+    var least: FalakLeastTurn;
+    var sine, cosine = _falak_sin_cos(theta);
+    _falak_lambert_shape(&g, r1, r2, sine, cosine, short_way);
+    if (_falak_lambert_min_turn(&least, &g, n, 0) != FALAK_ERR_NONE) { return 1; }
+    var turns: f64 = f64_from(n);
+    var before: f64 = F64_INFINITY;
+    var falls = 1;
+    var changes = 0;
+    var lowest: f64 = F64_INFINITY;
+    var at_k = 0;
+    var bad = 0;
+    var k = 1;
+    while (k < 1000) {
+        var h: f64 = _FALAK_PI * f64_from(k) / 1000.0;
+        var f, df, d2 = _falak_turn_tof(&g, turns, 1, h);
+        if (k > 500) { f, df, d2 = _falak_turn_tof(&g, turns + 1.0, -1, _FALAK_PI - h); }
+        if ((f < before) != falls) {
+            changes = changes + 1;
+            falls = f < before;
+        }
+        before = f;
+        if (f < lowest) {
+            lowest = f;
+            at_k = k;
+        }
+        if (k == 200 || k == 500) {
+            var up, dup, d2up = _falak_turn_tof(&g, turns, 1, h + 0.00001);
+            var down, ddown, d2down = _falak_turn_tof(&g, turns, 1, h - 0.00001);
+            if (!(f64_abs((up - down) / 0.00002 / df - 1.0) < 0.00001)) { bad = bad + 1; }
+            if (!(f64_abs((dup - ddown) / 0.00002 / d2 - 1.0) < 0.00001)) { bad = bad + 1; }
+        }
+        k = k + 1;
+    }
+    var angle: f64 = least.h;
+    if (least.side < 0) { angle = _FALAK_PI - angle; }
+    var cell: f64 = angle * 1000.0 / _FALAK_PI;
+    if (!(f64_abs(cell - f64_from(at_k)) < 1.0) || !(least.f <= lowest)) { bad = bad + 1; }
+    return bad + (changes != 1);
+}
+
+# rust src/transfer.rs: lambert_multi_rev_tof_curve_is_unimodal
+fn unimodal() {
+    test_group("one least time in every turn");
+    var bad = 0;
+    var way = 0;
+    while (way < 2) {
+        var i = 0;
+        while (i < 4) {
+            var n = 1 + i;
+            if (i == 3) { n = 10; }
+            bad = bad + one_least(7000000.0, 7000000.0, _falak_to_radians(0.5), way, n);
+            bad = bad + one_least(7000000.0, 7000000.0, _falak_to_radians(90.0), way, n);
+            bad = bad + one_least(7000000.0, 9000000.0, _falak_to_radians(100.0), way, n);
+            bad = bad + one_least(7000000.0, 70000000.0, _falak_to_radians(30.0), way, n);
+            bad = bad + one_least(7000000.0, 700000.0, _falak_to_radians(170.0), way, n);
+            i = i + 1;
+        }
+        way = way + 1;
+    }
+    return assert_eq(bad, 0, "for 40 geometries and turns");
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    examples();
+    refusals();
+    fast();
+    slow();
+    least();
+    many();
+    unimodal();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

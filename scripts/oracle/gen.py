@@ -10,8 +10,8 @@ Generated and committed:
 - src/constants.cyr, every scalar constant of 1.1.0. One with a published source is that source's exact value rounded once
   (constants.py, probe P3); a threshold or a cap has none and keeps 1.1.0's number;
 - src/crmath_data.cyr, the series tables of src/crmath_ext.cyr;
-- src/nutation_data.cyr and src/ephemeris_data.cyr, the coefficients of precession, obliquity and nutation, and of sidereal time, the planets
-  and the Moon;
+- src/nutation_data.cyr, src/ephemeris_data.cyr and src/lambert_data.cyr, the coefficients of precession, obliquity and nutation, of sidereal time, the planets
+  and the Moon, and of Stumpff's functions;
 - tests/parity_const.cyr and tests/parity_fns.cyr, which read each constant back and call each function for the replay.
 No Rust is run.
 
@@ -213,8 +213,10 @@ def tables():
            ("lunar_position", "LUNAR", 2, K.port_numbers("lunar_position"),
             "Meeus's chapter 47: L′, M′, M, D and F with their rates a century (degrees); from cell 10 the sines of the longitude, from 16 those of the latitude, "
             "in degrees; from 19 the mean distance and its cosines, in km.")]
-    assert [len(x[3]) for x in out + sky] == [6, 5, 6, 6, 25, 81, 954, 5, 72, 25]
-    return [(file, name, f"_FALAK_{cn}", per, numbers, doc) for file, some in (("frame.rs", out), ("ephemeris.rs", sky)) for name, cn, per, numbers, doc in some]
+    series = [(n, n, 3, K.port_numbers(n), f"{d}, by power of −z.") for n, d in (("C2_SERIES", "C(z) = (1 − cos √z)/z: 1/(2k + 2)!"), ("C3_SERIES", "S(z) = (√z − sin √z)/√z³: 1/(2k + 3)!"),
+                                                                                ("DC2_SERIES", "C′(z): −(k + 1)/(2k + 4)!"), ("DC3_SERIES", "S′(z): −(k + 1)/(2k + 5)!"))]
+    assert [len(x[3]) for x in out + sky + series] == [6, 5, 6, 6, 25, 81, 954, 5, 72, 25, 10, 10, 9, 9]
+    return [(file, name, f"_FALAK_{cn}", per, numbers, doc) for file, some in (("frame.rs", out), ("ephemeris.rs", sky), ("transfer.rs", series)) for name, cn, per, numbers, doc in some]
 
 
 def nutation_data():
@@ -225,6 +227,10 @@ def nutation_data():
 def ephemeris_data():
     return data_file("ephemeris.rs", ["The coefficients of sidereal time, the planets and the Moon, each held to its published source by",
                                       "scripts/oracle/constants.py."])
+
+
+def lambert_data():
+    return data_file("transfer.rs", ["The series of Stumpff's functions C and S and of their derivatives, exact fractions each rounded once."])
 
 
 def data_file(file, about):
@@ -375,7 +381,7 @@ def text_rows():
 
 # Every committed generated file: path → its text's maker. literals.py reads this table.
 COMMITTED = {"src/constants.cyr": constants_file, "src/crmath_data.cyr": crmath_data, "src/nutation_data.cyr": nutation_data,
-             "src/ephemeris_data.cyr": ephemeris_data, "tests/parity_const.cyr": parity_const,
+             "src/ephemeris_data.cyr": ephemeris_data, "src/lambert_data.cyr": lambert_data, "tests/parity_const.cyr": parity_const,
              "tests/parity_fns.cyr": lambda: physics.parity_fns(MARK)}
 MODULES = (constant_rows, math_rows, text_rows, error.emit, json.emit, logging.emit, *physics.MODULES)
 

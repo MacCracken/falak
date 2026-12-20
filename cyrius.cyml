@@ -28,7 +28,8 @@ stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "math", "gan
 # falak's own four functions and their tables, the vector records, a number's text, owned memory, the errors, the log
 # and the JSON parts. Since M2: the orbital elements and Kepler's equation. Since M3: the
 # reference frames, and dates, the planets, the Moon and eclipses, with their generated coefficients. Since M4:
-# perturbations, the restricted three-body problem, maneuvers and the bridge conversions. Since M5: transfers.
+# perturbations, the restricted three-body problem, maneuvers and the bridge conversions. Since M5: transfers
+# and Lambert's problem.
 [lib]
 modules = [
     "src/constants.cyr",
@@ -51,6 +52,8 @@ modules = [
     "src/cr3bp.cyr",
     "src/maneuver.cyr",
     "src/transfer.cyr",
+    "src/lambert_data.cyr",
+    "src/lambert.cyr",
     "src/bridge.cyr",
 ]
 

@@ -84,7 +84,7 @@ worst, in the sweep or in the setup named; "port" is the same for the new form.
 | A23 | `true_obliquity`, `equation_of_equinoxes` | the 9-term nutation, with no accuracy stated | the 106-term series. `nutation` itself stays as documented | 0.03″ and 0.08″ in this sweep | 1 ulp |
 | A24 | `eclipse_conical` | an arccosine for the separation; the overlap from differences | `atan2`; the two segments from Heron's formula and `x − sin x` | 2e-12 of the disc | 2e-14 |
 | A25 | `lambert` | Newton stops at 1e-12 of the time of flight; v₁ = (r₂ − f r₁)/g | one step more; the velocities along and across each radius, where the small cos(θ/2) divides out; the second half of a turn solved from its end | 1.2e-8 m/s at 179.99°; 1e-11 of v for fast transfers | 2e-11 m/s |
-| A26 | **`lambert_multi_rev`, `lambert_min_time_of_flight`: another unknown** | solves for z ≈ (2πN)² | solves for the angle within the last turn | **misses r₂ by 12 mm at N = 1000 and 1.2 m at 10⁴ (medians over many orbits; the 1 mm and 0.1 m it documents hold for the orbit named there); refuses about half the requests at 10⁵ and, as documented, all from 10⁶** | 0.03 mm and 0.3 mm; solves at N = 10⁷ |
+| A26 | **`lambert_multi_rev`, `lambert_min_time_of_flight`: another unknown** | solves for z ≈ (2πN)² | solves for the angle within the last turn | **misses r₂ by 12 mm at N = 1000 and 1.2 m at 10⁴ (medians over many orbits; the 1 mm and 0.1 m it documents hold for the orbit named there); refuses about half the requests at 10⁵ and, as documented, all from 10⁶** | 0.03 mm and 0.3 mm; solves for every N that a `u32` holds |
 
 A26 also changes one message: a stalled solve names h, the angle, where 1.1.0 names z.
 

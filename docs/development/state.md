@@ -30,12 +30,34 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M4 part 1: perturbations, the circular restricted three-body problem, 1.1.0's bridge conversions | done 2026-12-19 (4d4c93a) |
 | The pin to cyrius 6.7.23 | done 2026-12-19 (7ee4349) |
 | M4 part 2: maneuvers, and the milestone's close | done 2026-12-19 (be39ab3). **M4 is complete**; A29 accepted |
-| M5 part 1: transfers between circular orbits | done 2026-12-19, to be committed |
-| M5 part 2: Lambert's problem, single and multi-revolution, and the milestone's close | next |
-| M6–M9 | — |
+| M5 part 1: transfers between circular orbits | done 2026-12-19 (a0d7ce6) |
+| M5 part 2: Lambert's problem, single and multi-revolution, and the milestone's close | done 2026-12-19, to be committed. **M5 is complete** |
+| M6: N-body | next |
+| M7–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M5 part 2, 2026-12-19
+
+- **`src/lambert.cyr`**: Lambert's problem with no whole turn and with many, and the least time of flight with many; with their two types. Rows A25 and
+  A26 of [ADR 007](../adr/007-port-api-divergences.md); no new one. **`src/lambert_data.cyr`**, generated: the four series of Stumpff's functions.
+- **The forms hold far past the gate's own range**: 1,800 problems with radii up to 10⁸ apart, flights from far too fast to far too slow, and angles
+  down to the collinear limit. One is past K = 16, at 17.1, and needs a speed of 10¹⁵ m/s. 1.1.0 solves none of them that the port refuses.
+- **The truth gate's start was the weak part, and is mended.** For transfers with many turns it began from an f64 of z ≈ (2πN)², which cannot tell the two
+  solutions apart from about 10⁷ turns on, so the gate drew no more. It starts from the angle now, found by halving, and draws up to 4,294,967,295
+  turns: at worst 5.6 of K = 16 over the five cases. Its own test ran again: 574 literals, none unexplained.
+- **2,793 more golden rows** for `transfer`: every branch of both solvers from each side, each refusal with its text, and problems past any mission's.
+  The suite also flies most of its solutions by a Runge–Kutta integration: with no whole turn they arrive within a millimetre near the Earth.
+- **Planted faults**: 68. Ten were missed at first. Six change no result, or guard what no input reaches. The other four have rows now, which land on a
+  comparison to the last bit: an orbit whose y is 0, a time that the bracket tries itself, a least time in the very middle of a turn, and a velocity
+  that is infinite with no NaN beside it.
+- **The gate**: all 56 steps pass in 500 s on a busy host, none skipped; 100 % of the 191 public functions run. The first run failed on two
+  long lines in the generated replay, which the generator wraps now.
+- **Its three benches are ported and not timed yet**: other sessions kept the host busy, and a figure counts only from a
+  quiet one. They are to be taken with M6's.
+- **M5 closes** with its surface at 42 of 42, its 52 Rust tests and its 7 benches. Five more tests of Lambert's problem fly their solutions with
+  `propagate`, and come with M7.
 
 ### M5 part 1, 2026-12-19
 
@@ -335,15 +357,16 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: twenty-one modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+- **Cyrius port**: twenty-three modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
   `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated), `ephemeris`, `perturbation`,
-  `cr3bp`, `maneuver`, `transfer` and `bridge`.
+  `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert` and `bridge`.
 
 ## Tests
 
-1,387 assertions in sixteen suites, the same on the three targets: `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
-`frame` 66, `kepler` 54, `logging` 48, `maneuver` 137, `mathx` 16, `numtext` 60, `orbit` 60, `parity` 18, `perturbation` 48, `state` 86,
-`transfer` 143. They replay 49,755 golden rows. Two fuzz harnesses. The Rust test ledger stands at 247 of 403 (389 unit, 5 integration, 9 doc).
+1,578 assertions in seventeen suites, the same on the three targets: `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
+`frame` 66, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `numtext` 60, `orbit` 60, `parity` 18, `perturbation` 48,
+`state` 86, `transfer` 143. They replay 52,698 golden rows. Two fuzz harnesses. The Rust test ledger stands at 269 of 403 (389 unit, 5 integration,
+9 doc).
 
 ## Dependencies
 
@@ -356,5 +379,5 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M5 part 2**: Lambert's problem in `src/lambert.cyr`: `lambert`, `lambert_multi_rev` and `lambert_min_time_of_flight`, with rows A25 and A26 of
-[ADR 007](../adr/007-port-api-divergences.md): 22 Rust tests and 3 benches; five more tests wait for M7's propagation. Then M5 closes.
+**M6**: `nbody`. Bodies and systems that own them, the leapfrog, Runge–Kutta and adaptive steps, energies and momenta, and the Barnes–Hut tree as a
+node arena: 53 items of the surface.
