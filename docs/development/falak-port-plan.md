@@ -230,7 +230,7 @@ the equator. The accurate fix is a two-part date. That is new API, so it belongs
 
 | Milestone | Rust modules | Code lines | Unit tests | Cyrius module(s) |
 |---|---|---|---|---|
-| M1 | `error`, `logging`, `lib`, `integration/mod` *(plus math, memory and JSON parts)* | 93 | 10 | `mathx`, `crmath_ext`, `constants` (generated), `vec3`, `owned`, `error`, `json`, `logging` |
+| M1 | `error`, `logging`, `lib`, `integration/mod` *(plus math, memory and JSON parts)* | 93 | 10 | `constants` (generated), `mathx`, `crmath_ext`, `vec3`, `numtext`, `owned`, `error`, `json`, `logging` |
 | M2 | `orbit`, `kepler` | 576 | 52 | `orbit`, `kepler` |
 | M3 | `frame`, `ephemeris` | 854 | 82 | `nutation_data` (generated), `frame`, `ephemeris` |
 | M4 | `perturbation`, `cr3bp`, `maneuver`, `bridge` | 718 | 74 | one each |

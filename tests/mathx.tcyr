@@ -1,0 +1,165 @@
+# mathx.tcyr — what golden rows cannot say of src/mathx.cyr and src/vec3.cyr: that two ways of working out the same
+# thing agree over many arguments, and how records are compared and laid out. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+
+var edges: f64[8] = {0.0, -0.0, 1.0, -1.0, 2.5, 0.000001, 1000000.0, 0.0};
+
+# Edge k of the cross product below: the table's, then a NaN and the infinities.
+#must_use
+fn edge(k): f64 {
+    var x: f64 = F64_NAN;
+    if (k < 8) { x = edges[k]; }
+    if (k == 9) { x = F64_INFINITY; }
+    if (k == 10) { x = F64_NEG_INFINITY; }
+    return x;
+}
+
+# 1 when a and b are the same bits, or both a NaN.
+#must_use
+fn same(a: f64, b: f64): i64 {
+    if (f64_is_nan(a) == 1 && f64_is_nan(b) == 1) { return 1; }
+    return load64(&a) == load64(&b);
+}
+
+# max, min and clamp are written out in src/mathx.cyr; lib/math.cyr has the same three on untyped words.
+fn float_helpers() {
+    test_group("max, min and clamp against lib/math.cyr");
+    var bad = 0;
+    var i = 0;
+    while (i < 11) {
+        var j = 0;
+        while (j < 11) {
+            var a: f64 = edge(i);
+            var b: f64 = edge(j);
+            var m: f64 = f64_max(a, b);
+            var n: f64 = f64_min(a, b);
+            if (same(_falak_max(a, b), m) == 0 || same(_falak_min(a, b), n) == 0) { bad = bad + 1; }
+            j = j + 1;
+        }
+        var x: f64 = edge(i);
+        var c: f64 = f64_clamp(x, -1.0, 2.5);
+        if (same(_falak_clamp(x, -1.0, 2.5), c) == 0) { bad = bad + 1; }
+        i = i + 1;
+    }
+    assert_eq(bad, 0, "no difference at 121 pairs and 11 clamps");
+    return 0;
+}
+
+var dice = 0x9E3779B97F4A7C15;
+
+# The next 64 pseudo-random bits (xorshift64*).
+fn roll(): i64 {
+    dice = dice ^ (dice >> 12);
+    dice = dice ^ (dice << 25);
+    dice = dice ^ (dice >> 27);
+    return dice * 0x2545F4914F6CDD1D;
+}
+
+# The integer power's own arithmetic gives the bits of ganita's pow: at every size its range allows and past it, next to
+# 1, and for short numbers, whose powers are exact or just half way between two f64s.
+fn integer_powers() {
+    test_group("integer powers against pow");
+    var bad = 0;
+    var k = 0;
+    while (k < 400000) {
+        var r = roll();
+        var n = 2 + (roll() >> 1) % 41;
+        if (k % 8 < 4) { n = 2 + (roll() >> 1) % 3; }          # 1.1.0's own: 2, 3 and 4
+        var span = 2200 / n;                   # so that some overflow and some are subnormal
+        if (span > 2044) { span = 2044; }
+        var bits = ((1023 - span / 2 + (r >> 53) % (span + 1)) << 52) | (r & 0xFFFFFFFFFFFFF);
+        if (k % 4 == 1) { bits = ((1019 + (r >> 53) % 9) << 52) | (r & 0xFFFFFFFFFFFFF); }
+        if (k % 4 == 2) {
+            n = 2 + (r >> 60) % 4;
+            bits = ((1019 + (r >> 53) % 9) << 52) | ((r & 0xFFFFF) << 32);
+        }
+        if (k % 4 == 3) { bits = (1023 << 52) + (r & 0xFFFF) - 32768; }
+        if ((r >> 59) % 2 == 1) { bits = bits | (1 << 63); }
+        var x: f64 = bits;
+        var fast: f64 = _falak_powi(x, n);
+        var full: f64 = ganita_f64_pow_cr(x, f64_from(n));
+        if (load64(&fast) != load64(&full)) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "no difference in 400,000 powers");
+    return 0;
+}
+
+# The pair that sin_cos gives is sin's and cos's, at angles of every size.
+fn sine_and_cosine() {
+    test_group("sin_cos against sin and cos");
+    var bad = 0;
+    var k = 0;
+    while (k < 20000) {
+        var bits = roll();
+        if (k % 2 == 0) { bits = (bits & 0x800FFFFFFFFFFFFF) | ((1003 + (bits >> 53) % 30) << 52); }
+        var x: f64 = bits;
+        var s, c = _falak_sin_cos(x);
+        if (same(s, _falak_sin(x)) == 0 || same(c, _falak_cos(x)) == 0) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "no difference at 20,000 angles");
+    return 0;
+}
+
+# A record of f64s is equal as Rust's `==` has it: the zeros alike, and a NaN unlike itself.
+fn records_compare() {
+    test_group("records of f64s");
+    var a: FalakVec3;
+    var b: FalakVec3;
+    _falak_vec3_set(&a, 1.0, 0.0, -2.5);
+    _falak_vec3_set(&b, 1.0, -0.0, -2.5);
+    assert_eq(_falak_same_f64s(&a, &b, 3), 1, "0.0 is -0.0");
+    _falak_vec3_set(&b, 1.0, 0.0, 2.5);
+    assert_eq(_falak_same_f64s(&a, &b, 3), 0, "the last field differs");
+    assert_eq(_falak_same_f64s(&a, &b, 2), 1, "... and is not looked at");
+    _falak_vec3_set(&b, 1.5, 0.0, -2.5);
+    assert_eq(_falak_same_f64s(&a, &b, 3), 0, "the first field differs");
+    a.y = F64_NAN;
+    assert_eq(_falak_same_f64s(&a, &a, 3), 0, "a NaN equals nothing, itself included");
+    assert_eq(_falak_same_f64s(&a, &b, 0), 1, "no fields, no difference");
+    return 0;
+}
+
+# The records are 1.1.0's arrays in memory: three and six f64s in order, with nothing between.
+fn record_layout() {
+    test_group("vector records");
+    assert_eq(sizeof(FalakVec3), 24, "three f64s");
+    assert_eq(sizeof(FalakSynodicState), 48, "six f64s");
+    var cells: f64[6];
+    var k = 0;
+    while (k < 6) {
+        cells[k] = f64_from(k) + 1.5;
+        k = k + 1;
+    }
+    var v: *FalakVec3 = _falak_vec3_at(&cells + 24);
+    assert(v.x == 4.5 && v.y == 5.5 && v.z == 6.5, "x, y and z in order, at any address");
+    _falak_vec3_set(v, v.z, v.x, v.y);
+    assert(cells[3] == 6.5 && cells[4] == 4.5 && cells[5] == 5.5, "a vector set from its own fields");
+    assert(cells[2] == 3.5, "... and nothing before it touched");
+    var s: FalakSynodicState;
+    memcpy(&s, &cells, 48);
+    assert(s.x == 1.5 && s.y == 2.5 && s.z == 3.5, "a synodic state's position first");
+    assert(s.vx == 6.5 && s.vy == 4.5 && s.vz == 5.5, "... then its velocity");
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    float_helpers();
+    integer_powers();
+    sine_and_cosine();
+    records_compare();
+    record_layout();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

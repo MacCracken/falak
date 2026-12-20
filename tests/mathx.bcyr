@@ -1,0 +1,113 @@
+# mathx.bcyr — the cost of each correctly rounded primitive, the floor under every formula that calls it (port plan
+# §9). criterion has no twin for these: 1.1.0 called glibc. Each runs over 1,024 arguments in the ranges falak's
+# formulas reach.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+
+const ARGS = 1024;
+const CALLS = 16384;      # calls a window
+const WINDOWS = 15;       # the least of these is the figure to read on a busy host
+
+var angles: f64[ARGS];    # -2π to 2π
+var units: f64[ARGS];     # -1 to 1
+var sizes: f64[ARGS];     # 0.01 to 10.24
+var sink = 0;
+
+# One primitive by number; 0 is the loop's floor.
+fn call(which, a: f64, u: f64, s: f64): f64 {
+    match which {
+        1 => { return _falak_sin(a); }
+        2 => { return _falak_cos(a); }
+        3 => {
+            var p, q = _falak_sin_cos(a);
+            return p + q;
+        }
+        4 => { return _falak_tan(a); }
+        5 => { return _falak_asin(u); }
+        6 => { return _falak_acos(u); }
+        7 => { return _falak_atan(a); }
+        8 => { return _falak_atan2(u, a); }
+        9 => { return _falak_sinh(a); }
+        10 => { return _falak_cosh(a); }
+        11 => { return _falak_tanh(a); }
+        12 => { return _falak_asinh(a); }
+        13 => { return _falak_atanh(u); }
+        14 => { return _falak_exp(a); }
+        15 => { return _falak_expm1(u); }
+        16 => { return _falak_ln(s); }
+        17 => { return _falak_log1p(u); }
+        18 => { return _falak_hypot(u, a); }
+        19 => { return _falak_cbrt(s); }
+        20 => { return _falak_powf(s, 0.2); }
+        21 => { return _falak_powi(s, 3); }
+        22 => { return _falak_rem_euclid(a, _FALAK_TAU); }
+        23 => { return f64_sqrt(s); }
+        _ => { return a; }
+    }
+    return a;
+}
+
+# Times WINDOWS windows of CALLS calls of primitive `which`.
+fn measure(name, which) {
+    var b = bench_new(name);
+    var w = 0;
+    var r: f64 = 0.0;
+    while (w < WINDOWS) {
+        var i = 0;
+        bench_batch_start(b);
+        while (i < CALLS) {
+            r = call(which, angles[i & 1023], units[i & 1023], sizes[i & 1023]);
+            sink = sink ^ load64(&r);
+            i = i + 1;
+        }
+        bench_batch_stop(b, CALLS);
+        w = w + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# The arguments, in an order the branch predictor cannot learn, then each primitive.
+fn main(): i64 {
+    alloc_init();
+    var k = 0;
+    while (k < ARGS) {
+        var u: f64 = f64_from(((k * 347 + 11) & 1023) - 512) / 512.0;
+        units[k] = u;
+        angles[k] = u * _FALAK_TAU;
+        sizes[k] = f64_from(((k * 619 + 37) & 1023) + 1) * 0.01;
+        k = k + 1;
+    }
+    measure("mathx_floor", 0);
+    measure("mathx_sin", 1);
+    measure("mathx_cos", 2);
+    measure("mathx_sin_cos", 3);
+    measure("mathx_tan", 4);
+    measure("mathx_asin", 5);
+    measure("mathx_acos", 6);
+    measure("mathx_atan", 7);
+    measure("mathx_atan2", 8);
+    measure("mathx_sinh", 9);
+    measure("mathx_cosh", 10);
+    measure("mathx_tanh", 11);
+    measure("mathx_asinh", 12);
+    measure("mathx_atanh", 13);
+    measure("mathx_exp", 14);
+    measure("mathx_expm1", 15);
+    measure("mathx_ln", 16);
+    measure("mathx_log1p", 17);
+    measure("mathx_hypot", 18);
+    measure("mathx_cbrt", 19);
+    measure("mathx_powf", 20);
+    measure("mathx_powi_3", 21);
+    measure("mathx_rem_euclid", 22);
+    measure("mathx_sqrt", 23);
+    if (sink == 1) { println("sink"); }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -86,6 +86,10 @@ cyrius 6.7.22 and ganita 1.5.1 (2026-12-19) gives the same**: 0 mismatches, and 
   by the wide run alone. There are suite rows or a measurement for each now, and all 17 are caught: 14 by the suites, and
   the three inside the accurate paths by the verifier.
 
+**Through `src/mathx.cyr` (M1, 2026-12-19).** The verifier now calls each function by the wrapper that falak's formulas will call, and has
+`powi` too: 201,244 arguments of x³ and x⁴, beside 1, short, and at every size. The full run: **7,450,473 arguments on each of the three
+targets, 0 mismatches**, and the fast paths decline as often as before.
+
 ## P3 — the constants audit (2026-12-19)
 
 `scripts/oracle/constants.py` holds one source and one exact value for each of 1.1.0's 26 constants that have one, and
@@ -257,7 +261,7 @@ timings, taken again in the same state, spread by 18 to 98 % and settle nothing 
 - For the other 11 measured benches the primitives set no floor: roots, arithmetic and calls decide, which only the twins will show.
 - The five rows Rust folded away have nothing to compare with.
 
-Both timings are to be repeated on a quiet host, before the first twin is recorded (M1).
+Both timings are to be repeated on a quiet host, before the first twin is recorded (M2; M1 ports no bench).
 
 ## P7 — Rust's text of an f64 (2026-12-18, bayan in cyrius 6.7.21, and again in 6.7.22)
 

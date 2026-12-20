@@ -52,7 +52,7 @@ bash scripts/gates.sh                                  # all of the above that g
 | `milestones.py` | which milestone carries each module, test and bench, and `LANDED`: the one list a module's part edits |
 | `quad_ref.py`, `quad/` | J2 motion with drag in C's `__float128`. Measured, never gated |
 | `gen.py`, `digests.txt` | the golden corpus and the generated Cyrius files; the corpus is never committed, its digests are |
-| `cr_verify.py` | probe P2: falak's own `sinh`, `cosh`, `asinh` and `atanh`, and ganita's functions over falak's arguments, against MPFR |
+| `cr_verify.py` | probe P2: every transcendental through its wrapper in `src/mathx.cyr`, against MPFR: falak's own four over their whole domains, ganita's and `powi` over falak's arguments |
 
 
 **To change a generated file**, change the generator: `--write`, read the diff, then `--record` and commit `digests.txt`.
@@ -62,5 +62,8 @@ bash scripts/gates.sh                                  # all of the above that g
 
 | Module | Rows | Class | What it is |
 |---|---:|---|---|
-| `math` | 6,184 | C | each primitive 1.1.0 calls, on its specials, the ends of its kernels' branches and falak's ranges. M1's `mathx` replays it |
-| `text` | 2,946 | A | `{}`, `{:.4}` and `{:.3e}` of an f64. P7 prints the same values on every target |
+| `constants` | 52 | A | each constant of `src/constants.cyr`, read back from the compiled file |
+| `math` | 11,131 | A, B, C | each transcendental 1.1.0 calls, on its specials, the ends of its kernels' branches and falak's ranges; and Rust's float methods |
+| `text` | 2,946 | A | `{}`, `{:.4}` and `{:.3e}` of an f64. P7 prints more values on every target |
+
+`tests/parity.tcyr` replays every module that `tests/golden/modules.txt` lists, on the three targets.

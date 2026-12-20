@@ -46,6 +46,9 @@ bits everywhere ([`port-parity.md`](../development/port-parity.md)).
 The accurate paths of falak's four are within 2^-144 of the result before their rounding, measured at 400 bits; the hardest
 case expected for 2^64 arguments needs about 2^-117.
 
+Since M1 it calls them through `src/mathx.cyr`, the wrappers of this ADR, with `powi` among them: 7,450,473 arguments a target, 0
+mismatches.
+
 falak's four stand on ganita's **private** kernels (`_gcr_*`): the double-double and triple-double steps, the cores of `exp`
 and `ln`, and `expm1` in both precisions. Copying those kernels and their tables under falak's names would have made the file
 self-contained, at the price of a second copy of ganita's exp and ln tables to keep. The coupling is safe at the pin, which

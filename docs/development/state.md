@@ -20,17 +20,39 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M0 part 3: the constants audit P3 against its sources, and ERFA with P8 | done 2026-12-19 (5fbc7af); A1–A12 accepted |
 | M0 part 4: the truth model and the conflict sweep P4, which fixes K; P5, P6 | done 2026-12-19 (7c05e81); A13–A26 accepted; the timings wait for a quiet host |
 | M0 part 5: `gates.sh`, the ledgers, the upstream review; CI runs the gates | done 2026-12-19 (c1f2be6). **M0 is complete** |
-| M1 Foundation | next |
+| M1 part 1: the constants, the math primitives, the vector records and a number's text; the first bundle; the golden replay | done 2026-12-19, to be committed |
+| M1 part 2: owned arrays, the errors with Rust's text, the JSON parts | next |
+| M1 part 3: logging, and the milestone's close | — |
 | M2–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
 
+### M1 part 1, 2026-12-19
+
+- **`src/constants.cyr`**, generated: 1.1.0's 18 public constants, its 28 private ones, and six that Rust's std gives. One with a
+  published source is that source's exact value rounded once (A1–A9 of [ADR 007](../adr/007-port-api-divergences.md)); a threshold or a cap
+  keeps 1.1.0's number.
+- **`src/mathx.cyr`**: every transcendental that falak calls, correctly rounded, behind one name each; `powi` in tara's integer form; and Rust's
+  float methods (`rem_euclid`, `max`, `total_cmp` and the rest). **`src/vec3.cyr`**: the vector and synodic-state records.
+  `src/numtext.cyr` has `{}` too, over bayan, which joins the stdlib leaves with it.
+- **`dist/falak.cyr`**, the first bundle. The gate checks that it is current, and builds and runs it alone on each target, with and
+  without logging.
+- **The golden replay** (`tests/parity.tcyr`): 14,129 rows, bit for bit on the three targets: the 52 constants as the compiler reads them, the
+  primitives, and a number's three texts.
+- **P2 ran in full through the wrappers**, which are what the formulas will call, and with `powi`: 7,450,473 arguments a
+  target, 0 mismatches.
+- **Planted faults**: 33 in the new code, all caught.
+- **The gate**: all 55 steps pass in 318 s. The coverage step is still SKIPPED, until part 2 brings the first public function.
+- The scaffold's smoke test and empty bench are gone, and its fuzz stub is a harness: 400,000 rounds of random bits through every
+  primitive and printer.
+- **The timings of P1 and P6 still wait**: the host's load average was 7 to 18. M1 has no bench of 1.1.0's, so the first twin is M2's.
+
 ### M0 part 5, 2026-12-19
 
 - **`scripts/gates.sh`**: one command for everything that gates, and the same in CI. All 42 steps pass in 336 s here. A rehearsal of CI (a clean
   tree, four cores, no sources and no sibling checkouts) passes in 657 s, and GitHub's first run of it passed at c1f2be6. The bundle and the
-  coverage steps are listed as SKIPPED until M1 brings a `[lib]` and a public function.
+  coverage steps were listed as SKIPPED: they need M1's `[lib]` and a public function.
 - **The gate fails when it should.** In scratch copies, two faults stopped it at once (an edited `lib/`, a stale generated file), and
   sixteen more each failed their own step: a changed digest, source, spec fact, model coefficient, integrator, source literal,
   number text, JSON text, map coefficient and model term; a module marked landed with nothing in it; an upstream row closed early; a
@@ -136,15 +158,17 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: the scaffold, `crmath_ext.cyr` with its generated `crmath_data.cyr`, and `numtext.cyr`.
+- **Cyrius port**: six modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3` and `numtext`. No
+  public function yet.
 
 ## Tests
 
-254 assertions in three suites, the same on the three targets: smoke 2, `crmath` 192, `numtext` 60. The Rust test ledger stands at 0 of 403 (389 unit, 5 integration, 9 doc).
+274 assertions in four suites, the same on the three targets: `crmath` 192, `mathx` 16, `numtext` 60, `parity` 6 over 14,129 golden rows. One fuzz
+harness. The Rust test ledger stands at 0 of 403 (389 unit, 5 integration, 9 doc).
 
 ## Dependencies
 
-stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita; for tests, assert and bench.
+stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita, bayan; for tests, assert and bench.
 
 ## Consumers
 
@@ -153,6 +177,6 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M1 Foundation**: `mathx.cyr` (the `_falak_*` wrappers), the vector and state records, owned arrays, the errors with Rust's text, the
-JSON parts and logging; `[lib]` in the manifest and the first bundle. The timings of P1 and P6 are repeated first, when the host is
-quiet.
+**M1 part 2**: owned arrays with `_init`, `_drop` and `_clone`; the `FALAK_ERR_*` codes and `FalakError` with Rust's text, and the four checks of
+`error.rs`; the JSON parts every codec is made of. Then part 3: logging. The timings of P1 and P6 are repeated before M2 records the first
+twin, when the host is quiet.

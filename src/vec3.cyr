@@ -1,0 +1,26 @@
+# vec3.cyr — the records that stand for 1.1.0's `[f64; 3]` and `[f64; 6]` (D9, ADR 007 row 4).
+#
+# A function takes one by pointer and gives one through an out-pointer. Inside another record they lie inline. Cyrius
+# does not take the address of a field, so the inner vector of a record `s` is passed as `&s + offsetof(T, field)`.
+
+# A vector: a position (m), a velocity (m/s), an acceleration (m/s²) or a direction. 1.x's JSON has it as an array of
+# three.
+struct FalakVec3 { x: f64; y: f64; z: f64; }
+
+# A state in the rotating frame of the restricted three-body problem, in its units: 1.1.0's `SynodicState`, `[x, y, z,
+# vx, vy, vz]`. x points from the barycentre to the smaller primary and z along the rotation axis.
+struct FalakSynodicState { x: f64; y: f64; z: f64; vx: f64; vy: f64; vz: f64; }
+
+# The vector at the address `p`.
+#must_use
+fn _falak_vec3_at(p): *FalakVec3 {
+    return p;
+}
+
+# Makes `out` the vector (x, y, z).
+fn _falak_vec3_set(out: *FalakVec3, x: f64, y: f64, z: f64): i64 {
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}

@@ -164,26 +164,22 @@ fi
 run build 'OK \(' cyrius build src/main.cyr build/falak
 clean build
 run scaffold-runs '^falak ready$' ./build/falak
-if grep -q '^\[lib' cyrius.cyml; then
-    run distlib-check 'current: dist/falak.cyr' cyrius distlib --check
-    # The bundle as a consumer takes it: included alone, built without a warning, and run on each target, with events and without.
-    printf 'include "dist/falak.cyr"\n\nalloc_init();\nprintln("falak bundle ready");\nsys_exit_group(0);\n' > "$OUT/consumer.cyr"
-    for t in elf aarch64 pe; do
-        case $t in
-            elf) flag=() how=() ;;
-            aarch64) flag=(--aarch64) how=(qemu-aarch64) ;;
-            pe) flag=(--win) how=(wine) ;;
-        esac
-        for d in plain logging; do
-            [ $d = plain ] && define=() || define=(-D FALAK_LOGGING)
-            run "consumer-$t-$d-build" 'OK \(' cyrius build "${flag[@]}" "${define[@]}" build/gates/consumer.cyr "build/gates/consumer-$t-$d"
-            clean "consumer-$t-$d-build"
-            run "consumer-$t-$d" '^falak bundle ready' "${how[@]}" "build/gates/consumer-$t-$d"
-        done
+run distlib-check 'current: dist/falak.cyr' cyrius distlib --check
+# The bundle as a consumer takes it: included alone, built without a warning, and run on each target, with events and without.
+printf 'include "dist/falak.cyr"\n\nalloc_init();\nprintln("falak bundle ready");\nsys_exit_group(0);\n' > "$OUT/consumer.cyr"
+for t in elf aarch64 pe; do
+    case $t in
+        elf) flag=() how=() ;;
+        aarch64) flag=(--aarch64) how=(qemu-aarch64) ;;
+        pe) flag=(--win) how=(wine) ;;
+    esac
+    for d in plain logging; do
+        [ $d = plain ] && define=() || define=(-D FALAK_LOGGING)
+        run "consumer-$t-$d-build" 'OK \(' cyrius build "${flag[@]}" "${define[@]}" build/gates/consumer.cyr "build/gates/consumer-$t-$d"
+        clean "consumer-$t-$d-build"
+        run "consumer-$t-$d" '^falak bundle ready' "${how[@]}" "build/gates/consumer-$t-$d"
     done
-else
-    skip "the bundle: distlib --check, and a consumer's build on three targets (no [lib] in cyrius.cyml until M1)"
-fi
+done
 
 # ── 3. The suites: ELF, ELF --bounds, aarch64 (qemu), PE (wine) ─────────────────────────────────────────────────────
 suites=$(find tests -name '*.tcyr' | wc -l)
@@ -217,7 +213,7 @@ clean fuzz
 if grep -qE '^(public |pub )?fn falak_' src/*.cyr; then
     run coverage 'Functions executed' cyrius coverage --exec --min 80
 else
-    skip "cyrius coverage --exec --min 80 (no public fn in src/ until M1)"
+    skip "cyrius coverage --exec --min 80 (no public fn in src/ until M1 part 2, the errors)"
 fi
 run audit 'ok: lint clean' cyrius audit
 

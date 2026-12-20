@@ -1,17 +1,139 @@
-# falak fuzz harness
+# falak.fcyr — falak's private parts on random bits, under `cyrius fuzz --poison=ab --bounds`: every f64 there is, not
+# the ones formulas make.
+#
+# Each primitive keeps the symmetry and the range its function has, whatever the argument, and a number's text stays
+# inside the room its printer asks for. Values are parity.tcyr's and cr_verify.py's.
 
-# Fuzz target: checks the `len` bytes at `data`; returns 0 when they are handled.
-fn fuzz_main(data, len) {
-    if (len == 0) { return 0; }
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/numtext.cyr"
+
+const ROUNDS = 400000;
+const ROOM = 512;
+
+var state = 0x2545F4914F6CDD1D;
+var bad = 0;
+
+# The next 64 pseudo-random bits (xorshift64*).
+fn roll(): i64 {
+    state = state ^ (state >> 12);
+    state = state ^ (state << 25);
+    state = state ^ (state >> 27);
+    return state * 0x2545F4914F6CDD1D;
+}
+
+# An f64 of random bits, or every other time one whose size is nearer 1.
+#must_use
+fn any(k): f64 {
+    var bits = roll();
+    if (k % 2 == 1) { bits = (bits & 0x800FFFFFFFFFFFFF) | ((983 + (bits >> 53) % 80) << 52); }
+    return load64(&bits);
+}
+
+# Counts a property that does not hold, and names it and its argument.
+fn want(ok, what: cstring, x: f64): i64 {
+    if (ok == 1) { return 0; }
+    bad = bad + 1;
+    if (bad <= 20) {
+        print(what, strlen(what));
+        print(" at ", 4);
+        fmt_hex(load64(&x));
+        println("");
+    }
     return 0;
 }
 
-# Runs fuzz_main once on a fixed input and reports it.
-fn main() {
-    alloc_init();
-    fuzz_main("test", 4);
-    println("fuzz: ok");
+# 1 when a and b are the same bits, or both a NaN.
+#must_use
+fn same(a: f64, b: f64): i64 {
+    if (a != a && b != b) { return 1; }
+    return load64(&a) == load64(&b);
+}
+
+# The odd and the even functions, and their ranges.
+fn one_argument(x: f64): i64 {
+    var m: f64 = -x;
+    want(same(_falak_sin(m), -_falak_sin(x)), "sin is odd", x);
+    want(same(_falak_cos(m), _falak_cos(x)), "cos is even", x);
+    want(same(_falak_tan(m), -_falak_tan(x)), "tan is odd", x);
+    want(same(_falak_asin(m), -_falak_asin(x)), "asin is odd", x);
+    want(same(_falak_atan(m), -_falak_atan(x)), "atan is odd", x);
+    want(same(_falak_sinh(m), -_falak_sinh(x)), "sinh is odd", x);
+    want(same(_falak_cosh(m), _falak_cosh(x)), "cosh is even", x);
+    want(same(_falak_tanh(m), -_falak_tanh(x)), "tanh is odd", x);
+    want(same(_falak_asinh(m), -_falak_asinh(x)), "asinh is odd", x);
+    want(same(_falak_atanh(m), -_falak_atanh(x)), "atanh is odd", x);
+    want(same(_falak_cbrt(m), -_falak_cbrt(x)), "cbrt is odd", x);
+    var s, c = _falak_sin_cos(x);
+    var finite = _falak_is_finite(x);
+    want(finite == (f64_abs(s) <= 1.0 && f64_abs(c) <= 1.0), "a sine and a cosine in [-1, 1]", x);
+    var a: f64 = _falak_acos(x);
+    want((f64_abs(x) <= 1.0) == (a >= 0.0 && a <= _FALAK_PI), "acos in [0, π], for x in [-1, 1] alone", x);
+    var e: f64 = _falak_exp(x);
+    want((x == x) == (e >= 0.0), "exp is not negative", x);
+    var l: f64 = _falak_ln(x);
+    want((x >= 0.0) == (l == l), "ln of x ≥ 0 alone", x);
+    want((_falak_log1p(x) == _falak_log1p(x)) == (x >= -1.0), "log1p of x ≥ -1 alone", x);
+    want((_falak_expm1(x) >= -1.0) == (x == x), "expm1 from -1", x);
     return 0;
+}
+
+# The functions of two arguments.
+fn two_arguments(x: f64, y: f64): i64 {
+    var r: f64 = _falak_rem_euclid(x, y);
+    var none = _falak_is_finite(x) == 0 || y == 0.0 || y != y;
+    want(none == (r != r), "rem_euclid is a NaN for the invalid alone", x);
+    if (none == 0) { want(r >= 0.0 && r <= f64_abs(y), "rem_euclid in [0, |y|]", x); }
+    var h: f64 = _falak_hypot(x, y);
+    want(same(h, _falak_hypot(y, x)), "hypot of either order", x);
+    if (x == x && y == y) {
+        want(h >= _falak_max(f64_abs(x), f64_abs(y)), "hypot is no less than either", x);
+        want(_falak_max(x, y) >= _falak_min(x, y), "max is no less than min", x);
+        want(f64_abs(_falak_atan2(x, y)) <= _FALAK_PI, "atan2 in [-π, π]", x);
+    }
+    want(_falak_total_cmp(x, y) == 0 - _falak_total_cmp(y, x), "total_cmp turns round", x);
+    want(same(f64_abs(_falak_copysign(x, y)), f64_abs(x)), "copysign keeps the size", x);
+    want(_falak_powf(x, y) >= 0.0 || x < 0.0 || x != x || y != y, "a power of x ≥ 0 is not negative", x);
+    var n = 1 + (roll() >> 1) % 60;
+    want(same(_falak_powi(x, n), ganita_f64_pow_cr(x, f64_from(n))), "powi is pow", x);
+    return 0;
+}
+
+# Every text of x ends inside its printer's room, with nothing written past it.
+fn texts(x: f64): i64 {
+    var room[ROOM];
+    memset(&room, 7, ROOM);
+    var n = _falak_display(x, &room);
+    want(n > 0 && n <= _FALAK_F64_TEXT && load8(&room + _FALAK_F64_TEXT) == 7, "{} in its room", x);
+    var places = (roll() >> 1) % 41;
+    memset(&room, 7, ROOM);
+    n = _falak_fixed(x, places, &room);
+    want(n > 0 && n <= 351 && load8(&room + n) == 7, "{:.N} in its room", x);
+    memset(&room, 7, ROOM);
+    n = _falak_lower_exp(x, places, &room);
+    want(n > 0 && n <= 48 && load8(&room + n) == 7, "{:.Ne} in its room", x);
+    return 0;
+}
+
+# Runs the rounds; a property that failed fails the harness.
+fn main(): i64 {
+    alloc_init();
+    var k = 0;
+    while (k < ROUNDS) {
+        var x: f64 = any(k);
+        one_argument(x);
+        two_arguments(x, any(k >> 1));
+        if (k % 8 == 0) { texts(any(k >> 3)); }
+        k = k + 1;
+    }
+    print("fuzz: ", 6);
+    print_num(ROUNDS);
+    print(" rounds, ", 9);
+    print_num(bad);
+    println(" properties broken");
+    return bad > 0;
 }
 
 var r = main();

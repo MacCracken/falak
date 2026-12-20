@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every Cyrius file formatted, lint-clean and documented, the entry vetted, and from M1 the bundle lint-clean and vetted. One
+# Every Cyrius file formatted, lint-clean and documented, the entry vetted, and each bundle lint-clean and vetted. One
 # line a refusal. (tara 2.1.0's script.)
 #
 # `cyrius lint` exits 0 with warnings, so its warning lines are read, not only its status.

@@ -1,9 +1,19 @@
-# numtext.cyr — Rust's `{:.N}` and `{:.Ne}` of an f64 (D8): three of 1.1.0's messages print a number so. `{}` is bayan's
-# bayan_f64_to_display. UPSTREAM(L3): delete this file when the stdlib has a fixed-precision printer with Rust's text.
+# numtext.cyr — the text Rust gives an f64 in 1.1.0's messages (D8): `{}`, which is bayan's, and the two that three
+# messages use, `{:.N}` and `{:.Ne}`. UPSTREAM(L3): those two go when the stdlib has a fixed-precision printer with
+# Rust's text.
 #
-# The text is the exact value rounded once, half to even. A finite x is m·2^k with an integer m < 2^53, which is a whole
-# number of 10^-s with s = max(0, −k): m·2^k, or m·5^s. Those digits are written out in full, at most 767 of them, so
-# nothing is estimated. They are held nine to a word, the lowest word first.
+# Their text is the exact value rounded once, half to even. A finite x is m·2^k with an integer m < 2^53, which is a
+# whole number of 10^-s with s = max(0, −k): m·2^k, or m·5^s. Those digits are written out in full, at most 767 of
+# them, so nothing is estimated. They are held nine to a word, the lowest word first.
+
+# The longest `{}` is 327 bytes, the negative smallest subnormal's. bayan asks for 330.
+const _FALAK_F64_TEXT = 336;
+
+# Rust's `{}` of x at `out`, which has room for _FALAK_F64_TEXT bytes: the shortest digits that read back as x, written
+# without an exponent. Returns the length.
+fn _falak_display(x: f64, out): i64 {
+    return bayan_f64_to_display(load64(&x), out);
+}
 
 const _FALAK_NT_WORDS = 88;                  # nine digits each: 792, over the 767 the smallest subnormals reach
 const _FALAK_NT_BASE = 1000000000;

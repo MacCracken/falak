@@ -1,0 +1,262 @@
+# mathx.cyr — the primitives every formula goes through: correctly rounded transcendentals, and Rust's float rules (D12,
+# ADR 009).
+# own: Rust's std has them, not 1.1.0's text
+#
+# falak calls these and never the compiler's sin, cos, exp and ln builtins, which are neither correctly rounded nor the
+# same on every target. Each transcendental wraps one function of ganita's correctly rounded tier or of
+# src/crmath_ext.cyr, so a change of provider is this file. Their special values are C99 Annex F's, as glibc's are.
+# `f64_sqrt`, `f64_floor`, `f64_ceil` and `f64_abs` are called as they are: the hardware's are exact or rounded once.
+
+# sin x, correctly rounded: Rust's `x.sin()`.
+#must_use
+fn _falak_sin(x: f64): f64 {
+    return ganita_f64_sin_cr(x);
+}
+
+# cos x, correctly rounded: Rust's `x.cos()`.
+#must_use
+fn _falak_cos(x: f64): f64 {
+    return ganita_f64_cos_cr(x);
+}
+
+# (sin x, cos x), each correctly rounded: Rust's `x.sin_cos()`.
+#must_use
+fn _falak_sin_cos(x: f64): (f64, f64) {
+    return ganita_f64_sincos_cr(x);
+}
+
+# tan x, correctly rounded: Rust's `x.tan()`.
+#must_use
+fn _falak_tan(x: f64): f64 {
+    return ganita_f64_tan_cr(x);
+}
+
+# The arcsine, correctly rounded: Rust's `x.asin()`.
+#must_use
+fn _falak_asin(x: f64): f64 {
+    return ganita_f64_asin_cr(x);
+}
+
+# The arccosine, correctly rounded: Rust's `x.acos()`.
+#must_use
+fn _falak_acos(x: f64): f64 {
+    return ganita_f64_acos_cr(x);
+}
+
+# The arctangent, correctly rounded: Rust's `x.atan()`.
+#must_use
+fn _falak_atan(x: f64): f64 {
+    return ganita_f64_atan_cr(x);
+}
+
+# The angle of the point (x, y), correctly rounded: Rust's `y.atan2(x)`.
+#must_use
+fn _falak_atan2(y: f64, x: f64): f64 {
+    return ganita_f64_atan2_cr(y, x);
+}
+
+# sinh x, correctly rounded: Rust's `x.sinh()`.
+#must_use
+fn _falak_sinh(x: f64): f64 {
+    return _falak_cr_sinh(x);
+}
+
+# cosh x, correctly rounded: Rust's `x.cosh()`.
+#must_use
+fn _falak_cosh(x: f64): f64 {
+    return _falak_cr_cosh(x);
+}
+
+# tanh x, correctly rounded: Rust's `x.tanh()`.
+#must_use
+fn _falak_tanh(x: f64): f64 {
+    return ganita_f64_tanh_cr(x);
+}
+
+# The inverse hyperbolic sine, correctly rounded: Rust's `x.asinh()`.
+#must_use
+fn _falak_asinh(x: f64): f64 {
+    return _falak_cr_asinh(x);
+}
+
+# The inverse hyperbolic tangent, correctly rounded: Rust's `x.atanh()`.
+#must_use
+fn _falak_atanh(x: f64): f64 {
+    return _falak_cr_atanh(x);
+}
+
+# e^x, correctly rounded: Rust's `x.exp()`.
+#must_use
+fn _falak_exp(x: f64): f64 {
+    return ganita_f64_exp_cr(x);
+}
+
+# e^x - 1, correctly rounded, with no cancellation near 0: Rust's `x.exp_m1()`.
+#must_use
+fn _falak_expm1(x: f64): f64 {
+    return ganita_f64_expm1_cr(x);
+}
+
+# The natural logarithm, correctly rounded: Rust's `x.ln()`.
+#must_use
+fn _falak_ln(x: f64): f64 {
+    return ganita_f64_ln_cr(x);
+}
+
+# ln(1 + x), correctly rounded, with no cancellation near 0: Rust's `x.ln_1p()`.
+#must_use
+fn _falak_log1p(x: f64): f64 {
+    return ganita_f64_log1p_cr(x);
+}
+
+# √(x² + y²), correctly rounded, with no overflow on the way: Rust's `x.hypot(y)`.
+#must_use
+fn _falak_hypot(x: f64, y: f64): f64 {
+    return ganita_f64_hypot_cr(x, y);
+}
+
+# The cube root, correctly rounded: Rust's `x.cbrt()`.
+#must_use
+fn _falak_cbrt(x: f64): f64 {
+    var r: f64 = ganita_f64_cbrt(x);
+    return r;
+}
+
+# x^y, correctly rounded: Rust's `x.powf(y)`.
+#must_use
+fn _falak_powf(x: f64, y: f64): f64 {
+    return ganita_f64_pow_cr(x, y);
+}
+
+# x^n for an integer n, rounded once. Rust's `x.powi(n)` multiplies repeatedly and rounds each time, so from n = 3 on
+# it can be an ulp or more away (ADR 007 row 11). x * x is one rounding, so it is already x² correctly rounded.
+#
+# For an n of 3 to 40 and a result well inside the f64s, the power is worked out in integers. x is m 2^(e - 63), with m
+# of 64 bits, and of each product with it the top 64 bits are held. That cuts off less than 2 units of the last of them,
+# so after n - 1 products the true power is at or above what is held, by less than 4n units. An f64 keeps 53 of the 64
+# bits, and the other eleven say which way to round, unless 1024, half of an f64's last place, is within those 4n units
+# above them. Then, and for any other x or n, ganita's pow decides. (tara 2.0.1's.)
+#must_use
+fn _falak_powi(x: f64, n): f64 {
+    if (n == 2) { return x * x; }
+    var bits = load64(&x);
+    var e = ((bits >> 52) & 0x7FF) - 1023;
+    if (n < 3 || n > 40 || e * n < -900 || e * n > 900) { return ganita_f64_pow_cr(x, f64_from(n)); }
+    var one = (bits << 11) | (1 << 63);
+    var held = one;
+    var exponent = e;
+    var k = n;
+    while (k > 1) {
+        var high = mulh64(held, one);          # unsigned, as `one` and `held` are
+        exponent = exponent + e;
+        if (high < 0) {
+            exponent = exponent + 1;
+        } else {
+            high = high << 1;
+        }
+        held = high;
+        k = k - 1;
+    }
+    var rest = held & 0x7FF;
+    if (rest <= 1024 && rest + 4 * n >= 1024) { return ganita_f64_pow_cr(x, f64_from(n)); }
+    # The 53rd bit adds one to the exponent, and a round up past the last 53-bit number another.
+    var out = ((exponent + 1022) << 52) + (held >> 11) + (rest > 1024);
+    if (bits < 0 && (n & 1) == 1) { out = out | (1 << 63); }
+    return load64(&out);
+}
+
+# Degrees as radians: Rust's `x.to_radians()`, one multiplication.
+#must_use
+#pure
+fn _falak_to_radians(x: f64): f64 {
+    return x * _FALAK_RADS_PER_DEG;
+}
+
+# Radians as degrees: Rust's `x.to_degrees()`, one multiplication.
+#must_use
+#pure
+fn _falak_to_degrees(x: f64): f64 {
+    return x * _FALAK_DEGS_PER_RAD;
+}
+
+# The larger of a and b: Rust's `a.max(b)`. A NaN operand is ignored, so the result is a NaN only when both are. Equal
+# operands, zeros of either sign included, give b. This and the functions below it follow lib/math.cyr's, with typed
+# operands and results, so that they can stand in an expression.
+#must_use
+#pure
+fn _falak_max(a: f64, b: f64): f64 {
+    if (b != b) { return a; }
+    if (a > b) { return a; }
+    return b;
+}
+
+# The smaller of a and b, by the same rules: Rust's `a.min(b)`.
+#must_use
+#pure
+fn _falak_min(a: f64, b: f64): f64 {
+    if (b != b) { return a; }
+    if (a < b) { return a; }
+    return b;
+}
+
+# x held to [lo, hi]: Rust's `x.clamp(lo, hi)`. A NaN x passes through, and a zero keeps its sign. Rust panics when lo
+# > hi or a bound is a NaN, and so falak checks its bounds before it calls this.
+#must_use
+#pure
+fn _falak_clamp(x: f64, lo: f64, hi: f64): f64 {
+    if (x < lo) { return lo; }
+    if (x > hi) { return hi; }
+    return x;
+}
+
+# The least non-negative remainder of x / y: Rust's `x.rem_euclid(y)`. The remainder is exact, and |y| is added to a
+# negative one and the sum rounded, so a tiny negative x gives |y| itself. −0 stays −0.
+#must_use
+fn _falak_rem_euclid(x: f64, y: f64): f64 {
+    var r: f64 = f64_rem_euclid(x, y);
+    return r;
+}
+
+# |x| with the sign of y, a zero's or a NaN's too: Rust's `x.copysign(y)`.
+#must_use
+#pure
+fn _falak_copysign(x: f64, y: f64): f64 {
+    var r: f64 = f64_copysign(x, y);
+    return r;
+}
+
+# 1 with the sign of x, a zero's too, and a NaN for a NaN: Rust's `x.signum()`.
+#must_use
+#pure
+fn _falak_signum(x: f64): f64 {
+    if (x != x) { return x; }
+    return _falak_copysign(1.0, x);
+}
+
+# 1 when x is neither infinite nor a NaN: Rust's `x.is_finite()`.
+#must_use
+#pure
+fn _falak_is_finite(x: f64): i64 {
+    return f64_is_finite(x);
+}
+
+# −1, 0 or 1 as a comes before b, is the same bits, or comes after it, in an order that has −0 before 0 and a NaN past
+# the infinity of its sign: Rust's `a.total_cmp(&b)`.
+#must_use
+#pure
+fn _falak_total_cmp(a: f64, b: f64): i64 {
+    return f64_total_cmp(a, b);
+}
+
+# 1 when the `n` f64s at `a` and `b` are equal one by one, as Rust's `==` compares them: a NaN equals nothing, and 0.0
+# is −0.0.
+#must_use
+fn _falak_same_f64s(a, b, n): i64 {
+    while (n > 0) {
+        n = n - 1;
+        var x: f64 = load64(a + 8 * n);
+        var y: f64 = load64(b + 8 * n);
+        if (x != y) { return 0; }
+    }
+    return 1;
+}
