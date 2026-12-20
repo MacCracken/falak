@@ -26,7 +26,7 @@ fn _par_bodies(from, bodies): i64 {
 
 # Makes `system` a new one from the row's inputs from `from` on: the square of the softening, and the bodies.
 fn _par_system(system: *FalakSystem, from): i64 {
-    var bodies[1152];
+    var bodies[1152];        # PAR_MAX cells are at most 16 bodies of 72 bytes
     falak_system_init(system, 0);
     system.softening_sq = load64(&_par_in_val + 8 * from);
     var n = _par_bodies(from + 1, &bodies);
@@ -85,6 +85,42 @@ fn _par_pull_row(system: *FalakSystem): i64 {
     return 0;
 }
 
+# The pull by the tree: of the row's own bodies, or for a row of a cluster, its digest. The buffer held something else.
+fn _par_tree_row(theta: f64, of_cluster): i64 {
+    var system: FalakSystem;
+    var acc: FalakBuf;
+    var junk: FalakSynodicState;
+    var e = FALAK_ERR_NONE;
+    if (of_cluster == 1) {
+        e = cluster(&system, load64(&_par_in_val + 16), load64(&_par_in_val + 24), load64(&_par_in_val + 32),
+          load64(&_par_in_val + 40));
+    } else {
+        e = _par_system(&system, 2);
+    }
+    memset(&junk, 9, sizeof(FalakSynodicState));
+    falak_buf_init(&acc, 0);
+    e = e | _falak_buf_append(&acc, &junk, 2, sizeof(FalakVec3));
+    var criterion = _par_in_enum(1, &_falak_opening_criterion_name, _FALAK_OPENING_CRITERIA);
+    e = e | falak_nbody_compute_accelerations_barnes_hut_with(&acc, &system, theta, criterion);
+    var n = 3 * falak_system_len(&system);
+    if (e != FALAK_ERR_NONE || 3 * acc.len != n) { _par_got(105, 0); }
+    if (criterion == FALAK_OPENING_CRITERION_GEOMETRIC) {
+        var plain: FalakBuf;
+        falak_buf_init(&plain, 0);
+        e = falak_nbody_compute_accelerations_barnes_hut(&plain, &system, theta);
+        if (e != FALAK_ERR_NONE || memeq(plain.ptr, acc.ptr, 8 * n) == 0) { _par_got(105, 0); }
+        falak_buf_drop(&plain);
+    }
+    var k = 0;
+    while (k < n && of_cluster == 0) {
+        _par_got_f(load64(acc.ptr + 8 * k));
+        k = k + 1;
+    }
+    if (of_cluster == 1) { _par_got(105, digest_of(acc.ptr, n)); }
+    falak_buf_drop(&acc);
+    return falak_system_drop(&system);
+}
+
 # System::new: the softening's square and how many bodies it has, or why there is none.
 fn _par_system_new(err: *FalakError, text: *FalakBuf): i64 {
     var bodies[1152];
@@ -125,6 +161,14 @@ fn _par_nbody(fp, n, err: *FalakError, text: *FalakBuf): i64 {
         return 1;
     }
     var x: f64 = load64(&_par_in_val);
+    if (_par_eq(fp, n, "nbody::compute_accelerations_barnes_hut_with") == 1) {
+        _par_tree_row(x, 0);
+        return 1;
+    }
+    if (_par_eq(fp, n, "nbody::compute_accelerations_barnes_hut_with(cluster)") == 1) {
+        _par_tree_row(x, 1);
+        return 1;
+    }
     var y: f64 = load64(&_par_in_val + 8);
     var z: f64 = load64(&_par_in_val + 16);
     var got: f64[2];

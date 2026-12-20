@@ -1,0 +1,93 @@
+# barnes_hut.bcyr — the twins of 1.1.0's criterion benches of its tree, with their inputs. The Rust column is
+# docs/benchmarks-rust-v-cyrius.md's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/nbody.cyr"
+include "src/barnes_hut.cyr"
+
+const CALLS = 8;          # calls a window
+const WINDOWS = 15;       # the least of these is the figure to read on a busy host
+
+var system: i64[5];       # a FalakSystem
+var acc: i64[4];          # a FalakBuf
+var sink = 0;
+var seed = 0x2545F4914F6CDD1D;
+
+# The next coordinate of the cluster, from -1e11 to 1e11 m: 1.1.0's linear congruential generator.
+fn next(): f64 {
+    seed = seed * 6364136223846793005 + 1442695040888963407;
+    return f64_from(seed >> 11) / 9007199254740992.0 * 200000000000.0 - 100000000000.0;
+}
+
+# Makes the system 200 bodies of 1e24 kg at rest, softened by 1000 km.
+fn setup(): i64 {
+    var bodies: FalakBuf;
+    var b: FalakBody;
+    var place: FalakVec3;
+    var still: FalakVec3;
+    _falak_vec3_set(&still, 0.0, 0.0, 0.0);
+    falak_buf_init(&bodies, 0);
+    falak_buf_init(&acc, 0);
+    var e = FALAK_ERR_NONE;
+    var k = 0;
+    while (k < 200) {
+        place.x = next();
+        place.y = next();
+        place.z = next();
+        falak_body_new(&b, &place, &still, 1000000000000000000000000.0);
+        e = e | _falak_buf_append(&bodies, &b, 1, sizeof(FalakBody));
+        k = k + 1;
+    }
+    e = e | falak_system_new(&system, bodies.ptr, 200, 1000000.0, 0);
+    falak_buf_drop(&bodies);
+    return e;
+}
+
+# One bench by number; 0 is the loop's floor.
+fn call(which): i64 {
+    if (which == 0) { return 0; }
+    if (which == 1) { return falak_nbody_compute_accelerations_barnes_hut(&acc, &system, 0.5); }
+    return falak_nbody_compute_accelerations_barnes_hut_with(&acc, &system, 0.5, FALAK_OPENING_CRITERION_BARNES);
+}
+
+# Times WINDOWS windows of CALLS calls of bench `which`.
+fn measure(name, which) {
+    var b = bench_new(name);
+    var w = 0;
+    while (w < WINDOWS) {
+        var i = 0;
+        bench_batch_start(b);
+        while (i < CALLS) {
+            sink = sink + call(which);
+            i = i + 1;
+        }
+        bench_batch_stop(b, CALLS);
+        w = w + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# Runs the benches.
+# rust benches/benchmarks.rs: barnes_hut(200;theta=0.5), barnes_hut_with(200;theta=0.5;Barnes)
+fn main(): i64 {
+    alloc_init();
+    if (setup() != FALAK_ERR_NONE) { return 1; }
+    measure("barnes_hut_floor", 0);
+    measure("barnes_hut(200;theta=0.5)", 1);
+    measure("barnes_hut_with(200;theta=0.5;Barnes)", 2);
+    if (sink == 1) { println("sink"); }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

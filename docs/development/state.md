@@ -32,12 +32,30 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M4 part 2: maneuvers, and the milestone's close | done 2026-12-19 (be39ab3). **M4 is complete**; A29 accepted |
 | M5 part 1: transfers between circular orbits | done 2026-12-19 (a0d7ce6) |
 | M5 part 2: Lambert's problem, single and multi-revolution, and the milestone's close | done 2026-12-19 (0f51fd8). **M5 is complete** |
-| M6 part 1: bodies and systems, direct gravity, the integrators | done 2026-12-19, to be committed |
-| M6 part 2: the Barnes–Hut tree, and the milestone's close | next |
-| M7–M9 | — |
+| M6 part 1: bodies and systems, direct gravity, the integrators | done 2026-12-19 (c541952) |
+| M6 part 2: the Barnes–Hut tree, and the milestone's close | done 2026-12-19, to be committed. **M6 is complete** |
+| M7: propagation | next |
+| M8–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M6 part 2, 2026-12-19
+
+- **`src/barnes_hut.cyr`**: gravity with far groups of bodies as one point, by either opening criterion. The last 8 of M6's 53 items. No new row of
+  [ADR 007](../adr/007-port-api-divergences.md).
+- **A node arena (D11)**: the cells are one array, and when the last body is in they are laid out in the order 1.1.0 visits them, each with the place where what comes after
+  its whole subtree begins. The walk is one loop with no recursion, and one comparison serves both criteria.
+- **1.0.1's bits**: the twelve digests it recorded of its own random clusters, every bit of 200 and 300 bodies' accelerations, are the port's and the model's.
+- **Measured, and ported as it is**: with a θ of 0 the tree is as exact as direct summation, at worst 1.2 of K = 16. The centre that a cell keeps as a running mean drifts by up to
+  43 units in the last place for ten thousand bodies far from the origin. Only a cell that counts as one point uses it, where the method itself is good to a hundredth.
+- **806 golden rows** for the tree: 720 systems of up to fourteen bodies, in places of their own, sharing some, on the planes that cut the cubes, an f64 apart or nowhere; and 86 clusters of
+  up to a thousand, built from a seed on both sides and compared by a digest of every bit.
+- **Planted faults**: 71. Ten were missed at first. Five change no result, one of them a line that nothing read, which is gone. The other five are caught now: by an allocator that refuses
+  once and gives out memory that is not clean, and by a row that the greatest depth decides.
+- **The gate**: all 56 steps pass in 325 s, none skipped; 100 % of the 231 public functions run.
+- **Two benches**: 470 µs for 200 bodies by the geometric criterion and 522 µs by Barnes's, both 2.5 times Rust's ([benchmarks](../benchmarks-rust-v-cyrius.md)).
+- **M6 closes** with its surface at 53 of 53, its 48 Rust tests and its 5 benches.
 
 ### M6 part 1, 2026-12-19
 
@@ -376,15 +394,15 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: twenty-four modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+- **Cyrius port**: twenty-five modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
   `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated), `ephemeris`, `perturbation`,
-  `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert`, `nbody` and `bridge`.
+  `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert`, `nbody`, `barnes_hut` and `bridge`.
 
 ## Tests
 
-1,867 assertions in eighteen suites, the same on the three targets: `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
+2,385 assertions in nineteen suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
 `frame` 66, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `nbody` 288, `numtext` 60, `orbit` 60, `parity` 19, `perturbation` 48,
-`state` 86, `transfer` 143. They replay 54,664 golden rows. Two fuzz harnesses. The Rust test ledger stands at 303 of 403 (389 unit, 5 integration,
+`state` 86, `transfer` 143. They replay 55,519 golden rows. Two fuzz harnesses. The Rust test ledger stands at 317 of 403 (389 unit, 5 integration,
 9 doc).
 
 ## Dependencies
@@ -398,4 +416,4 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M6 part 2**: the Barnes–Hut tree as a node arena, with both opening criteria: the last 8 of M6's 53 items, 14 tests and 2 benches.
+**M7**: propagation. Kepler's, Cowell's and Encke's methods with the callbacks of ADR 011, then the mean elements of Brouwer and Lyddane.

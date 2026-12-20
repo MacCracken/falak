@@ -1,0 +1,685 @@
+# barnes_hut.tcyr — 1.1.0's tests of its tree: against direct summation and against what 1.0.1 gave, with both criteria,
+# for bodies in one place, an f64 apart, and nowhere. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/nbody.cyr"
+include "src/barnes_hut.cyr"
+include "tests/cluster.cyr"
+
+const GEOMETRIC = FALAK_OPENING_CRITERION_GEOMETRIC;
+const BARNES = FALAK_OPENING_CRITERION_BARNES;
+const MU_EARTH = 398600441800000.0;
+const AU = 149597870700.0;
+
+# Adds a body at rest to the system, unchecked.
+fn put(system: *FalakSystem, x: f64, y: f64, z: f64, mass: f64): i64 {
+    var b: FalakBody;
+    var place: FalakVec3;
+    var still: FalakVec3;
+    _falak_vec3_set(&place, x, y, z);
+    _falak_vec3_set(&still, 0.0, 0.0, 0.0);
+    falak_body_new(&b, &place, &still, mass);
+    return _falak_buf_append(_falak_system_bodies(system), &b, 1, sizeof(FalakBody));
+}
+
+# Makes `system` a new one with no body.
+fn start(system: *FalakSystem, softening: f64): i64 {
+    falak_system_init(system, 0);
+    system.softening_sq = softening * softening;
+    return 0;
+}
+
+# The pull on body k, as the buffer has it.
+fn pull_at(acc: *FalakBuf, k): *FalakVec3 {
+    return acc.ptr + k * sizeof(FalakVec3);
+}
+
+# The length of a vector.
+fn size_of(v: *FalakVec3): f64 {
+    return f64_sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+}
+
+# |a − b|/|b|
+fn off(a: *FalakVec3, b: *FalakVec3): f64 {
+    var d: FalakVec3;
+    _falak_vec3_set(&d, a.x - b.x, a.y - b.y, a.z - b.z);
+    return size_of(&d) / size_of(b);
+}
+
+# The pull by the tree into `acc`, which is a buffer already.
+fn tree(acc: *FalakBuf, system: *FalakSystem, theta: f64, criterion): i64 {
+    var code = falak_nbody_compute_accelerations_barnes_hut_with(acc, system, theta, criterion);
+    return assert_eq(code, FALAK_ERR_NONE, "a tree");
+}
+
+# The worst |a − b|/|b| of the bodies from `from` to before `to`, an infinity where one is a NaN.
+fn worst(a: *FalakBuf, b: *FalakBuf, from, to): f64 {
+    var most: f64 = 0.0;
+    while (from < to) {
+        var e: f64 = off(pull_at(a, from), pull_at(b, from));
+        if (e != e) { return F64_INFINITY; }
+        most = _falak_max(most, e);
+        from = from + 1;
+    }
+    return most;
+}
+
+# 1 when two buffers hold the same bits.
+fn same(a: *FalakBuf, b: *FalakBuf): i64 {
+    return a.len == b.len && memeq(a.ptr, b.ptr, a.len * sizeof(FalakVec3)) == 1;
+}
+
+# 1 when every number of the buffer is finite.
+fn all_finite(a: *FalakBuf): i64 {
+    return falak_require_all_finite(a.ptr, 3 * a.len, "", 0) == FALAK_ERR_NONE;
+}
+
+# 1 when two buffers have their NaNs in the same places.
+fn same_nans(a: *FalakBuf, b: *FalakBuf): i64 {
+    var k = 0;
+    while (k < 3 * a.len) {
+        var x: f64 = load64(a.ptr + 8 * k);
+        var y: f64 = load64(b.ptr + 8 * k);
+        if ((x != x) != (y != y)) { return 0; }
+        k = k + 1;
+    }
+    return a.len == b.len;
+}
+
+# The f64 above a positive one.
+fn next_up(x: f64): f64 {
+    var y: f64 = load64(&x) + 1;
+    return y;
+}
+
+# rust src/nbody.rs: barnes_hut_matches_direct_two_body, barnes_hut_newton_third_law, barnes_hut_single_body
+# rust src/nbody.rs: barnes_hut_approximate_accuracy
+fn few() {
+    test_group("a few bodies");
+    var system: FalakSystem;
+    var direct: FalakBuf;
+    var acc: FalakBuf;
+    falak_buf_init(&direct, 0);
+    falak_buf_init(&acc, 0);
+    start(&system, 0.0);
+    put(&system, 0.0, 0.0, 0.0, 5972000000000000000000000.0);
+    put(&system, 7000000.0, 0.0, 0.0, 1.0);
+    var earth: *FalakBody = _falak_system_body(&system, 0);
+    earth.has_mu = 1;
+    earth.mu = MU_EARTH;
+    falak_nbody_compute_accelerations(&direct, &system);
+    tree(&acc, &system, 0.0, GEOMETRIC);
+    assert(worst(&acc, &direct, 0, 2) < 0.0000000001, "with a θ of 0 the pull is direct summation's");
+    tree(&acc, &system, 0.5, GEOMETRIC);
+    var net: f64 = load64(acc.ptr);
+    net = 5972000000000000000000000.0 * net;
+    var other: f64 = load64(acc.ptr + 24);
+    assert(f64_abs(net + other) < 0.001, "what one pulls, the other pulls back");
+    falak_system_drop(&system);
+    start(&system, 0.0);
+    put(&system, 0.0, 0.0, 0.0, 1000000000000000000000000000000.0);
+    var way = 0;
+    while (way < 2) {
+        tree(&acc, &system, 0.5, way);
+        var alone: *FalakVec3 = pull_at(&acc, 0);
+        assert(acc.len == 1 && alone.x == 0.0 && alone.y == 0.0 && alone.z == 0.0, "a body alone is not pulled");
+        way = way + 1;
+    }
+    put(&system, 10000000000.0, 0.0, 0.0, 10000000000000000000000000000.0);
+    put(&system, 0.0, 20000000000.0, 0.0, 10000000000000000000000000000.0);
+    put(&system, -10000000000.0, -10000000000.0, 0.0, 10000000000000000000000000000.0);
+    put(&system, 5000000000.0, 5000000000.0, 5000000000.0, 10000000000000000000000000000.0);
+    falak_nbody_compute_accelerations(&direct, &system);
+    tree(&acc, &system, 0.5, GEOMETRIC);
+    assert(worst(&acc, &direct, 0, 5) < 0.01, "a θ of 0.5 is good to a hundredth for five");
+    falak_system_drop(&system);
+    start(&system, 0.0);
+    assert_eq(falak_nbody_compute_accelerations_barnes_hut(&acc, &system, 0.5), FALAK_ERR_NONE, "no body at all");
+    assert_eq(acc.len, 0, "... has no pull");
+    falak_system_drop(&system);
+    falak_buf_drop(&acc);
+    return falak_buf_drop(&direct);
+}
+
+# rust src/nbody.rs: barnes_hut_coincident_bodies_match_direct
+fn coincident() {
+    test_group("bodies in one place");
+    var system: FalakSystem;
+    var direct: FalakBuf;
+    var acc: FalakBuf;
+    falak_buf_init(&direct, 0);
+    falak_buf_init(&acc, 0);
+    start(&system, 1000.0);
+    put(&system, 0.0, 0.0, 0.0, 1000000000000000000000000.0);
+    put(&system, 0.0, 0.0, 0.0, 1000000000000000000000000.0);
+    put(&system, 10000000.0, 0.0, 0.0, 10000000000000000000000.0);
+    falak_nbody_compute_accelerations(&direct, &system);
+    var s2: f64 = 10000000.0 * 10000000.0 + 1000000.0;
+    var by: f64 = FALAK_G * 10000000.0 / (s2 * f64_sqrt(s2));
+    var theta: f64 = 0.0;
+    var k = 0;
+    while (k < 8) {
+        theta = 0.5 * f64_from(k / 2);
+        if (k / 2 == 3) { theta = 2.0; }
+        tree(&acc, &system, theta, k % 2);
+        var near: *FalakVec3 = pull_at(&acc, 1);
+        var far: *FalakVec3 = pull_at(&acc, 2);
+        var a: f64 = by * 10000000000000000000000.0;
+        var b: f64 = by * 2000000000000000000000000.0;
+        assert(f64_abs(near.x / a - 1.0) < 0.000000000001, "the third pulls each of two");
+        assert(f64_abs(far.x / b + 1.0) < 0.000000000001, "... which pull it both");
+        assert(worst(&acc, &direct, 0, 3) < 0.000000000001, "... as direct summation has it");
+        k = k + 1;
+    }
+    falak_system_drop(&system);
+    falak_buf_drop(&acc);
+    return falak_buf_drop(&direct);
+}
+
+# Five bodies in one place, pairs an f64 apart, of which the far one is finer than the deepest cell, and far ones.
+fn crowd(system: *FalakSystem, last): i64 {
+    start(system, 1000.0);
+    var k = 0;
+    while (k < 5) {
+        put(system, 1000000000.0, -2000000000.0, 3000000000.0, 100000000000000000000000.0);
+        k = k + 1;
+    }
+    var x: f64 = 100000000000.0;
+    var big: f64 = 100000000000000000000.0;
+    put(system, x, 0.0, 0.0, 10000000000000000000000.0);
+    put(system, next_up(x), 0.0, 0.0, 20000000000000000000000.0);
+    put(system, big, 0.0, 0.0, 10000000000000000000000.0);
+    put(system, next_up(big), 0.0, 0.0, 30000000000000000000000.0);
+    put(system, -big, 50000000000.0, 0.0, 10000000000000000000000000.0);
+    if (last == 1) { put(system, 0.0, 0.0, -70000000000.0, 1000000000000000000000000.0); }
+    return 0;
+}
+
+# The Sun, the Earth and Jupiter, at rest.
+fn three(system: *FalakSystem): i64 {
+    start(system, 0.0);
+    put(system, 1000000.0, -2000000.0, 300000.0, 1989000000000000000000000000000.0);
+    put(system, AU * 0.8, AU * 0.6, AU * 0.01, 5972000000000000000000000.0);
+    return put(system, -5.2 * AU * 0.6, 5.2 * AU * 0.8, 0.02 * AU, 1898000000000000000000000000.0);
+}
+
+# rust src/nbody.rs: barnes_hut_degenerate_positions_terminate, barnes_criterion_edge_cases
+fn degenerate() {
+    test_group("places that no cell can part, and none at all");
+    var system: FalakSystem;
+    var direct: FalakBuf;
+    var acc: FalakBuf;
+    falak_buf_init(&direct, 0);
+    falak_buf_init(&acc, 0);
+    var way = 0;
+    while (way < 2) {
+        crowd(&system, 1 - way);
+        falak_nbody_compute_accelerations(&direct, &system);
+        tree(&acc, &system, 0.0, way);
+        assert(worst(&acc, &direct, 0, acc.len) < 0.000000000001, "with a θ of 0, direct summation");
+        tree(&acc, &system, 0.5, way);
+        assert_eq(all_finite(&acc), 1, "with one of 0.5, a number for each");
+        tree(&acc, &system, 1.0, way);
+        assert_eq(all_finite(&acc), 1, "... and with one of 1");
+        falak_system_drop(&system);
+
+        three(&system);
+        var none: f64 = F64_NAN;
+        var inf: f64 = F64_INFINITY;
+        var sun: *FalakBody = _falak_system_body(&system, 0);
+        var earth: *FalakBody = sun + 1;
+        _falak_vec3_set(_falak_vec3_at(sun), none, none, none);
+        tree(&acc, &system, 0.5, way);
+        falak_nbody_compute_accelerations(&direct, &system);
+        assert_eq(same_nans(&acc, &direct), 1, "a body nowhere gives the NaNs of direct summation");
+        _falak_vec3_set(_falak_vec3_at(earth), none, none, none);
+        tree(&acc, &system, 0.5, way);
+        falak_nbody_compute_accelerations(&direct, &system);
+        assert_eq(same_nans(&acc, &direct), 1, "... as do two");
+        _falak_vec3_set(_falak_vec3_at(sun), inf, 0.0, -inf);
+        tree(&acc, &system, 0.5, way);
+        assert_eq(acc.len, 3, "a body at infinity has an end too");
+        falak_system_drop(&system);
+        way = way + 1;
+    }
+    cluster(&system, 1, 300, 7, 0.0);
+    var theta: f64 = 0.5;
+    while (theta <= 1.0) {
+        tree(&acc, &system, theta, BARNES);
+        tree(&direct, &system, -theta, BARNES);
+        assert_eq(same(&acc, &direct), 1, "the sign of θ does not count");
+        theta = theta + 0.5;
+    }
+    falak_system_drop(&system);
+    falak_buf_drop(&acc);
+    return falak_buf_drop(&direct);
+}
+
+# rust src/nbody.rs: barnes_hut_excludes_own_mass_at_large_theta, barnes_criterion_edge_cases
+fn own_mass() {
+    test_group("a body does not pull itself");
+    var system: FalakSystem;
+    var direct: FalakBuf;
+    var acc: FalakBuf;
+    falak_buf_init(&direct, 0);
+    falak_buf_init(&acc, 0);
+    var l: f64 = 1000000000.0;
+    start(&system, 0.0);
+    put(&system, 0.0, 0.0, 0.0, 1000000000000000000000000.0);
+    put(&system, l, l, l, 9000000000000000000000000.0);
+    var first: f64 = FALAK_G * 9000000000000000000000000.0 / (3.0 * l * l);
+    assert(f64_abs(first - 0.000200229) < 0.0000000001, "the pull of 9e24 kg at 1.7e9 m");
+    var thetas: f64[6];
+    thetas[0] = 0.5;
+    thetas[1] = 0.65;
+    thetas[2] = 1.0;
+    thetas[3] = 2.0;
+    thetas[4] = 10.0;
+    thetas[5] = F64_INFINITY;
+    var k = 0;
+    while (k < 12) {
+        tree(&acc, &system, thetas[k / 2], k % 2);
+        var a: f64 = size_of(pull_at(&acc, 0));
+        var b: f64 = size_of(pull_at(&acc, 1));
+        assert(f64_abs(a / first - 1.0) < 0.000000000001, "... at any θ");
+        assert(f64_abs(9.0 * b / first - 1.0) < 0.000000000001, "... and back");
+        k = k + 1;
+    }
+    falak_system_drop(&system);
+    var state = 7;
+    var most: f64 = 0.0;
+    k = 0;
+    while (k < 200) {
+        start(&system, 0.0);
+        var c: f64[6];
+        var j = 0;
+        while (j < 6) {
+            c[j] = (uniform01(&state) - 0.5) * 20000000000.0;
+            j = j + 1;
+        }
+        var u: f64 = uniform01(&state);
+        var v: f64 = uniform01(&state);
+        put(&system, c[0], c[1], c[2], _falak_powf(10.0, 20.0 + 6.0 * u));
+        put(&system, c[3], c[4], c[5], _falak_powf(10.0, 20.0 + 6.0 * v));
+        u = uniform01(&state);
+        falak_nbody_compute_accelerations(&direct, &system);
+        tree(&acc, &system, 0.3 + 2.7 * u, GEOMETRIC);
+        most = _falak_max(most, worst(&acc, &direct, 0, 2));
+        falak_system_drop(&system);
+        k = k + 1;
+    }
+    assert(most < 0.000000000001, "any two bodies, whatever θ is, pull as direct summation has it");
+    falak_buf_drop(&acc);
+    return falak_buf_drop(&direct);
+}
+
+# The errors of 300 bodies, sorted, and what came of them.
+var errors: f64[300];
+var rms: f64 = 0.0;
+
+# Fills `errors` with how far each of `acc`'s is from `direct`'s, smallest first, and `rms` with their mean square's
+# root.
+fn judge(acc: *FalakBuf, direct: *FalakBuf): i64 {
+    var sum: f64 = 0.0;
+    var k = 0;
+    while (k < acc.len) {
+        var e: f64 = off(pull_at(acc, k), pull_at(direct, k));
+        sum = sum + e * e;
+        var j = k;
+        while (j > 0) {
+            if (errors[j - 1] <= e) { break; }
+            errors[j] = errors[j - 1];
+            j = j - 1;
+        }
+        errors[j] = e;
+        k = k + 1;
+    }
+    rms = f64_sqrt(sum / f64_from(acc.len));
+    return 0;
+}
+
+# rust src/nbody.rs: barnes_hut_random_cluster_error_bounded
+fn bounded() {
+    test_group("the error of a θ");
+    var system: FalakSystem;
+    var direct: FalakBuf;
+    var acc: FalakBuf;
+    falak_buf_init(&direct, 0);
+    falak_buf_init(&acc, 0);
+    var clumpy = 0;
+    while (clumpy < 2) {
+        cluster(&system, clumpy, 300, 12345, 0.0);
+        var state = 12345;                   # the same places, and masses of 10^23 to 10^25 by their exponent
+        var b: *FalakBody = _falak_system_body(&system, 0);
+        var k = 0;
+        while (k < 300) {
+            var u: f64 = uniform01(&state) + uniform01(&state) + uniform01(&state);
+            u = uniform01(&state);
+            b.mass = _falak_powf(10.0, 23.0 + 2.0 * u);
+            b = b + 1;
+            k = k + 1;
+        }
+        falak_nbody_compute_accelerations(&direct, &system);
+        tree(&acc, &system, 0.0, GEOMETRIC);
+        judge(&acc, &direct);
+        assert(errors[299] < 0.000000000001, "none with a θ of 0");
+        tree(&acc, &system, 0.5, GEOMETRIC);
+        judge(&acc, &direct);
+        assert(rms < 0.02 && errors[150] < 0.01 && errors[299] < 1.0, "a hundredth with one of 0.5");
+        tree(&acc, &system, 0.75, GEOMETRIC);
+        judge(&acc, &direct);
+        assert(rms < 0.08 && errors[150] < 0.04 && errors[299] < 1.0, "four with one of 0.75");
+        tree(&acc, &system, 1.0, GEOMETRIC);
+        judge(&acc, &direct);
+        assert(rms < 0.2 && errors[150] < 0.08 && errors[299] < 1.0, "nine with one of 1");
+        falak_system_drop(&system);
+        clumpy = clumpy + 1;
+    }
+    falak_buf_drop(&acc);
+    return falak_buf_drop(&direct);
+}
+
+# Asserts that the tree gives what 1.0.1 did, told by its digest.
+fn as_1_0_1(system: *FalakSystem, theta: f64, want): i64 {
+    var acc: FalakBuf;
+    falak_buf_init(&acc, 0);
+    falak_nbody_compute_accelerations_barnes_hut(&acc, system, theta);
+    assert_eq(digest_of(acc.ptr, 3 * acc.len), want, "1.0.1's bits");
+    tree(&acc, system, theta, GEOMETRIC);
+    assert_eq(digest_of(acc.ptr, 3 * acc.len), want, "... by either name");
+    return falak_buf_drop(&acc);
+}
+
+# rust src/nbody.rs: barnes_hut_geometric_bit_identical_to_1_0_1
+fn as_ever() {
+    test_group("1.0.1's bits");
+    var system: FalakSystem;
+    cluster(&system, 0, 300, 12345, 0.0);
+    as_1_0_1(&system, 0.0, 0x0F2ED13D536121E7);
+    as_1_0_1(&system, 0.5, 0x9CD030CF5E5E4EB3);
+    as_1_0_1(&system, 0.75, 0xBAF1C2AEC7C67FB3);
+    as_1_0_1(&system, 1.0, 0x88054F442697BC9D);
+    as_1_0_1(&system, 2.0, 0x4A6CE25A0EDFF487);
+    falak_system_drop(&system);
+    cluster(&system, 1, 300, 12345, 0.0);
+    as_1_0_1(&system, 0.0, 0xE83DF0470862E6F9);
+    as_1_0_1(&system, 0.5, 0x1D2C35CB7AE02488);
+    as_1_0_1(&system, 0.75, 0x5F3340D3D3053DB5);
+    as_1_0_1(&system, 1.0, 0x445AABAA1865CB3F);
+    as_1_0_1(&system, 2.0, 0xADAC901D2AA008F3);
+    falak_system_drop(&system);
+    cluster(&system, 1, 200, 4242, 10000000000000000.0);
+    as_1_0_1(&system, 0.5, 0xC9D89A2C0615DCD5);
+    as_1_0_1(&system, 1.0, 0x1A02F4A32B04B5EE);
+    return falak_system_drop(&system);
+}
+
+# rust src/nbody.rs: barnes_criterion_theta_zero_matches_direct, barnes_criterion_opens_lopsided_cell
+# rust src/nbody.rs: barnes_criterion_lowers_error_on_random_clusters
+fn criteria() {
+    test_group("the two criteria");
+    var system: FalakSystem;
+    var direct: FalakBuf;
+    var acc: FalakBuf;
+    var other: FalakBuf;
+    falak_buf_init(&direct, 0);
+    falak_buf_init(&acc, 0);
+    falak_buf_init(&other, 0);
+    var k = 0;
+    while (k < 3) {
+        if (k < 2) { cluster(&system, k, 300, k + 1, 0.0); }
+        if (k == 2) { cluster(&system, 1, 200, 4242, 10000000000000000.0); }
+        falak_nbody_compute_accelerations(&direct, &system);
+        tree(&acc, &system, 0.0, GEOMETRIC);
+        assert(worst(&acc, &direct, 0, acc.len) < 0.000000000001, "with a θ of 0, direct summation");
+        tree(&other, &system, 0.0, BARNES);
+        assert_eq(same(&acc, &other), 1, "... by either, to the bit");
+        tree(&other, &system, -0.0, BARNES);
+        assert_eq(same(&acc, &other), 1, "... as for -0.0");
+        tree(&other, &system, F64_NAN, BARNES);
+        assert_eq(same(&acc, &other), 1, "... and a NaN");
+        tree(&other, &system, F64_NAN, GEOMETRIC);
+        assert_eq(same(&acc, &other), 1, "... by the other too");
+        falak_system_drop(&system);
+        k = k + 1;
+    }
+
+    # A cell with a heavy body in one corner and a light one by the opposite face, and a body just outside that face.
+    var s: f64 = 10000000000.0;
+    start(&system, 0.0);
+    put(&system, -2.0 * s, -2.0 * s, -2.0 * s, 100000000000000000000.0);
+    put(&system, 2.0 * s, 2.0 * s, 2.0 * s, 100000000000000000000.0);
+    put(&system, 0.05 * s, 0.05 * s, 0.05 * s, 1000000000000000000000000000000.0);
+    put(&system, 0.95 * s, 0.5 * s, 0.5 * s, 10000000000000000000000000000.0);
+    put(&system, 1.05 * s, 0.5 * s, 0.5 * s, 100000000000000000000.0);
+    falak_nbody_compute_accelerations(&direct, &system);
+    var thetas: f64[4];
+    thetas[0] = 0.9;
+    thetas[1] = 1.0;
+    thetas[2] = 1.5;
+    thetas[3] = 2.0;
+    k = 0;
+    while (k < 4) {
+        tree(&acc, &system, thetas[k], GEOMETRIC);
+        assert(worst(&acc, &direct, 4, 5) > 0.5, "the geometric one loses the light body's pull");
+        tree(&acc, &system, thetas[k], BARNES);
+        assert(worst(&acc, &direct, 2, 5) < 0.000000000001, "... and Barnes's does not");
+        k = k + 1;
+    }
+    tree(&acc, &system, 0.8, GEOMETRIC);
+    assert(worst(&acc, &direct, 4, 5) < 0.000000000001, "... nor the other for a θ below s/d");
+    falak_system_drop(&system);
+
+    k = 0;
+    while (k < 12) {
+        var seed = 12345;
+        if (k / 4 == 1) { seed = 1; }
+        if (k / 4 == 2) { seed = 2; }
+        var theta: f64 = 0.5;
+        var most_max: f64 = 0.1;
+        var most_rms: f64 = 0.01;
+        var ratio: f64 = 1.1;
+        if (k % 2 == 1) {
+            theta = 1.0;
+            most_max = 0.4;
+            most_rms = 0.05;
+            ratio = 1.0;
+        }
+        cluster(&system, k / 2 % 2, 300, seed, 0.0);
+        falak_nbody_compute_accelerations(&direct, &system);
+        tree(&acc, &system, theta, GEOMETRIC);
+        judge(&acc, &direct);
+        var g_max: f64 = errors[299];
+        var g_rms: f64 = rms;
+        var g_99: f64 = errors[297];
+        tree(&acc, &system, theta, BARNES);
+        judge(&acc, &direct);
+        assert(rms < 0.9 * g_rms, "Barnes's has the smaller error in the mean");
+        assert(errors[297] < g_99, "... and for 99 of 100");
+        assert(errors[299] < ratio * g_max, "... and hardly ever a larger one for the worst");
+        assert(errors[299] < most_max && rms < most_rms, "... within what it was measured at");
+        falak_system_drop(&system);
+        k = k + 1;
+    }
+    falak_buf_drop(&other);
+    falak_buf_drop(&acc);
+    return falak_buf_drop(&direct);
+}
+
+# rust src/nbody.rs: adaptive_options_and_criterion_construction_and_serde
+fn records() {
+    test_group("a criterion's JSON, and what is no criterion");
+    var out: FalakBuf;
+    falak_buf_init(&out, 0);
+    var options: FalakAdaptiveOptions;
+    var same_ones: FalakAdaptiveOptions;
+    falak_adaptive_options_new(&options, 0.001, 0.000000000001);
+    falak_adaptive_options_with_extrapolation(&same_ones, &options, 1);
+    assert_eq(same_ones.extrapolate, 1, "extrapolation on");
+    falak_adaptive_options_with_extrapolation(&same_ones, &same_ones, 0);
+    assert_eq(falak_adaptive_options_eq(&options, &same_ones), 1, "... and off again is as before");
+    var way = 0;
+    while (way < 2) {
+        var k = 7;
+        out.len = 0;
+        assert_eq(falak_opening_criterion_to_json(way, &out), FALAK_ERR_NONE, "a criterion");
+        assert_eq(falak_opening_criterion_from_json(&k, out.ptr, out.len, 0), FALAK_ERR_NONE, "... reads back");
+        assert_eq(falak_opening_criterion_eq(k, way), 1, "... the same");
+        assert_eq(falak_opening_criterion_eq(k, 1 - way), 0, "... and not the other");
+        way = way + 1;
+    }
+    assert(out.len == 8 && memeq(out.ptr, "\"Barnes\"", 8) == 1, "... by its name");
+    var system: FalakSystem;
+    three(&system);
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    assert_eq(falak_opening_criterion_to_json(2, &out), bad, "a number that is none has no JSON");
+    assert_eq(falak_nbody_compute_accelerations_barnes_hut_with(&out, &system, 0.5, 2), bad, "... and no tree");
+    assert_eq(falak_nbody_compute_accelerations_barnes_hut_with(&out, &system, 0.5, -1), bad, "... nor has -1");
+    assert_eq(out.len, 8, "... and what was there stays");
+    falak_system_drop(&system);
+    return falak_buf_drop(&out);
+}
+
+# With memory that runs out at each allocation in turn, the tree says so, leaves what was there, and frees what it took.
+fn starved() {
+    test_group("out of memory");
+    var live = fl_live_count();
+    var system: FalakSystem;
+    var acc: FalakBuf;
+    var want: FalakBuf;
+    var junk: FalakVec3;
+    crowd(&system, 1);
+    falak_buf_init(&want, 0);
+    tree(&want, &system, 1.0, BARNES);
+    _falak_vec3_set(&junk, 1.0, 2.0, 3.0);
+    var refused = 0;
+    var broken = 0;
+    var code = FALAK_ERR_OUT_OF_MEMORY;
+    while (code != FALAK_ERR_NONE && refused < 60) {
+        falak_buf_init(&acc, 0);
+        var e = _falak_buf_append(&acc, &junk, 1, sizeof(FalakVec3));
+        fl_fail_after(refused);
+        code = falak_nbody_compute_accelerations_barnes_hut_with(&acc, &system, 1.0, BARNES);
+        fl_fail_after(-1);
+        if (code != FALAK_ERR_NONE) {
+            refused = refused + 1;
+            if (e != FALAK_ERR_NONE || code != FALAK_ERR_OUT_OF_MEMORY || acc.len != 1) { broken = broken + 1; }
+            if (memeq(acc.ptr, &junk, sizeof(FalakVec3)) == 0) { broken = broken + 1; }
+        } elif (same(&acc, &want) == 0) {
+            broken = broken + 1;
+        }
+        falak_buf_drop(&acc);
+    }
+    assert(refused > 5 && code == FALAK_ERR_NONE, "each allocation is refused once, the growing tree's too");
+    assert_eq(broken, 0, "... and leaves what was there");
+    falak_system_drop(&system);
+    falak_buf_drop(&want);
+    return assert_eq(fl_live_count(), live, "no block is left behind");
+}
+
+# An Allocator of the test's own: how many blocks it was asked for, which of them it refuses, the first being 1, and how
+# many are out. What it gives is not clean, and comes from no freelist.
+var asked = 0;
+var refuse = 0;
+var out_now = 0;
+
+# Its allocation.
+fn once_alloc(state, size): i64 {
+    asked = asked + 1;
+    if (asked == refuse) { return 0; }
+    out_now = out_now + 1;
+    var p = alloc(size);
+    memset(p, 1, size);
+    return p;
+}
+
+# What gives a block back to it.
+fn once_free(state, p): i64 {
+    out_now = out_now - 1;
+    return 0;
+}
+
+# What it is never asked for.
+fn once_other(state, a, b, c): i64 {
+    return 0;
+}
+
+# A tree whose memory is refused once, and then not: it says so all the same, and asks no one but the system's owner.
+fn refused_once() {
+    test_group("refused once");
+    var owner = allocator_new(&once_alloc, &once_other, &once_free, &once_other, 0);
+    var want: FalakBuf;
+    var acc: FalakBuf;
+    var system: FalakSystem;
+    var mine: FalakSystem;
+    falak_buf_init(&want, 0);
+    var refusals = 0;
+    var broken = 0;
+    var n = 2;
+    while (n < 43) {
+        if (n == 42) { crowd(&system, 1); } else { cluster(&system, 1, n, n, 0.0); }
+        tree(&want, &system, 1.0, GEOMETRIC);
+        refuse = 0;
+        falak_system_init(&mine, owner);
+        mine.softening_sq = system.softening_sq;
+        var bodies: *FalakBuf = _falak_system_bodies(&system);
+        var e = _falak_buf_append(_falak_system_bodies(&mine), bodies.ptr, bodies.len, sizeof(FalakBody));
+        falak_buf_init(&acc, owner);
+        e = e | _falak_buf_reserve(&acc, bodies.len, sizeof(FalakVec3));
+        var before = out_now;
+        var code = FALAK_ERR_OUT_OF_MEMORY;
+        fl_fail_after(0);
+        while (code != FALAK_ERR_NONE && refuse < 60) {
+            refuse = refuse + 1;
+            asked = 0;
+            code = falak_nbody_compute_accelerations_barnes_hut_with(&acc, &mine, 1.0, GEOMETRIC);
+            if (asked >= refuse) {
+                refusals = refusals + 1;
+                if (code != FALAK_ERR_OUT_OF_MEMORY || acc.len != 0) { broken = broken + 1; }
+            }
+            if (out_now != before) { broken = broken + 1; }
+        }
+        fl_fail_after(-1);
+        if (e != FALAK_ERR_NONE || same(&acc, &want) == 0) { broken = broken + 1; }
+        falak_buf_drop(&acc);
+        falak_system_drop(&mine);
+        falak_system_drop(&system);
+        n = n + 4;
+    }
+    assert(refusals > 35 && out_now == 0, "every block that a tree takes, refused and then not");
+    assert_eq(broken, 0, "... is missed, and the next tree is whole");
+    return falak_buf_drop(&want);
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();          # so that fl_live_count counts
+    var live = fl_live_count();
+    few();
+    coincident();
+    degenerate();
+    own_mass();
+    bounded();
+    as_ever();
+    criteria();
+    records();
+    starved();
+    refused_once();
+    assert_eq(fl_live_count(), live, "nothing is left behind");
+    assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

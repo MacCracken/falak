@@ -55,6 +55,7 @@ modules = [
     "src/lambert_data.cyr",
     "src/lambert.cyr",
     "src/nbody.cyr",
+    "src/barnes_hut.cyr",
     "src/bridge.cyr",
 ]
 

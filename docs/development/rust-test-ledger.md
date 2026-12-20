@@ -5,7 +5,7 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**303 of 403 tests, 33 of 42 benches, 0 of 5 examples accounted for**.
+**317 of 403 tests, 35 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
@@ -14,7 +14,7 @@
 | M3 | 82 of 82 | 9 of 9 |  |
 | M4 | 73 of 73 | 5 of 5 |  |
 | M5 | 52 of 52 | 7 of 7 |  |
-| M6 | 34 of 48 | 3 of 5 |  |
+| M6 | 48 of 48 | 5 of 5 |  |
 | M7 | 0 of 59 | 0 of 7 |  |
 | M8 | 0 of 13 |  |  |
 | M9 | 0 of 14 |  | 0 of 5 |
@@ -233,14 +233,14 @@
 | `src/nbody.rs` | `adaptive_reduces_step_for_tight_tolerance` | M6 | `tests/nbody.tcyr:393` |
 | `src/nbody.rs` | `three_body_energy` | M6 | `tests/nbody.tcyr:136` |
 | `src/nbody.rs` | `body_kinetic_energy` | M6 | `tests/nbody.tcyr:135` |
-| `src/nbody.rs` | `barnes_hut_matches_direct_two_body` | M6 | — |
-| `src/nbody.rs` | `barnes_hut_approximate_accuracy` | M6 | — |
-| `src/nbody.rs` | `barnes_hut_single_body` | M6 | — |
-| `src/nbody.rs` | `barnes_hut_newton_third_law` | M6 | — |
-| `src/nbody.rs` | `barnes_hut_coincident_bodies_match_direct` | M6 | — |
-| `src/nbody.rs` | `barnes_hut_degenerate_positions_terminate` | M6 | — |
-| `src/nbody.rs` | `barnes_hut_excludes_own_mass_at_large_theta` | M6 | — |
-| `src/nbody.rs` | `barnes_hut_random_cluster_error_bounded` | M6 | — |
+| `src/nbody.rs` | `barnes_hut_matches_direct_two_body` | M6 | `tests/barnes_hut.tcyr:104` |
+| `src/nbody.rs` | `barnes_hut_approximate_accuracy` | M6 | `tests/barnes_hut.tcyr:105` |
+| `src/nbody.rs` | `barnes_hut_single_body` | M6 | `tests/barnes_hut.tcyr:104` |
+| `src/nbody.rs` | `barnes_hut_newton_third_law` | M6 | `tests/barnes_hut.tcyr:104` |
+| `src/nbody.rs` | `barnes_hut_coincident_bodies_match_direct` | M6 | `tests/barnes_hut.tcyr:153` |
+| `src/nbody.rs` | `barnes_hut_degenerate_positions_terminate` | M6 | `tests/barnes_hut.tcyr:215` |
+| `src/nbody.rs` | `barnes_hut_excludes_own_mass_at_large_theta` | M6 | `tests/barnes_hut.tcyr:267` |
+| `src/nbody.rs` | `barnes_hut_random_cluster_error_bounded` | M6 | `tests/barnes_hut.tcyr:350` |
 | `src/nbody.rs` | `adaptive_exhaustion_reports_time_actually_taken` | M6 | `tests/nbody.tcyr:394` |
 | `src/nbody.rs` | `adaptive_step_floored_when_tolerance_below_round_off` | M6 | `tests/nbody.tcyr:395` |
 | `src/nbody.rs` | `adaptive_negative_dt_integrates_backward` | M6 | `tests/nbody.tcyr:514` |
@@ -257,12 +257,12 @@
 | `src/nbody.rs` | `adaptive_relative_tolerance_at_au_scale` | M6 | `tests/nbody.tcyr:922` |
 | `src/nbody.rs` | `adaptive_with_invalid_options_leave_system_untouched` | M6 | `tests/nbody.tcyr:516` |
 | `src/nbody.rs` | `adaptive_with_backward_and_non_finite_states` | M6 | `tests/nbody.tcyr:514` |
-| `src/nbody.rs` | `adaptive_options_and_criterion_construction_and_serde` | M6 | — |
-| `src/nbody.rs` | `barnes_hut_geometric_bit_identical_to_1_0_1` | M6 | — |
-| `src/nbody.rs` | `barnes_criterion_theta_zero_matches_direct` | M6 | — |
-| `src/nbody.rs` | `barnes_criterion_opens_lopsided_cell` | M6 | — |
-| `src/nbody.rs` | `barnes_criterion_lowers_error_on_random_clusters` | M6 | — |
-| `src/nbody.rs` | `barnes_criterion_edge_cases` | M6 | — |
+| `src/nbody.rs` | `adaptive_options_and_criterion_construction_and_serde` | M6 | `tests/barnes_hut.tcyr:518` |
+| `src/nbody.rs` | `barnes_hut_geometric_bit_identical_to_1_0_1` | M6 | `tests/barnes_hut.tcyr:402` |
+| `src/nbody.rs` | `barnes_criterion_theta_zero_matches_direct` | M6 | `tests/barnes_hut.tcyr:426` |
+| `src/nbody.rs` | `barnes_criterion_opens_lopsided_cell` | M6 | `tests/barnes_hut.tcyr:426` |
+| `src/nbody.rs` | `barnes_criterion_lowers_error_on_random_clusters` | M6 | `tests/barnes_hut.tcyr:427` |
+| `src/nbody.rs` | `barnes_criterion_edge_cases` | M6 | `tests/barnes_hut.tcyr:215` |
 | `src/nbody.rs` | `accelerations_into_resizes_buffer` | M6 | `tests/nbody.tcyr:137` |
 | `src/orbit.rs` | `valid_elliptical` | M2 | `tests/orbit.tcyr:30` |
 | `src/orbit.rs` | `valid_hyperbolic` | M2 | `tests/orbit.tcyr:30` |
@@ -456,7 +456,7 @@
 | `benches/benchmarks.rs` | `rise_transit_set` | M3 | `tests/ephemeris.bcyr:57` |
 | `benches/benchmarks.rs` | `osculating_to_mean` | M7 | — |
 | `benches/benchmarks.rs` | `propagate::encke(600s;dt=10;J2)` | M7 | — |
-| `benches/benchmarks.rs` | `barnes_hut(200;theta=0.5)` | M6 | — |
+| `benches/benchmarks.rs` | `barnes_hut(200;theta=0.5)` | M6 | `tests/barnes_hut.bcyr:81` |
 | `benches/benchmarks.rs` | `nutation_iau1980(106_terms)` | M3 | `tests/frame.bcyr:57` |
 | `benches/benchmarks.rs` | `osculating_to_mean_brouwer` | M7 | — |
 | `benches/benchmarks.rs` | `mean_to_osculating` | M7 | — |
@@ -465,7 +465,7 @@
 | `benches/benchmarks.rs` | `combined_maneuver_optimal(LEO->GEO;28.5deg)` | M5 | `tests/transfer.bcyr:54` |
 | `benches/benchmarks.rs` | `planetary_position(Mars)` | M3 | `tests/ephemeris.bcyr:57` |
 | `benches/benchmarks.rs` | `nbody_step_adaptive_with(2;extrapolated)` | M6 | `tests/nbody.bcyr:67` |
-| `benches/benchmarks.rs` | `barnes_hut_with(200;theta=0.5;Barnes)` | M6 | — |
+| `benches/benchmarks.rs` | `barnes_hut_with(200;theta=0.5;Barnes)` | M6 | `tests/barnes_hut.bcyr:81` |
 | `examples/celestial_events.rs` | `main` | M9 | — |
 | `examples/hohmann_transfer.rs` | `main` | M9 | — |
 | `examples/lagrange_points.rs` | `main` | M9 | — |

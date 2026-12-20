@@ -1,0 +1,52 @@
+# cluster.cyr — the random clusters of 1.1.0's tests of its tree, for tests/barnes_hut.tcyr and the replay: from IEEE
+# arithmetic alone, so scripts/oracle/emit/nbody.py builds the same ones to the bit.
+
+# SplitMix64's next number from the state at `at`, as an f64 from 0 to below 1.
+fn uniform01(at): f64 {
+    var state = load64(at) + 0x9E3779B97F4A7C15;
+    store64(at, state);
+    var z = (state ^ (state >> 30)) * 0xBF58476D1CE4E5B9;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    z = z ^ (z >> 31);
+    return f64_from(z >> 11) / 9007199254740992.0;
+}
+
+# Makes `system` a new one of `n` bodies of 1e23 to 1e25 kg at rest in a cube of 2e11 m. With `clumpy`, every other one
+# is in a clump a hundredth as wide, off the middle.
+fn cluster(system: *FalakSystem, clumpy, n, seed, softening_sq: f64): i64 {
+    var state = seed;
+    var b: FalakBody;
+    var place: FalakVec3;
+    var still: FalakVec3;
+    _falak_vec3_set(&still, 0.0, 0.0, 0.0);
+    falak_system_init(system, 0);
+    system.softening_sq = softening_sq;
+    var e = FALAK_ERR_NONE;
+    var i = 0;
+    while (i < n) {
+        place.x = (uniform01(&state) - 0.5) * 200000000000.0;
+        place.y = (uniform01(&state) - 0.5) * 200000000000.0;
+        place.z = (uniform01(&state) - 0.5) * 200000000000.0;
+        if (clumpy == 1 && i % 2 == 0) {
+            place.x = place.x * 0.01 + 30000000000.0;
+            place.y = place.y * 0.01 - 20000000000.0;
+            place.z = place.z * 0.01 + 10000000000.0;
+        }
+        var part: f64 = uniform01(&state);
+        falak_body_new(&b, &place, &still, 100000000000000000000000.0 * (1.0 + 99.0 * part));
+        e = e | _falak_buf_append(_falak_system_bodies(system), &b, 1, sizeof(FalakBody));
+        i = i + 1;
+    }
+    return e;
+}
+
+# The FNV-1a digest of the `n` f64s at `p`, byte by byte from the lowest.
+fn digest_of(p, n): i64 {
+    var h = 0xCBF29CE484222325;
+    var k = 0;
+    while (k < 8 * n) {
+        h = (h ^ load8(p + k)) * 0x100000001B3;
+        k = k + 1;
+    }
+    return h;
+}

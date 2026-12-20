@@ -7178,6 +7178,455 @@ fn falak_nbody_evolve(system: *FalakSystem, total_time: f64, dt: f64, integrator
     return FALAK_ERR_NONE;
 }
 
+# --- barnes_hut.cyr ---
+
+# barnes_hut.cyr — gravity by the method of Barnes and Hut: a far group of bodies pulls as one point at its centre, so
+# the time goes with N log N and not with N².
+# spec: nbody.rs
+#
+# Space is a cube cut into eight, and each part again, until a cell holds one body. The cells are an array, and a cell
+# is its place in it. Once the last body is in, they are laid out in the order 1.1.0 visits them, each with the place
+# where what comes after it and all it holds begins: so one loop walks the tree, and its sums are 1.1.0's, in 1.1.0's
+# order.
+
+# ── when a cell is one point ────────────────────────────────────────────────────────────────────────────────────────
+
+# When a cell of side s, whose centre of pull is d away, the softening included, counts as one point. A cell that holds
+# the body itself never does. The sign of θ does not count, and with a θ of 0, or a NaN, no cell does: that is direct
+# summation, up to rounding.
+enum FalakOpeningCriterion {
+    # When s/d < θ. A lopsided cell, whose mass is far off but for a little close by, can pass, and the pull of what is
+    # close is lost: for θ above 1/√3 that can be tens of per cent for that body.
+    FALAK_OPENING_CRITERION_GEOMETRIC = 0;
+    # When d > s/θ + δ, δ being how far the cell's centre of pull is from its middle (Barnes 1994). Every point of such
+    # a cell is more than s/θ − s·√3/2 away, which rules the lopsided ones out. It opens more cells at the same θ: for
+    # 15 to 40 % more time in 1.1.0, the error is 20 to 65 % lower in the mean.
+    FALAK_OPENING_CRITERION_BARNES = 1;
+}
+
+# How many there are.
+const _FALAK_OPENING_CRITERIA = 2;
+
+# A criterion's name, 1.1.0's variant.
+#must_use
+fn _falak_opening_criterion_name(criterion): cstring {
+    match criterion {
+        FALAK_OPENING_CRITERION_GEOMETRIC => { return "Geometric"; }
+        FALAK_OPENING_CRITERION_BARNES => { return "Barnes"; }
+        _ => { return "Unknown"; }
+    }
+}
+
+# 1 when the two are the same criterion.
+#must_use
+fn falak_opening_criterion_eq(a, b): i64 {
+    return a == b;
+}
+
+# Appends a criterion's JSON, its name, to `out`. Returns FALAK_ERR_NONE, FALAK_ERR_INVALID_PARAMETER for a number that
+# is none, or FALAK_ERR_OUT_OF_MEMORY, each with `out` as it was.
+fn falak_opening_criterion_to_json(criterion, out: *FalakBuf): i64 {
+    return _falak_json_write_variant(criterion, &_falak_opening_criterion_name, _FALAK_OPENING_CRITERIA, out);
+}
+
+# Reads the `n` bytes at `p` as the JSON of a criterion into the word at `out`. Returns FALAK_ERR_NONE, or
+# FALAK_ERR_DESERIALIZE or FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_opening_criterion_from_json(out, p, n, err: *FalakError): i64 {
+    return _falak_json_read_variant(out, p, n, err, &_falak_opening_criterion_name, _FALAK_OPENING_CRITERIA);
+}
+
+# ── the tree ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# A cube and what is in it. It holds nothing, or one leaf's bodies, which are in one place or reached the greatest
+# depth, or it is cut into the parts that hold something.
+struct FalakCell {
+    # The bodies' centre, each weighed by its μ, and their μ together.
+    source: FalakVec3;
+    mu: f64;
+    middle: FalakVec3;
+    half_width: f64;
+    # The first and the last of a leaf's bodies, or in `first` one of the two below.
+    first;
+    last;
+    # The parts, each a cell's place in the array, or 0 for one that holds nothing: the whole cube, which is at 0, is no
+    # part.
+    part: i64[8];
+}
+
+# The `first` of a cell with nothing in it, and of one that is cut.
+const _FALAK_CELL_EMPTY = -1;
+const _FALAK_CELL_CUT = -2;
+
+# A cell as the walk finds it, at the place where 1.1.0 comes to it.
+struct FalakStop {
+    # Where it pulls from and how hard: a leaf's first body, or the cell as one point.
+    source: FalakVec3;
+    mu: f64;
+    # It is one point for a body whose squared distance, times the walk's scale, is above this. A leaf has none.
+    limit: f64;
+    # A leaf's first body, or a number below 0.
+    first;
+    # The place of the first stop that is neither this cell nor in it.
+    after;
+}
+
+# What the tree keeps of a body: the next one in its leaf, or -1, and the stop that is its leaf.
+struct FalakLeafMate { next; stop; }
+
+# A tree over the bodies of a system: its cells, its stops, and one FalakLeafMate a body.
+struct FalakTree {
+    cells: FalakBuf;
+    stops: FalakBuf;
+    mates: FalakBuf;
+    system;
+}
+
+# Cell `k` of the array, until that grows.
+#must_use
+fn _falak_cell(cells: *FalakBuf, k): *FalakCell {
+    return cells.ptr + k * sizeof(FalakCell);
+}
+
+# What the tree keeps of body `k`.
+#must_use
+fn _falak_mate(mates: *FalakBuf, k): *FalakLeafMate {
+    return mates.ptr + k * sizeof(FalakLeafMate);
+}
+
+# The stop at place `k`.
+#must_use
+fn _falak_stop(stops: *FalakBuf, k): *FalakStop {
+    return stops.ptr + k * sizeof(FalakStop);
+}
+
+# A tree's cells, its stops and its mates, as the arrays they are, and its system.
+#must_use
+fn _falak_tree_cells(tree): *FalakBuf {
+    return tree;
+}
+#must_use
+fn _falak_tree_system(tree: *FalakTree): *FalakSystem {
+    return tree.system;
+}
+#must_use
+fn _falak_tree_stops(tree: *FalakTree): *FalakBuf {
+    var at = tree;
+    return at + offsetof(FalakTree, stops);
+}
+#must_use
+fn _falak_tree_mates(tree: *FalakTree): *FalakBuf {
+    var at = tree;
+    return at + offsetof(FalakTree, mates);
+}
+
+# Adds an empty cell around (x, y, z). Returns its place, or -1 when there is no room.
+fn _falak_cell_add(cells: *FalakBuf, x: f64, y: f64, z: f64, half_width: f64): i64 {
+    var k = cells.len;
+    if (_falak_buf_reserve(cells, k + 1, sizeof(FalakCell)) != FALAK_ERR_NONE) { return -1; }
+    cells.len = k + 1;
+    var c: *FalakCell = _falak_cell(cells, k);
+    memset(c, 0, sizeof(FalakCell));
+    c.middle.x = x;
+    c.middle.y = y;
+    c.middle.z = z;
+    c.half_width = half_width;
+    c.first = _FALAK_CELL_EMPTY;
+    return k;
+}
+
+# The part of cell `k` that the body belongs to, made if it is not there: its place, or -1 when there is no room.
+fn _falak_cell_part(cells: *FalakBuf, k, b: *FalakBody): i64 {
+    var c: *FalakCell = _falak_cell(cells, k);
+    var w: f64 = c.half_width * 0.5;
+    var x: f64 = c.middle.x - w;
+    var y: f64 = c.middle.y - w;
+    var z: f64 = c.middle.z - w;
+    var octant = 0;
+    if (b.position.x >= c.middle.x) {
+        octant = 1;
+        x = c.middle.x + w;
+    }
+    if (b.position.y >= c.middle.y) {
+        octant = octant | 2;
+        y = c.middle.y + w;
+    }
+    if (b.position.z >= c.middle.z) {
+        octant = octant | 4;
+        z = c.middle.z + w;
+    }
+    if (c.part[octant] != 0) { return c.part[octant]; }
+    var made = _falak_cell_add(cells, x, y, z, w);
+    if (made < 0) { return made; }
+    c = _falak_cell(cells, k);               # adding may have moved it
+    c.part[octant] = made;
+    return made;
+}
+
+# Adds the body to a cell's μ and to its centre, which is a running mean.
+fn _falak_cell_weigh(c: *FalakCell, b: *FalakBody): i64 {
+    var mu: f64 = falak_body_gravitational_parameter(b);
+    var total: f64 = c.mu + mu;
+    if (c.mu == 0.0 || total == 0.0) {
+        memcpy(c, b, sizeof(FalakVec3));
+    } else {
+        c.source.x = (c.source.x * c.mu + b.position.x * mu) / total;
+        c.source.y = (c.source.y * c.mu + b.position.y * mu) / total;
+        c.source.z = (c.source.z * c.mu + b.position.z * mu) / total;
+    }
+    c.mu = total;
+    return 0;
+}
+
+# Puts body `k` of the system into the tree. Returns FALAK_ERR_NONE or FALAK_ERR_OUT_OF_MEMORY.
+fn _falak_tree_insert(tree: *FalakTree, k): i64 {
+    var cells: *FalakBuf = _falak_tree_cells(tree);
+    var mates: *FalakBuf = _falak_tree_mates(tree);
+    var b: *FalakBody = _falak_system_body(tree.system, k);
+    var at = 0;
+    var depth = 0;
+    while (at >= 0) {
+        var c: *FalakCell = _falak_cell(cells, at);
+        _falak_cell_weigh(c, b);
+        if (c.first == _FALAK_CELL_EMPTY) {
+            c.first = k;
+            c.last = k;
+            return FALAK_ERR_NONE;
+        }
+        if (c.first != _FALAK_CELL_CUT) {
+            var there: *FalakBody = _falak_system_body(tree.system, c.first);
+            if (depth >= _FALAK_BH_MAX_DEPTH || _falak_same_f64s(there, b, 3) == 1) {
+                # No cut parts two bodies in one place, and none is made below the greatest depth.
+                var end: *FalakLeafMate = _falak_mate(mates, c.last);
+                end.next = k;
+                c.last = k;
+                return FALAK_ERR_NONE;
+            }
+            # The leaf's bodies, which are all in one place, go to one part, weighed one by one as they came.
+            var part = _falak_cell_part(cells, at, there);
+            if (part < 0) { return FALAK_ERR_OUT_OF_MEMORY; }
+            c = _falak_cell(cells, at);
+            var d: *FalakCell = _falak_cell(cells, part);
+            d.first = c.first;
+            d.last = c.last;
+            var j = c.first;
+            while (j >= 0) {
+                _falak_cell_weigh(d, _falak_system_body(tree.system, j));
+                var mate: *FalakLeafMate = _falak_mate(mates, j);
+                j = mate.next;
+            }
+            c.first = _FALAK_CELL_CUT;
+        }
+        at = _falak_cell_part(cells, at, b);
+        depth = depth + 1;
+    }
+    return FALAK_ERR_OUT_OF_MEMORY;
+}
+
+# The squared distance from which cell `c` is one point: that of the side for θ's criterion, which the walk scales by
+# θ², or Barnes's (s/θ + δ)². It is an infinity for a θ of 0 there, and a NaN for one, which nothing is above.
+#must_use
+fn _falak_cell_limit(c: *FalakCell, theta: f64, criterion): f64 {
+    var side: f64 = 2.0 * c.half_width;
+    if (criterion == FALAK_OPENING_CRITERION_GEOMETRIC) { return side * side; }
+    var dx: f64 = c.source.x - c.middle.x;
+    var dy: f64 = c.source.y - c.middle.y;
+    var dz: f64 = c.source.z - c.middle.z;
+    var radius: f64 = side / f64_abs(theta) + f64_sqrt(dx * dx + dy * dy + dz * dz);
+    return radius * radius;
+}
+
+# Lays cell `k` and all that it holds out from place `at` on, its parts in the order of their octants. Returns the place
+# after them. It calls itself for the parts, as deep as the tree is.
+fn _falak_tree_lay(tree: *FalakTree, k, at, theta: f64, criterion): i64 {
+    var mates: *FalakBuf = _falak_tree_mates(tree);
+    var c: *FalakCell = _falak_cell(_falak_tree_cells(tree), k);
+    var s: *FalakStop = _falak_stop(_falak_tree_stops(tree), at);
+    s.first = c.first;
+    var after = at + 1;
+    if (c.first >= 0) {
+        var b: *FalakBody = _falak_system_body(tree.system, c.first);
+        memcpy(s, b, sizeof(FalakVec3));
+        s.mu = falak_body_gravitational_parameter(b);
+        var j = c.first;
+        while (j >= 0) {
+            var mate: *FalakLeafMate = _falak_mate(mates, j);
+            mate.stop = at;
+            j = mate.next;
+        }
+    } else {
+        memcpy(s, c, sizeof(FalakVec3));
+        s.mu = c.mu;
+        s.limit = _falak_cell_limit(c, theta, criterion);
+        var octant = 0;
+        while (octant < 8) {
+            if (c.part[octant] != 0) { after = _falak_tree_lay(tree, c.part[octant], after, theta, criterion); }
+            octant = octant + 1;
+        }
+    }
+    s.after = after;
+    return after;
+}
+
+# Adds the cube around all the bodies, at least 2 m wide, as the tree's first cell.
+fn _falak_tree_root(tree: *FalakTree): i64 {
+    var n = falak_system_len(tree.system);
+    var low: f64[3];
+    var high: f64[3];
+    memcpy(&low, _falak_system_body(tree.system, 0), 24);
+    memcpy(&high, &low, 24);
+    var k = 1;
+    while (k < n) {
+        var b: *FalakBody = _falak_system_body(tree.system, k);
+        low[0] = _falak_min(low[0], b.position.x);
+        low[1] = _falak_min(low[1], b.position.y);
+        low[2] = _falak_min(low[2], b.position.z);
+        high[0] = _falak_max(high[0], b.position.x);
+        high[1] = _falak_max(high[1], b.position.y);
+        high[2] = _falak_max(high[2], b.position.z);
+        k = k + 1;
+    }
+    var most: f64 = _falak_max(high[1] - low[1], high[2] - low[2]);
+    most = _falak_max(high[0] - low[0], most);
+    return _falak_cell_add(_falak_tree_cells(tree), (low[0] + high[0]) * 0.5, (low[1] + high[1]) * 0.5,
+      (low[2] + high[2]) * 0.5,
+      _falak_max(most * 0.5, 1.0));            # lit: the least half width (m), so that no tree is degenerate
+}
+
+# Builds the tree over the system's bodies, two at least, for walks with this θ and criterion. Returns FALAK_ERR_NONE or
+# FALAK_ERR_OUT_OF_MEMORY; _falak_tree_drop either way.
+fn _falak_tree_grow(tree: *FalakTree, system: *FalakSystem, theta: f64, criterion): i64 {
+    var bodies: *FalakBuf = _falak_system_bodies(system);
+    var cells: *FalakBuf = _falak_tree_cells(tree);
+    var stops: *FalakBuf = _falak_tree_stops(tree);
+    var mates: *FalakBuf = _falak_tree_mates(tree);
+    falak_buf_init(cells, bodies.owner);
+    falak_buf_init(stops, bodies.owner);
+    falak_buf_init(mates, bodies.owner);
+    tree.system = system;
+    var n = bodies.len;
+    var code = _falak_buf_reserve(mates, n, sizeof(FalakLeafMate));
+    if (code == FALAK_ERR_NONE) { code = _falak_buf_reserve(cells, 2 * n, sizeof(FalakCell)); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    memset(mates.ptr, 255, n * sizeof(FalakLeafMate));        # every `next` is -1
+    _falak_tree_root(tree);
+    var k = 0;
+    while (k < n && code == FALAK_ERR_NONE) {
+        code = _falak_tree_insert(tree, k);
+        k = k + 1;
+    }
+    if (code == FALAK_ERR_NONE) { code = _falak_buf_reserve(stops, cells.len, sizeof(FalakStop)); }
+    if (code == FALAK_ERR_NONE) { stops.len = _falak_tree_lay(tree, 0, 0, theta, criterion); }
+    return code;
+}
+
+# Frees what the tree holds.
+fn _falak_tree_drop(tree: *FalakTree): i64 {
+    falak_buf_drop(_falak_tree_cells(tree));
+    falak_buf_drop(_falak_tree_stops(tree));
+    return falak_buf_drop(_falak_tree_mates(tree));
+}
+
+# ── the walk ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Puts the pull of all others on body `k` at `out`. A cell that the body is not in is one point when its limit is below
+# `scale` times the squared distance; otherwise the walk goes on into it.
+fn _falak_tree_pull(tree: *FalakTree, k, scale: f64, out: *FalakVec3): i64 {
+    var system: *FalakSystem = _falak_tree_system(tree);
+    var stops: *FalakBuf = _falak_tree_stops(tree);
+    var mates: *FalakBuf = _falak_tree_mates(tree);
+    var here: *FalakLeafMate = _falak_mate(mates, k);
+    var b: *FalakBody = _falak_system_body(system, k);
+    var eps2: f64 = system.softening_sq;
+    var home = here.stop;
+    var s: *FalakStop = _falak_stop(stops, 0);
+    var at = 0;
+    _falak_vec3_set(out, 0.0, 0.0, 0.0);
+    while (at < stops.len) {
+        var dx: f64 = s.source.x - b.position.x;
+        var dy: f64 = s.source.y - b.position.y;
+        var dz: f64 = s.source.z - b.position.z;
+        var r2: f64 = dx * dx + dy * dy + dz * dz + eps2;
+        var on = 1;
+        var pulls = s.first >= 0 && s.first != k;
+        if (s.first < 0 && (home < at || home >= s.after)) {
+            if (s.limit < scale * r2) {
+                pulls = 1;
+                on = s.after - at;
+            }
+        }
+        if (pulls == 1) {
+            var by: f64 = s.mu / (r2 * f64_sqrt(r2));
+            out.x = out.x + by * dx;
+            out.y = out.y + by * dy;
+            out.z = out.z + by * dz;
+        }
+        if (s.first >= 0) {
+            var mate: *FalakLeafMate = _falak_mate(mates, s.first);
+            if (mate.next >= 0) { _falak_mates_pull(system, mates, mate.next, k, out); }
+        }
+        s = s + on;
+        at = at + on;
+    }
+    return 0;
+}
+
+# Adds the pull on body `k` of body `j` and of those after it in its leaf, but for k itself.
+fn _falak_mates_pull(system: *FalakSystem, mates: *FalakBuf, j, k, out: *FalakVec3): i64 {
+    var b: *FalakBody = _falak_system_body(system, k);
+    while (j >= 0) {
+        if (j != k) {
+            var a: *FalakBody = _falak_system_body(system, j);
+            var dx: f64 = a.position.x - b.position.x;
+            var dy: f64 = a.position.y - b.position.y;
+            var dz: f64 = a.position.z - b.position.z;
+            var r2: f64 = dx * dx + dy * dy + dz * dz + system.softening_sq;
+            var mu: f64 = falak_body_gravitational_parameter(a);
+            var by: f64 = mu / (r2 * f64_sqrt(r2));
+            out.x = out.x + by * dx;
+            out.y = out.y + by * dy;
+            out.z = out.z + by * dz;
+        }
+        var mate: *FalakLeafMate = _falak_mate(mates, j);
+        j = mate.next;
+    }
+    return 0;
+}
+
+# Fills `out`, a buffer of FalakVec3s, with the acceleration (m/s²) of each body in order, as
+# falak_nbody_compute_accelerations does but with far cells as one point, when `criterion`, a FALAK_OPENING_CRITERION_*,
+# says so for the opening angle `theta`: 0.5 is good for most simulations, and 1 faster and less accurate. Bodies in one
+# place are summed one by one. What `out` held is gone; its memory is used again when there is enough of it. Returns
+# FALAK_ERR_NONE; or, with `out` as it was, FALAK_ERR_INVALID_PARAMETER for a criterion that is none, or
+# FALAK_ERR_OUT_OF_MEMORY.
+fn falak_nbody_compute_accelerations_barnes_hut_with(out: *FalakBuf, system: *FalakSystem, theta: f64, criterion): i64 {
+    if (criterion < 0 || criterion >= _FALAK_OPENING_CRITERIA) { return FALAK_ERR_INVALID_PARAMETER; }
+    var n = falak_system_len(system);
+    var code = _falak_buf_reserve(out, n, sizeof(FalakVec3));
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (n > 1) {
+        var tree: FalakTree;
+        code = _falak_tree_grow(&tree, system, theta, criterion);
+        var scale: f64 = 1.0;                  # lit: Barnes's limit is the distance's own square
+        if (criterion == FALAK_OPENING_CRITERION_GEOMETRIC) { scale = theta * theta; }
+        var k = 0;
+        while (k < n && code == FALAK_ERR_NONE) {
+            _falak_tree_pull(&tree, k, scale, _falak_vec3_at(out.ptr + k * sizeof(FalakVec3)));
+            k = k + 1;
+        }
+        _falak_tree_drop(&tree);
+        if (code != FALAK_ERR_NONE) { return code; }
+    } else {
+        memset(out.ptr, 0, n * sizeof(FalakVec3));
+    }
+    out.len = n;
+    return FALAK_ERR_NONE;
+}
+
+# The same with the geometric criterion, the classic one of Barnes and Hut.
+fn falak_nbody_compute_accelerations_barnes_hut(out: *FalakBuf, system: *FalakSystem, theta: f64): i64 {
+    return falak_nbody_compute_accelerations_barnes_hut_with(out, system, theta, FALAK_OPENING_CRITERION_GEOMETRIC);
+}
+
 # --- bridge.cyr ---
 
 # bridge.cyr — 1.1.0's conversions between falak's quantities and those of the other AGNOS science libraries. They take
