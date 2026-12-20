@@ -492,4 +492,4 @@ entry built up by milestone with a **Breaking** section.
   bench over 100 ns.
 - **2026-12-19, M7 is complete**, in two parts. It found one conflict that P4 had not, A30, which the maintainer accepted the same day. Every bench of 1.1.0's has its twin.
 - **2026-12-19, M8 is complete**, in one part, with no new conflict; A17 also covers the ground track, which writes the same two steps out. The surface stands at 390 of 390.
-- **2026-12-19, M9 is complete** but for `VERSION`, which waits for the maintainer: the ledger at 403 of 403, the examples, the migration guide and the release workflow. The zugot recipe and the agnosticos page follow the tag.
+- **2026-12-19, M9 is complete**, and `VERSION` is 2.0.0 by the maintainer's word: the ledger at 403 of 403, the examples, the migration guide and the release workflow. The zugot recipe and the agnosticos page follow the tag.

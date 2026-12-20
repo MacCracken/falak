@@ -5,8 +5,8 @@
 
 ## Version
 
-**1.1.0** in `VERSION`, which stays there until the port's release milestone (M9) sets 2.0.0. The Rust crate 1.1.0 (tag
-`1.1.0`, commit a6c623a, crates.io 2026-12-14) is the last Rust release and the port's functional spec.
+**2.0.0** in `VERSION`, since 2026-12-19: the port of the Rust crate 1.1.0 (tag `1.1.0`, commit a6c623a, crates.io 2026-12-14), which is
+the last Rust release and the port's functional spec.
 
 ## Port progress
 
@@ -37,7 +37,8 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M7 part 1: propagation by Kepler's, Cowell's and Encke's methods | done 2026-12-19 (b79c051) |
 | M7 part 2: the Brouwer–Lyddane mean elements, and the milestone's close | done 2026-12-19 (9295eb4). **M7 is complete**; A30 accepted |
 | M8: the soorat structs | done 2026-12-19 (c1da6b4). **M8 is complete**, and with it the surface: 390 of 390 items |
-| M9: the release | done 2026-12-19, to be committed. `VERSION` waits for the maintainer |
+| M9: the release | done 2026-12-19 (fb00940). **M9 is complete** |
+| `VERSION` 2.0.0, by the maintainer's word | done 2026-12-19, to be committed and tagged. All 88 gate steps pass on this tree in 371 s, none skipped |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
@@ -482,5 +483,5 @@ the repairs are done (plan §12).
 
 ## Next
 
-**2.0.0**: `VERSION`, the date in the CHANGELOG and the bundle's header, with the maintainer's word; then the tag, the zugot recipe and the agnosticos page. After it the audit and its repairs, and only then
+**The tag `2.0.0`**, the maintainer's; then the zugot recipe and the agnosticos page. After it the audit and its repairs, and only then
 bridges and consumers (port plan §12).

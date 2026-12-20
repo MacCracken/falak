@@ -1,8 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [2.0.0] - 2026-12-19
 
-The port to Cyrius, which ships as 2.0.0 ([port plan](docs/development/falak-port-plan.md)). `VERSION` stays at 1.1.0 until the release milestone.
+The port of the Rust crate 1.1.0 to Cyrius ([port plan](docs/development/falak-port-plan.md)): every public item, test, benchmark and example, correct by two accuracy gates, and the same to the bit on x86_64, aarch64 and Windows.
+
+### Breaking
+
+- **falak is a Cyrius library.** The Rust crate ends at 1.1.0, on crates.io. Names, results, errors and perturbations are written another way, and 30 corrections move values: the [migration guide](docs/guides/migration-2.0.md) takes them one by one, and [ADR 007](docs/adr/007-port-api-divergences.md) has both values of each.
 
 ### Added
 
@@ -44,10 +48,6 @@ The port to Cyrius, which ships as 2.0.0 ([port plan](docs/development/falak-por
 - **numtext** — Rust's `{}` text of an f64 in 1.1.0's messages. The stdlib's new `float_text` has the other two forms they use, `{:.N}` and `{:.Ne}`.
 - ADRs 006–011: the port and its decisions, the divergence register, the two accuracy gates, correct rounding, JSON compatibility, and the perturbation callback's shape.
 - `docs/benchmarks-rust-v-cyrius.md`, holding 1.1.0's recorded 42 benchmarks as the Rust column. Five of them are calls the compiler folded away, and are marked so.
-
-### Breaking
-
-- **falak is a Cyrius library.** The Rust crate ends at 1.1.0, on crates.io. Names, results, errors and perturbations are written another way, and 30 corrections move values: the [migration guide](docs/guides/migration-2.0.md) takes them one by one, and [ADR 007](docs/adr/007-port-api-divergences.md) has both values of each.
 
 ### Fixed
 
