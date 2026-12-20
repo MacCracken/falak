@@ -43,7 +43,7 @@ RENAMED = {
     "TransferTrajectory::from_lambert": "transfer_trajectory", "GroundTrack::from_elements": "ground_track",
     "OrbitPath::from_elements_eci": "orbit_path", "MeanElements::new": "mean_elements_new"}
 # The fns whose formula the truth gate changed: their twin is in v110.py.
-V110 = {("kepler.rs", n) for n in ("solve_kepler_elliptic", "eccentric_to_mean_anomaly", "mean_to_true_anomaly", "true_to_mean_anomaly",
+V110 = {("kepler.rs", n) for n in ("solve_kepler_elliptic", "solve_kepler_hyperbolic", "eccentric_to_mean_anomaly", "mean_to_true_anomaly", "true_to_mean_anomaly",
                                    "radius_at_true_anomaly", "semi_latus_rectum_from", "elements_to_state", "state_to_elements")}
 V110 |= {("propagate.rs", n) for n in ("kepler", "kepler_to_state", "KeplerArc::new", "KeplerArc::state_at")}
 V110 |= {("perturbation.rs", "third_body_acceleration"), ("frame.rs", "ecef_to_geodetic"), ("frame.rs", "true_obliquity"),

@@ -5,12 +5,12 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**10 of 403 tests, 0 of 42 benches, 0 of 5 examples accounted for**.
+**53 of 403 tests, 7 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
 | M1 | 10 of 10 |  |  |
-| M2 | 0 of 52 | 0 of 9 |  |
+| M2 | 43 of 52 | 7 of 9 |  |
 | M3 | 0 of 82 | 0 of 9 |  |
 | M4 | 0 of 73 | 0 of 5 |  |
 | M5 | 0 of 52 | 0 of 7 |  |
@@ -151,39 +151,39 @@
 | `src/integration/soorat.rs` | `departure_dv_is_orientation_independent` | M8 | — |
 | `src/integration/soorat.rs` | `ground_track_orbit_numbers_at_boundaries` | M8 | — |
 | `src/integration/soorat.rs` | `orbit_path_rejects_open_orbits` | M8 | — |
-| `src/kepler.rs` | `period_leo` | M2 | — |
-| `src/kepler.rs` | `period_geo` | M2 | — |
-| `src/kepler.rs` | `period_invalid` | M2 | — |
-| `src/kepler.rs` | `mean_motion_consistency` | M2 | — |
-| `src/kepler.rs` | `vis_viva_circular` | M2 | — |
-| `src/kepler.rs` | `vis_viva_invalid` | M2 | — |
-| `src/kepler.rs` | `kepler_circular` | M2 | — |
-| `src/kepler.rs` | `kepler_moderate_ecc` | M2 | — |
-| `src/kepler.rs` | `kepler_high_ecc` | M2 | — |
-| `src/kepler.rs` | `kepler_negative_m` | M2 | — |
-| `src/kepler.rs` | `kepler_invalid_ecc` | M2 | — |
-| `src/kepler.rs` | `kepler_hyperbolic_basic` | M2 | — |
-| `src/kepler.rs` | `kepler_hyperbolic_negative` | M2 | — |
-| `src/kepler.rs` | `kepler_hyperbolic_invalid` | M2 | — |
-| `src/kepler.rs` | `eccentric_true_roundtrip` | M2 | — |
-| `src/kepler.rs` | `mean_true_roundtrip` | M2 | — |
-| `src/kepler.rs` | `eccentric_to_mean_identity_circular` | M2 | — |
-| `src/kepler.rs` | `hyperbolic_true_roundtrip` | M2 | — |
-| `src/kepler.rs` | `radius_periapsis` | M2 | — |
-| `src/kepler.rs` | `radius_apoapsis` | M2 | — |
+| `src/kepler.rs` | `period_leo` | M2 | `tests/kepler.tcyr:36` |
+| `src/kepler.rs` | `period_geo` | M2 | `tests/kepler.tcyr:36` |
+| `src/kepler.rs` | `period_invalid` | M2 | `tests/kepler.tcyr:36` |
+| `src/kepler.rs` | `mean_motion_consistency` | M2 | `tests/kepler.tcyr:36` |
+| `src/kepler.rs` | `vis_viva_circular` | M2 | `tests/kepler.tcyr:36` |
+| `src/kepler.rs` | `vis_viva_invalid` | M2 | `tests/kepler.tcyr:37` |
+| `src/kepler.rs` | `kepler_circular` | M2 | `tests/kepler.tcyr:73` |
+| `src/kepler.rs` | `kepler_moderate_ecc` | M2 | `tests/kepler.tcyr:73` |
+| `src/kepler.rs` | `kepler_high_ecc` | M2 | `tests/kepler.tcyr:73` |
+| `src/kepler.rs` | `kepler_negative_m` | M2 | `tests/kepler.tcyr:73` |
+| `src/kepler.rs` | `kepler_invalid_ecc` | M2 | `tests/kepler.tcyr:73` |
+| `src/kepler.rs` | `kepler_hyperbolic_basic` | M2 | `tests/kepler.tcyr:122` |
+| `src/kepler.rs` | `kepler_hyperbolic_negative` | M2 | `tests/kepler.tcyr:122` |
+| `src/kepler.rs` | `kepler_hyperbolic_invalid` | M2 | `tests/kepler.tcyr:122` |
+| `src/kepler.rs` | `eccentric_true_roundtrip` | M2 | `tests/kepler.tcyr:200` |
+| `src/kepler.rs` | `mean_true_roundtrip` | M2 | `tests/kepler.tcyr:200` |
+| `src/kepler.rs` | `eccentric_to_mean_identity_circular` | M2 | `tests/kepler.tcyr:200` |
+| `src/kepler.rs` | `hyperbolic_true_roundtrip` | M2 | `tests/kepler.tcyr:201` |
+| `src/kepler.rs` | `radius_periapsis` | M2 | `tests/kepler.tcyr:236` |
+| `src/kepler.rs` | `radius_apoapsis` | M2 | `tests/kepler.tcyr:236` |
 | `src/kepler.rs` | `elements_state_roundtrip` | M2 | — |
 | `src/kepler.rs` | `elements_state_circular_equatorial` | M2 | — |
 | `src/kepler.rs` | `elements_state_polar` | M2 | — |
 | `src/kepler.rs` | `state_to_elements_invalid` | M2 | — |
-| `src/kepler.rs` | `kepler_elliptic_high_eccentricity_small_m` | M2 | — |
-| `src/kepler.rs` | `kepler_elliptic_residual_sweep` | M2 | — |
-| `src/kepler.rs` | `kepler_hyperbolic_large_mean_anomaly` | M2 | — |
-| `src/kepler.rs` | `kepler_solvers_reject_non_finite` | M2 | — |
+| `src/kepler.rs` | `kepler_elliptic_high_eccentricity_small_m` | M2 | `tests/kepler.tcyr:74` |
+| `src/kepler.rs` | `kepler_elliptic_residual_sweep` | M2 | `tests/kepler.tcyr:74` |
+| `src/kepler.rs` | `kepler_hyperbolic_large_mean_anomaly` | M2 | `tests/kepler.tcyr:123` |
+| `src/kepler.rs` | `kepler_solvers_reject_non_finite` | M2 | `tests/kepler.tcyr:123` |
 | `src/kepler.rs` | `state_elements_roundtrip_equatorial` | M2 | — |
 | `src/kepler.rs` | `parabolic_elements_use_semi_latus_rectum` | M2 | — |
 | `src/kepler.rs` | `state_to_elements_near_parabolic` | M2 | — |
 | `src/kepler.rs` | `state_to_elements_rejects_rectilinear_and_non_finite` | M2 | — |
-| `src/kepler.rs` | `period_motion_vis_viva_reject_bad_input` | M2 | — |
+| `src/kepler.rs` | `period_motion_vis_viva_reject_bad_input` | M2 | `tests/kepler.tcyr:37` |
 | `src/kepler.rs` | `elements_to_state_rejects_beyond_asymptote` | M2 | — |
 | `src/logging.rs` | `init_does_not_panic` | M1 | `tests/logging.tcyr:79` |
 | `src/maneuver.rs` | `burn_prograde` | M4 | — |
@@ -264,24 +264,24 @@
 | `src/nbody.rs` | `barnes_criterion_lowers_error_on_random_clusters` | M6 | — |
 | `src/nbody.rs` | `barnes_criterion_edge_cases` | M6 | — |
 | `src/nbody.rs` | `accelerations_into_resizes_buffer` | M6 | — |
-| `src/orbit.rs` | `valid_elliptical` | M2 | — |
-| `src/orbit.rs` | `valid_hyperbolic` | M2 | — |
-| `src/orbit.rs` | `valid_parabolic` | M2 | — |
-| `src/orbit.rs` | `negative_sma_rejected_elliptical` | M2 | — |
-| `src/orbit.rs` | `positive_sma_rejected_hyperbolic` | M2 | — |
-| `src/orbit.rs` | `negative_eccentricity_rejected` | M2 | — |
-| `src/orbit.rs` | `periapsis_apoapsis_elliptical` | M2 | — |
-| `src/orbit.rs` | `apoapsis_hyperbolic_infinite` | M2 | — |
-| `src/orbit.rs` | `semi_latus_rectum` | M2 | — |
-| `src/orbit.rs` | `periapsis_parabolic` | M2 | — |
-| `src/orbit.rs` | `periapsis_hyperbolic` | M2 | — |
-| `src/orbit.rs` | `orbit_type_queries` | M2 | — |
-| `src/orbit.rs` | `non_finite_elements_rejected` | M2 | — |
-| `src/orbit.rs` | `open_orbit_true_anomaly_beyond_asymptote_rejected` | M2 | — |
-| `src/orbit.rs` | `near_parabolic_periapsis` | M2 | — |
-| `src/orbit.rs` | `parabolic_semi_latus_rectum` | M2 | — |
-| `src/orbit.rs` | `orbit_classes_are_exclusive` | M2 | — |
-| `src/orbit.rs` | `serde_validates` | M2 | — |
+| `src/orbit.rs` | `valid_elliptical` | M2 | `tests/orbit.tcyr:30` |
+| `src/orbit.rs` | `valid_hyperbolic` | M2 | `tests/orbit.tcyr:30` |
+| `src/orbit.rs` | `valid_parabolic` | M2 | `tests/orbit.tcyr:30` |
+| `src/orbit.rs` | `negative_sma_rejected_elliptical` | M2 | `tests/orbit.tcyr:65` |
+| `src/orbit.rs` | `positive_sma_rejected_hyperbolic` | M2 | `tests/orbit.tcyr:65` |
+| `src/orbit.rs` | `negative_eccentricity_rejected` | M2 | `tests/orbit.tcyr:65` |
+| `src/orbit.rs` | `periapsis_apoapsis_elliptical` | M2 | `tests/orbit.tcyr:85` |
+| `src/orbit.rs` | `apoapsis_hyperbolic_infinite` | M2 | `tests/orbit.tcyr:85` |
+| `src/orbit.rs` | `semi_latus_rectum` | M2 | `tests/orbit.tcyr:85` |
+| `src/orbit.rs` | `periapsis_parabolic` | M2 | `tests/orbit.tcyr:85` |
+| `src/orbit.rs` | `periapsis_hyperbolic` | M2 | `tests/orbit.tcyr:86` |
+| `src/orbit.rs` | `orbit_type_queries` | M2 | `tests/orbit.tcyr:30` |
+| `src/orbit.rs` | `non_finite_elements_rejected` | M2 | `tests/orbit.tcyr:66` |
+| `src/orbit.rs` | `open_orbit_true_anomaly_beyond_asymptote_rejected` | M2 | `tests/orbit.tcyr:66` |
+| `src/orbit.rs` | `near_parabolic_periapsis` | M2 | `tests/orbit.tcyr:86` |
+| `src/orbit.rs` | `parabolic_semi_latus_rectum` | M2 | `tests/orbit.tcyr:86` |
+| `src/orbit.rs` | `orbit_classes_are_exclusive` | M2 | `tests/orbit.tcyr:31` |
+| `src/orbit.rs` | `serde_validates` | M2 | `tests/orbit.tcyr:143` |
 | `src/perturbation.rs` | `j2_equatorial_symmetry` | M4 | — |
 | `src/perturbation.rs` | `j2_polar_different` | M4 | — |
 | `src/perturbation.rs` | `j2_magnitude_order` | M4 | — |
@@ -424,11 +424,11 @@
 | `README.md` | `doc 70` | M9 | — |
 | `README.md` | `doc 84` | M9 | — |
 | `README.md` | `doc 102` | M9 | — |
-| `benches/benchmarks.rs` | `OrbitalElements::new` | M2 | — |
-| `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.5)` | M2 | — |
-| `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.99)` | M2 | — |
-| `benches/benchmarks.rs` | `solve_kepler_hyperbolic(e=1.5)` | M2 | — |
-| `benches/benchmarks.rs` | `mean_to_true_anomaly(e=0.3)` | M2 | — |
+| `benches/benchmarks.rs` | `OrbitalElements::new` | M2 | `tests/kepler.bcyr:55` |
+| `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.5)` | M2 | `tests/kepler.bcyr:55` |
+| `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.99)` | M2 | `tests/kepler.bcyr:55` |
+| `benches/benchmarks.rs` | `solve_kepler_hyperbolic(e=1.5)` | M2 | `tests/kepler.bcyr:56` |
+| `benches/benchmarks.rs` | `mean_to_true_anomaly(e=0.3)` | M2 | `tests/kepler.bcyr:56` |
 | `benches/benchmarks.rs` | `elements_to_state` | M2 | — |
 | `benches/benchmarks.rs` | `state_to_elements` | M2 | — |
 | `benches/benchmarks.rs` | `hohmann(LEO→GEO)` | M5 | — |
@@ -448,8 +448,8 @@
 | `benches/benchmarks.rs` | `nbody_rk4_step(2)` | M6 | — |
 | `benches/benchmarks.rs` | `stellar_mass_to_mu` | M4 | — |
 | `benches/benchmarks.rs` | `orbital_to_gravity_force` | M4 | — |
-| `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.999;M=0.03)` | M2 | — |
-| `benches/benchmarks.rs` | `solve_kepler_hyperbolic(e=2;M=100)` | M2 | — |
+| `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.999;M=0.03)` | M2 | `tests/kepler.bcyr:57` |
+| `benches/benchmarks.rs` | `solve_kepler_hyperbolic(e=2;M=100)` | M2 | `tests/kepler.bcyr:57` |
 | `benches/benchmarks.rs` | `lambert(300d;heliocentric)` | M5 | — |
 | `benches/benchmarks.rs` | `precess_j2000_to_date` | M3 | — |
 | `benches/benchmarks.rs` | `nutation` | M3 | — |

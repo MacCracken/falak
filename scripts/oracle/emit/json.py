@@ -11,8 +11,10 @@ import golden as G
 import mpfr_ref as M
 from emit import jsonread as JR
 from model import jsontext as J
+from truth import cases as T
 
-TYPES = ["Geodetic", "StateVector", "ImpulsiveBurn", "LagrangePoints", "CombinedManeuver", "Body", "AdaptiveOptions", "LambertMultiRev", "Planet"]
+TYPES = ["OrbitalElements", "Geodetic", "StateVector", "ImpulsiveBurn", "LagrangePoints", "CombinedManeuver", "Body", "AdaptiveOptions", "LambertMultiRev", "Planet"]
+SAMPLED = {"OrbitalElements": lambda rng: list(T.any_conic(rng))}          # a type whose reader refuses most values drawn at random
 KINDS = ["[f64;3]", "Option<f64>", "bool", "Vec<f64>", "Vec<[f64;3]>", "Vec<[f64;2]>", "Vec<u32>"]
 F64_EDGES = [0.0, -0.0, 1.0, -1.0, 0.1, 6378137.0, 1e15, 1e16, 1.5e16, 123456789012345680.0, 1e-5, 1e-6, 9.999e-6, 5e-324, -5e-324,
              2.2250738585072014e-308, 1.7976931348623157e308, float("nan"), float("inf"), float("-inf"), 2.0 ** 53, 0.1 + 0.2]
@@ -68,7 +70,7 @@ def type_docs(ty, rng):
     number = lambda: M.from_bits(rng.getrandbits(64)) if rng.random() < 0.2 else M.pow(10.0, rng.uniform(-12, 12))
     docs, rows = [], []
     for _ in range(8):
-        value = J.sample(ty, rng, number)
+        value = SAMPLED[ty](rng) if ty in SAMPLED else J.sample(ty, rng, number)
         rows.append([J.text(t, x)[0] for (_, t, _), x in zip(J.STRUCTS[ty], value)])
         docs.append(J.text(ty, value)[0])
     parts = [f'"{n}":{x}' for (n, _, _), x in zip(J.STRUCTS[ty], rows[0])]

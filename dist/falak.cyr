@@ -111,6 +111,9 @@ const _FALAK_MAX_ITERATIONS = 100;
 # An eccentricity this near 1 is a parabola's when elements are recovered from a state.
 const _FALAK_PARABOLIC_TOLERANCE = 0.0000000001;
 
+# The hyperbolic solver gives up where the slope is below this: 1e-300, by its bits.
+var _FALAK_KEPLER_MIN_SLOPE: f64 = 0x01A56E1FC2F8F359;
+
 # ── maneuver.rs ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 # Standard gravity (m/s²), which turns a specific impulse into an exhaust velocity. CODATA 2022, exact.
@@ -2007,6 +2010,18 @@ fn _falak_json_close(r: *FalakJson): i64 {
     return r.code;
 }
 
+# Makes `err`, which holds why a value that was read is not valid, the FALAK_ERR_DESERIALIZE with that error's text as
+# its message, as serde gives it. `err` may be 0. Returns that code.
+fn _falak_json_invalid(err: *FalakError): i64 {
+    if (err == 0) { return FALAK_ERR_DESERIALIZE; }
+    var why: FalakBuf;
+    falak_buf_init(&why, 0);
+    if (falak_error_display(err, &why) != FALAK_ERR_NONE) { why.len = 0; }
+    falak_error_set(err, FALAK_ERR_DESERIALIZE, why.ptr, why.len);
+    falak_buf_drop(&why);
+    return FALAK_ERR_DESERIALIZE;
+}
+
 # Fails the read, unless it has failed already: "<field>: <why>" goes to the caller's record. Returns 0.
 fn _falak_json_refuse(r: *FalakJson, why: cstring): i64 {
     if (r.code != FALAK_ERR_NONE) { return 0; }
@@ -2279,4 +2294,472 @@ fn _falak_json_read_record(rec, shape, p, n, err: *FalakError): i64 {
     var e = _falak_json_close(&r);
     if (e == FALAK_ERR_NONE) { memcpy(rec, &read, 8 * cells); }
     return e;
+}
+
+# --- orbit.cyr ---
+
+# orbit.cyr — the classical (Keplerian) orbital elements, their validation, and the distances that follow from them.
+# spec: orbit.rs
+
+# Orbital elements. Angles are in radians; the semi-major axis has the length unit of the gravitational parameter it is
+# used with. A record made by falak_orbital_elements_new or read by falak_orbital_elements_from_json is valid; one
+# filled field by field is not checked.
+struct FalakOrbitalElements {
+    # For a parabola (e = 1) the semi-latus rectum p, a being infinite; negative for a hyperbola.
+    semi_major_axis: f64;
+    # 0 a circle, below 1 an ellipse, 1 a parabola, above 1 a hyperbola.
+    eccentricity: f64;
+    # From 0 to π.
+    inclination: f64;
+    # The right ascension of the ascending node: any finite value, by convention from 0 to 2π.
+    raan: f64;
+    # Any finite value, by convention from 0 to 2π.
+    argument_of_periapsis: f64;
+    # Any finite value; on a parabola or a hyperbola between the asymptotes, where 1 + e cos ν > 0.
+    true_anomaly: f64;
+}
+
+# Makes `out` the elements given, checked. Returns FALAK_ERR_NONE; or, with `out` as it was, FALAK_ERR_NON_FINITE when
+# one is a NaN or an infinity, or FALAK_ERR_INVALID_PARAMETER when the eccentricity is negative, the semi-major axis has
+# not the sign of its orbit (positive for e <= 1, negative above), the inclination is not in [0, π], or the true anomaly
+# of an open orbit is on or beyond an asymptote.
+fn falak_orbital_elements_new(out: *FalakOrbitalElements, semi_major_axis: f64, eccentricity: f64, inclination: f64,
+  raan: f64, argument_of_periapsis: f64, true_anomaly: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::orbit::new");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var el: FalakOrbitalElements;
+    el.semi_major_axis = semi_major_axis;
+    el.eccentricity = eccentricity;
+    el.inclination = inclination;
+    el.raan = raan;
+    el.argument_of_periapsis = argument_of_periapsis;
+    el.true_anomaly = true_anomaly;
+    var code = falak_require_all_finite(&el, 6, "OrbitalElements::new", err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    code = FALAK_ERR_INVALID_PARAMETER;
+    if (eccentricity < 0.0) {
+        return _falak_fail(err, code, "eccentricity must be non-negative, got {}", eccentricity, 0);
+    }
+    if (eccentricity < 1.0 && semi_major_axis <= 0.0) {
+        var ellipse = "semi-major axis must be positive for elliptical orbits, got {}";
+        return _falak_fail(err, code, ellipse, semi_major_axis, 0);
+    }
+    if (eccentricity > 1.0 && semi_major_axis >= 0.0) {
+        var hyperbola = "semi-major axis must be negative for hyperbolic orbits, got {}";
+        return _falak_fail(err, code, hyperbola, semi_major_axis, 0);
+    }
+    if (eccentricity == 1.0 && semi_major_axis <= 0.0) {
+        var parabola = "semi-latus rectum (stored as semi_major_axis) must be positive for parabolic orbits, got {}";
+        return _falak_fail(err, code, parabola, semi_major_axis, 0);
+    }
+    if (inclination < 0.0 || inclination > _FALAK_PI) {
+        return _falak_fail(err, code, "inclination must be in [0, pi], got {}", inclination, 0);
+    }
+    if (eccentricity >= 1.0) {
+        var cosine: f64 = _falak_cos(true_anomaly);
+        if (1.0 + eccentricity * cosine <= 0.0) {
+            var beyond = "true anomaly {} is beyond the asymptotes of an open orbit with e={}";
+            return _falak_fail(err, code, beyond, true_anomaly, eccentricity);
+        }
+    }
+    memcpy(out, &el, sizeof(FalakOrbitalElements));
+    return FALAK_ERR_NONE;
+}
+
+# The distance of closest approach, in the semi-major axis's unit.
+#must_use
+fn falak_orbital_elements_periapsis(el: *FalakOrbitalElements): f64 {
+    if (falak_orbital_elements_is_parabolic(el) == 1) { return el.semi_major_axis / 2.0; }
+    var a: f64 = f64_abs(el.semi_major_axis);
+    var d: f64 = f64_abs(1.0 - el.eccentricity);
+    return a * d;
+}
+
+# The farthest distance, in the semi-major axis's unit: an infinity for a parabola or a hyperbola.
+#must_use
+fn falak_orbital_elements_apoapsis(el: *FalakOrbitalElements): f64 {
+    if (el.eccentricity >= 1.0) { return F64_INFINITY; }
+    return el.semi_major_axis * (1.0 + el.eccentricity);
+}
+
+# The semi-latus rectum p = |a| |1 − e²|, in the semi-major axis's unit: for a parabola the stored value. 1 − e² is
+# worked out as (1 − e)(1 + e), which keeps its digits near e = 1 (ADR 007 row A15).
+#must_use
+fn falak_orbital_elements_semi_latus_rectum(el: *FalakOrbitalElements): f64 {
+    if (falak_orbital_elements_is_parabolic(el) == 1) { return el.semi_major_axis; }
+    var a: f64 = f64_abs(el.semi_major_axis);
+    var d: f64 = f64_abs((1.0 - el.eccentricity) * (1.0 + el.eccentricity));
+    return a * d;
+}
+
+# 1 for an ellipse: e < 1. Of this, falak_orbital_elements_is_parabolic and _is_hyperbolic exactly one is 1.
+#must_use
+fn falak_orbital_elements_is_elliptical(el: *FalakOrbitalElements): i64 {
+    return el.eccentricity < 1.0;
+}
+
+# 1 for a circle, or an ellipse so near one that its periapsis means nothing: e < 1e-10.
+#must_use
+fn falak_orbital_elements_is_circular(el: *FalakOrbitalElements): i64 {
+    return el.eccentricity < 0.0000000001;
+}
+
+# 1 for a parabola: e is exactly 1, and the semi-major axis's field holds the semi-latus rectum.
+#must_use
+fn falak_orbital_elements_is_parabolic(el: *FalakOrbitalElements): i64 {
+    return el.eccentricity == 1.0;
+}
+
+# 1 for a hyperbola: e > 1.
+#must_use
+fn falak_orbital_elements_is_hyperbolic(el: *FalakOrbitalElements): i64 {
+    return el.eccentricity > 1.0;
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_orbital_elements_eq(a: *FalakOrbitalElements, b: *FalakOrbitalElements): i64 {
+    return _falak_same_f64s(a, b, 6);
+}
+
+# The shape of the elements' JSON (src/json.cyr).
+#must_use
+fn _falak_orbital_elements_shape(): cstring {
+    return "1semi_major_axis\01eccentricity\01inclination\01raan\01argument_of_periapsis\01true_anomaly\0";
+}
+
+# Appends the elements as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_orbital_elements_to_json(el: *FalakOrbitalElements, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, el, _falak_orbital_elements_shape());
+}
+
+# Reads the `n` bytes at `p` as the JSON of elements into `out`, and checks them as falak_orbital_elements_new does.
+# Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in
+# `err`, which may be 0.
+fn falak_orbital_elements_from_json(out: *FalakOrbitalElements, p, n, err: *FalakError): i64 {
+    var el: FalakOrbitalElements;
+    var code = _falak_json_read_record(&el, _falak_orbital_elements_shape(), p, n, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    code = falak_orbital_elements_new(out, el.semi_major_axis, el.eccentricity, el.inclination, el.raan,
+      el.argument_of_periapsis, el.true_anomaly, err);
+    if (code != FALAK_ERR_NONE) { return _falak_json_invalid(err); }
+    return FALAK_ERR_NONE;
+}
+
+# --- kepler.cyr ---
+
+# kepler.cyr — Kepler's laws: period and speed, Kepler's equation, the anomalies, and the radius.
+# spec: kepler.rs
+#
+# For ellipses (e < 1), parabolas (e = 1) and hyperbolas (e > 1). Angles are in radians, distances in metres, times in
+# seconds and μ in m³/s², or any other consistent units.
+#
+# A function that can fail returns a code and puts its result, an f64 unless it says otherwise, at `out`, which is left
+# as it was when it fails. The codes are FALAK_ERR_NON_FINITE for a NaN or an infinity among the inputs,
+# FALAK_ERR_INVALID_PARAMETER for one out of range, and FALAK_ERR_CONVERGENCE for a solver that gave up.
+
+# FALAK_ERR_NONE when `value` is finite and positive, or the code of what it is.
+fn _falak_require_positive(value: f64, what: cstring, err: *FalakError): i64 {
+    var code = falak_require_finite(value, what, err);
+    if (code != FALAK_ERR_NONE || value > 0.0) { return code; }
+    return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "{s} must be positive, got {}", what, value);
+}
+
+# Puts x at `out`, negated when `negative` is 1. Returns FALAK_ERR_NONE.
+fn _falak_give(out, x: f64, negative): i64 {
+    if (negative == 1) { x = -x; }
+    store64(out, load64(&x));
+    return FALAK_ERR_NONE;
+}
+
+# ── period, mean motion and speed ───────────────────────────────────────────────────────────────────────────────────
+
+# The period (s) of an elliptical orbit: T = 2π √(a³/μ). The semi-major axis a (m) and μ are positive.
+fn falak_orbital_period(out, semi_major_axis: f64, mu: f64, err: *FalakError): i64 {
+    var code = _falak_require_positive(semi_major_axis, "semi-major axis", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "gravitational parameter", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var a: f64 = semi_major_axis;
+    var root: f64 = f64_sqrt(a * a * a / mu);
+    return _falak_give(out, _FALAK_TAU * root, 0);
+}
+
+# The mean motion (rad/s) of an elliptical orbit: n = √(μ/a³). The semi-major axis a (m) and μ are positive.
+fn falak_mean_motion(out, semi_major_axis: f64, mu: f64, err: *FalakError): i64 {
+    var code = _falak_require_positive(semi_major_axis, "semi-major axis", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "gravitational parameter", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var a: f64 = semi_major_axis;
+    return _falak_give(out, f64_sqrt(mu / (a * a * a)), 0);
+}
+
+# The speed (m/s) at a radius r (m): v = √(μ(2/r − 1/a)). The semi-major axis a (m) is negative for a hyperbola and not
+# 0; a parabola, whose speed is √(2μ/r), has none. A radius the orbit does not reach, r > 2a, is invalid.
+fn falak_vis_viva(out, radius: f64, semi_major_axis: f64, mu: f64, err: *FalakError): i64 {
+    var code = _falak_require_positive(radius, "radius", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "gravitational parameter", err); }
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite(semi_major_axis, "vis_viva: semi_major_axis", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (semi_major_axis == 0.0) {
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "semi-major axis must be non-zero", 0, 0);
+    }
+    var v_sq: f64 = mu * (2.0 / radius - 1.0 / semi_major_axis);
+    if (v_sq < 0.0) {
+        var beyond = "radius {} is beyond the orbit's reach (r > 2a, a = {})";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, beyond, radius, semi_major_axis);
+    }
+    return _falak_give(out, f64_sqrt(v_sq), 0);
+}
+
+# ── Kepler's equation ───────────────────────────────────────────────────────────────────────────────────────────────
+
+# The eccentric anomaly E of an ellipse, M = E − e sin E, in [0, 2π): whole turns in the mean anomaly M, any finite
+# value, are not carried over. The eccentricity is in [0, 1).
+#
+# The equation is odd and periodic, so it is solved for M in [0, π], where E lies between M and min(M + e, π). Newton's
+# method starts from Danby's M + 0.85e and bisects whenever a step leaves that bracket, so it converges for every e.
+fn falak_solve_kepler_elliptic(out, mean_anomaly: f64, eccentricity: f64, err: *FalakError): i64 {
+    var ecc_anom: f64 = 0.0;
+    var code = _falak_kepler_signed(&ecc_anom, mean_anomaly, eccentricity, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (ecc_anom < 0.0) { ecc_anom = _FALAK_TAU + ecc_anom; }
+    return _falak_give(out, ecc_anom, 0);
+}
+
+# The same E in [−π, π]. An M already there is not reduced: 1.1.0 takes a small negative one to 2π − |M| and back, and
+# loses digits that e near 1 then magnifies (ADR 007 row A16).
+fn _falak_kepler_signed(out, mean_anomaly: f64, eccentricity: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::kepler::solve_kepler_elliptic");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var code = falak_require_finite(mean_anomaly, "solve_kepler_elliptic: mean_anomaly", err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (!(eccentricity >= 0.0 && eccentricity < 1.0)) {
+        var range = "eccentricity must be in [0, 1) for elliptical, got {}";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, range, eccentricity, 0);
+    }
+    var e: f64 = eccentricity;
+    var m: f64 = f64_abs(mean_anomaly);
+    var reflect = mean_anomaly < 0.0;
+    if (m > _FALAK_PI) {
+        m = _falak_rem_euclid(mean_anomaly, _FALAK_TAU);
+        reflect = m > _FALAK_PI;
+        if (reflect) { m = _FALAK_TAU - m; }
+    }
+    if (m == 0.0) { return _falak_give(out, 0.0, 0); }
+    var one_minus_e: f64 = 1.0 - e;
+    # Where E³'s term is below the rounding of (1 − e)E, E is M/(1 − e). 1.1.0 goes on, and for an M below about 1e-56
+    # has no steps left (ADR 007 row A27).
+    var direct: f64 = m / one_minus_e;
+    if (e * direct * direct <= 0.0625 * F64_EPSILON * one_minus_e) {        # lit: ADR 007 row A27
+        return _falak_give(out, direct, reflect);
+    }
+
+    # f(E) = E − e sin E − M grows, is at most 0 at M and at least 0 at min(M + e, π). It is worked out as
+    # (1 − e)E + e(E − sin E) − M, where E and e sin E do not cancel for e near 1 and a small E.
+    var lo: f64 = m;
+    var hi: f64 = _falak_min(m + e, _FALAK_PI);
+    var ecc_anom: f64 = _falak_min(m + 0.85 * e, hi);
+    var rel_tol: f64 = 8.0 * F64_EPSILON;
+    var k = 0;
+    while (k < _FALAK_MAX_ITERATIONS) {
+        if (hi - lo <= rel_tol * hi) { return _falak_give(out, 0.5 * (lo + hi), reflect); }
+        var linear: f64 = one_minus_e * ecc_anom;
+        var sine_gap: f64 = _falak_x_minus_sin(ecc_anom);
+        var cubic: f64 = e * sine_gap;
+        var f: f64 = linear + cubic - m;
+        # Stop once f is at the rounding level of its terms.
+        if (f64_abs(f) <= 4.0 * F64_EPSILON * (linear + cubic + m)) { return _falak_give(out, ecc_anom, reflect); }
+        if (f > 0.0) { hi = ecc_anom; } else { lo = ecc_anom; }
+        # f'(E) = 1 − e cos E = (1 − e) + 2e sin²(E/2)
+        var half_sin: f64 = _falak_sin(0.5 * ecc_anom);
+        var next: f64 = ecc_anom - f / (one_minus_e + 2.0 * e * half_sin * half_sin);
+        if (!(next >= lo && next <= hi)) { next = 0.5 * (lo + hi); }
+        var step: f64 = f64_abs(next - ecc_anom);
+        ecc_anom = next;
+        if (step <= rel_tol * ecc_anom) { return _falak_give(out, ecc_anom, reflect); }
+        k = k + 1;
+    }
+    var gave_up = "Kepler elliptic did not converge for M={}, e={}";
+    return _falak_no_convergence(err, _FALAK_MAX_ITERATIONS, gave_up, mean_anomaly, eccentricity);
+}
+
+# The hyperbolic anomaly H of a hyperbola, M = e sinh H − H, for any finite mean anomaly M. The eccentricity is above 1.
+# Past |M| of about 9e307, where 2M is no longer an f64, it gives up.
+#
+# Newton's method from sign(M) ln(2|M|/e + 1.8). The residual is worked out as (e − 1)H + e(sinh H − H) − M, which
+# keeps its digits for e near 1, and is held to the rounding of its own terms. The second test is of the step against H:
+# 1.1.0's is against 1 for a smaller H, and leaves one below about 1e-26 short of its digits (ADR 007 row A28).
+fn falak_solve_kepler_hyperbolic(out, mean_anomaly: f64, eccentricity: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::kepler::solve_kepler_hyperbolic");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var code = falak_require_finite(mean_anomaly, "solve_kepler_hyperbolic: mean_anomaly", err);
+    if (code == FALAK_ERR_NONE) {
+        code = falak_require_finite(eccentricity, "solve_kepler_hyperbolic: eccentricity", err);
+    }
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (eccentricity <= 1.0) {
+        var range = "eccentricity must be > 1 for hyperbolic, got {}";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, range, eccentricity, 0);
+    }
+    var e: f64 = eccentricity;
+    # The equation is odd in M and H: solved for |M|, and the sign put back.
+    var m: f64 = f64_abs(mean_anomaly);
+    if (m == 0.0) { return _falak_give(out, 0.0, 0); }
+    var negative = mean_anomaly < 0.0;
+    var h: f64 = _falak_ln(2.0 * m / e + 1.8);
+    var e_minus_one: f64 = e - 1.0;
+    var k = 0;
+    while (k < _FALAK_MAX_ITERATIONS) {
+        var linear: f64 = e_minus_one * h;
+        var sinh_gap: f64 = _falak_sinh_minus_x(h);
+        var cubic: f64 = e * sinh_gap;
+        var f: f64 = linear + cubic - m;
+        var terms: f64 = f64_abs(linear) + f64_abs(cubic) + m;
+        if (f64_abs(f) <= 4.0 * F64_EPSILON * terms) { return _falak_give(out, h, negative); }
+        # f'(H) = e cosh H − 1 = (e − 1) + 2e sinh²(H/2)
+        var half_sinh: f64 = _falak_sinh(0.5 * h);
+        var f_prime: f64 = e_minus_one + 2.0 * e * half_sinh * half_sinh;
+        if (f64_abs(f_prime) < _FALAK_KEPLER_MIN_SLOPE) {
+            return _falak_no_convergence(err, k, "Kepler hyperbolic: near-zero derivative", 0, 0);
+        }
+        var step: f64 = f / f_prime;
+        h = h - step;
+        var size: f64 = f64_abs(h);
+        if (f64_abs(step) <= 4.0 * F64_EPSILON * size) { return _falak_give(out, h, negative); }
+        k = k + 1;
+    }
+    var gave_up = "Kepler hyperbolic did not converge for M={}, e={}";
+    return _falak_no_convergence(err, _FALAK_MAX_ITERATIONS, gave_up, mean_anomaly, eccentricity);
+}
+
+# x − sin x, by its series below 0.5, where the two cancel.
+#must_use
+fn _falak_x_minus_sin(x: f64): f64 {
+    if (f64_abs(x) < 0.5) { return _falak_odd_series_tail(x, -1.0); }
+    var s: f64 = _falak_sin(x);
+    return x - s;
+}
+
+# sinh x − x, by its series below 0.5, where the two cancel.
+#must_use
+fn _falak_sinh_minus_x(x: f64): f64 {
+    if (f64_abs(x) < 0.5) { return _falak_odd_series_tail(x, 1.0); }
+    var s: f64 = _falak_sinh(x);
+    return s - x;
+}
+
+# x³/3! ± x⁵/5! + … to x¹⁷/17!, the signs alternating for a `sign` of −1. What is left out is below 1e-17 of it for
+# |x| < 0.5.
+#must_use
+fn _falak_odd_series_tail(x: f64, sign: f64): f64 {
+    var x2: f64 = x * x;
+    var term: f64 = x * x2 / 6.0;
+    var sum: f64 = term;
+    var k: f64 = 5.0;
+    while (k < 18.0) {
+        term = term * (sign * x2 / ((k - 1.0) * k));
+        sum = sum + term;
+        k = k + 2.0;
+    }
+    return sum;
+}
+
+# ── the anomalies ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+# 2 atan(√(top/bottom) t): the step between a true anomaly's half tangent and another anomaly's.
+#must_use
+fn _falak_half_tangent(top: f64, bottom: f64, t: f64): f64 {
+    var factor: f64 = f64_sqrt(top / bottom);
+    var half: f64 = _falak_atan(factor * t);
+    return 2.0 * half;
+}
+
+# The true anomaly ν of an ellipse at the eccentric anomaly E, in (−π, π]: tan(ν/2) = √((1 + e)/(1 − e)) tan(E/2).
+#must_use
+fn falak_eccentric_to_true_anomaly(eccentric_anomaly: f64, eccentricity: f64): f64 {
+    var e: f64 = eccentricity;
+    return _falak_half_tangent(1.0 + e, 1.0 - e, _falak_tan(eccentric_anomaly / 2.0));
+}
+
+# The eccentric anomaly E of an ellipse at the true anomaly ν, in (−π, π]: tan(E/2) = √((1 − e)/(1 + e)) tan(ν/2).
+#must_use
+fn falak_true_to_eccentric_anomaly(true_anomaly: f64, eccentricity: f64): f64 {
+    var e: f64 = eccentricity;
+    return _falak_half_tangent(1.0 - e, 1.0 + e, _falak_tan(true_anomaly / 2.0));
+}
+
+# The mean anomaly M = E − e sin E of an ellipse at the eccentric anomaly E. It is worked out as (1 − e)E +
+# e(E − sin E), two terms of one sign, where E and e sin E would cancel (ADR 007 row A16).
+#must_use
+fn falak_eccentric_to_mean_anomaly(eccentric_anomaly: f64, eccentricity: f64): f64 {
+    var sine_gap: f64 = _falak_x_minus_sin(eccentric_anomaly);
+    return (1.0 - eccentricity) * eccentric_anomaly + eccentricity * sine_gap;   # lit: ADR 007 row A16
+}
+
+# The true anomaly ν, in (−π, π], of an ellipse at the mean anomaly M, any finite value: Kepler's equation solved, then
+# E to ν. It fails as falak_solve_kepler_elliptic does.
+fn falak_mean_to_true_anomaly(out, mean_anomaly: f64, eccentricity: f64, err: *FalakError): i64 {
+    var ecc_anom: f64 = 0.0;
+    var code = _falak_kepler_signed(&ecc_anom, mean_anomaly, eccentricity, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    return _falak_give(out, falak_eccentric_to_true_anomaly(ecc_anom, eccentricity), 0);
+}
+
+# The mean anomaly M of an ellipse at the true anomaly ν, in (−π, π]: ν to E, then E to M.
+#must_use
+fn falak_true_to_mean_anomaly(true_anomaly: f64, eccentricity: f64): f64 {
+    var ecc_anom: f64 = falak_true_to_eccentric_anomaly(true_anomaly, eccentricity);
+    return falak_eccentric_to_mean_anomaly(ecc_anom, eccentricity);
+}
+
+# The true anomaly ν of a hyperbola at the hyperbolic anomaly H: tan(ν/2) = √((e + 1)/(e − 1)) tanh(H/2). It lies
+# between the asymptotes, |ν| < arccos(−1/e).
+#must_use
+fn falak_hyperbolic_to_true_anomaly(hyperbolic_anomaly: f64, eccentricity: f64): f64 {
+    var e: f64 = eccentricity;
+    return _falak_half_tangent(e + 1.0, e - 1.0, _falak_tanh(hyperbolic_anomaly / 2.0));
+}
+
+# The hyperbolic anomaly H of a hyperbola at the true anomaly ν: tanh(H/2) = √((e − 1)/(e + 1)) tan(ν/2). It is a NaN
+# beyond the asymptotes, where 1 + e cos ν is negative.
+#must_use
+fn falak_true_to_hyperbolic_anomaly(true_anomaly: f64, eccentricity: f64): f64 {
+    var e: f64 = eccentricity;
+    var factor: f64 = f64_sqrt((e - 1.0) / (e + 1.0));
+    var half_tan: f64 = _falak_tan(true_anomaly / 2.0);
+    var half: f64 = _falak_atanh(factor * half_tan);
+    return 2.0 * half;
+}
+
+# ── the radius ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# The radius r = p/(1 + e cos ν) at the true anomaly ν, in the semi-major axis's unit, with p = a(1 − e²), or for a
+# parabola the `semi_major_axis` itself, as FalakOrbitalElements stores it. Beyond a hyperbola's asymptotes it is
+# negative or an infinity.
+#must_use
+fn falak_radius_at_true_anomaly(semi_major_axis: f64, eccentricity: f64, true_anomaly: f64): f64 {
+    var p: f64 = _falak_semi_latus_rectum_from(semi_major_axis, eccentricity);
+    var d: f64 = _falak_conic_denominator(eccentricity, true_anomaly);
+    return p / d;
+}
+
+# 1 + e cos ν as (1 − e) + 2e cos²(ν/2): near the apoapsis of a long ellipse each term is small, and not their sum alone
+# (ADR 007 row A15).
+#must_use
+fn _falak_conic_denominator(e: f64, true_anomaly: f64): f64 {
+    var half_cos: f64 = _falak_cos(0.5 * true_anomaly);
+    return (1.0 - e) + 2.0 * e * half_cos * half_cos;
+}
+
+# The semi-latus rectum p = a(1 − e²), as a(1 − e)(1 + e); for a parabola `semi_major_axis` itself.
+#must_use
+fn _falak_semi_latus_rectum_from(semi_major_axis: f64, eccentricity: f64): f64 {
+    if (eccentricity == 1.0) { return semi_major_axis; }
+    return semi_major_axis * ((1.0 - eccentricity) * (1.0 + eccentricity));
 }

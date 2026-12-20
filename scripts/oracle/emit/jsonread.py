@@ -10,11 +10,13 @@ import re
 
 import mpfr_ref as M
 from model import jsontext as J
+from model import orbit
+from model.num import FalakError
 
 
 DEFAULTS = {(ty, name): 0.0 for ty, fields in J.STRUCTS.items() for name, t, attr in fields if attr}
 assert all(t == "f64" and attr == "serde(default)" for fields in J.STRUCTS.values() for _, t, attr in fields if attr)
-VALIDATED = ("OrbitalElements", "System")           # their readers check the values too: modelled when their modules land
+VALIDATED = {"OrbitalElements": lambda v: orbit.new(*v), "System": None}          # their readers check the values too; None: not modelled yet
 DEPTH = 128             # the open containers the port's parser allows (bayan's limit)
 ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 
@@ -280,7 +282,7 @@ class Reader:
         return out
 
     def read(self, ty):
-        if ty in VALIDATED:
+        if ty in VALIDATED and not VALIDATED[ty]:
             raise ValueError(f"{ty}'s checks are not modelled yet")
         if ty in ("f64", "bool"):
             return getattr(self, ty)()
@@ -291,7 +293,13 @@ class Reader:
                 raise Refused("not a string")
             return self.string()
         if ty in J.STRUCTS:
-            return self.struct(ty)
+            v = self.struct(ty)
+            if ty in VALIDATED:
+                try:
+                    VALIDATED[ty](v)
+                except FalakError as e:
+                    raise Refused(str(e)) from None
+            return v
         if ty in J.ENUMS:
             return self.enum(ty)
         if ty.startswith("Option<"):

@@ -88,6 +88,15 @@ worst, in the sweep or in the setup named; "port" is the same for the new form.
 
 A26 also changes one message: a stalled solve names h, the angle, where 1.1.0 names z.
 
+**A27 and A28 were found while M2 was ported, 2026-12-19, and wait for the maintainer's acceptance.** The golden rows' branch points
+include the smallest f64s, which P4 had not sampled; the truth gate draws them now. Both are termination tests (D13). No orbit has
+anomalies this small.
+
+| # | Where | 1.1.0 | 2.0.0 | Off by | Port |
+|---|---|---|---|---|---|
+| A27 | `solve_kepler_elliptic`, and through it `mean_to_true_anomaly` | for 0 < \|M\| below about 1e-56 it runs out of steps and returns `ConvergenceError`, where its documentation says it converges for every e, "including e → 1 with M → 0" | where E³'s term is below the rounding, E is M/(1 − e) | refuses 109 of 1,500 samples of every size | 5 of 16 |
+| A28 | `solve_kepler_hyperbolic` | stops when a step is below 4ε max(\|H\|, 1), which for a small H is no test of H | below 4ε \|H\|; and H is 0 at M = 0 | every digit: 9e-38 for 1.6e-245. Past the gate's bound from \|M\| of about 1e-26 down | 3 of 16 |
+
 `planetary_position` is not here: it is JPL's Table 1 to the digit. What changes is its documentation, which calls JPL's
 nominal errors the accuracy. They hold as rms errors, not as limits ([P8](../development/port-parity.md)).
 

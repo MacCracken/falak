@@ -62,11 +62,12 @@ bash scripts/gates.sh                                  # all of the above that g
 
 | Module | Rows | Class | What it is |
 |---|---:|---|---|
-| `constants` | 52 | A | each constant of `src/constants.cyr`, read back from the compiled file |
+| `constants` | 53 | A | each constant of `src/constants.cyr`, read back from the compiled file |
 | `math` | 11,131 | A, B, C | each transcendental 1.1.0 calls, on its specials, the ends of its kernels' branches and falak's ranges; and Rust's float methods |
 | `text` | 2,946 | A | `{}`, `{:.4}` and `{:.3e}` of an f64. P7 prints more values on every target |
 | `error` | 648 | A | `FalakError`'s text by the spec's own attributes, the four checks of `error.rs`, and a message's placeholders |
-| `json` | 3,377 | A | what serde_json writes, and what it reads and refuses, for every kind of field and nine whole types |
+| `json` | 3,515 | A | what serde_json writes, and what it reads and refuses, for every kind of field and ten whole types |
+| `orbit`, `kepler` | 1,423 and 7,171 | A to D | their functions on the truth gate's samples and every branch point, refusals with their text |
 | `logging` | 548 | A | the level that each `FALAK_LOG` value and each default gives |
 
 `tests/parity.tcyr` replays every module that `tests/golden/modules.txt` lists, on the three targets, but `logging`, which

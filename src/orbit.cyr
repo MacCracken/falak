@@ -1,0 +1,149 @@
+# orbit.cyr — the classical (Keplerian) orbital elements, their validation, and the distances that follow from them.
+# spec: orbit.rs
+
+# Orbital elements. Angles are in radians; the semi-major axis has the length unit of the gravitational parameter it is
+# used with. A record made by falak_orbital_elements_new or read by falak_orbital_elements_from_json is valid; one
+# filled field by field is not checked.
+struct FalakOrbitalElements {
+    # For a parabola (e = 1) the semi-latus rectum p, a being infinite; negative for a hyperbola.
+    semi_major_axis: f64;
+    # 0 a circle, below 1 an ellipse, 1 a parabola, above 1 a hyperbola.
+    eccentricity: f64;
+    # From 0 to π.
+    inclination: f64;
+    # The right ascension of the ascending node: any finite value, by convention from 0 to 2π.
+    raan: f64;
+    # Any finite value, by convention from 0 to 2π.
+    argument_of_periapsis: f64;
+    # Any finite value; on a parabola or a hyperbola between the asymptotes, where 1 + e cos ν > 0.
+    true_anomaly: f64;
+}
+
+# Makes `out` the elements given, checked. Returns FALAK_ERR_NONE; or, with `out` as it was, FALAK_ERR_NON_FINITE when
+# one is a NaN or an infinity, or FALAK_ERR_INVALID_PARAMETER when the eccentricity is negative, the semi-major axis has
+# not the sign of its orbit (positive for e <= 1, negative above), the inclination is not in [0, π], or the true anomaly
+# of an open orbit is on or beyond an asymptote.
+fn falak_orbital_elements_new(out: *FalakOrbitalElements, semi_major_axis: f64, eccentricity: f64, inclination: f64,
+  raan: f64, argument_of_periapsis: f64, true_anomaly: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::orbit::new");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var el: FalakOrbitalElements;
+    el.semi_major_axis = semi_major_axis;
+    el.eccentricity = eccentricity;
+    el.inclination = inclination;
+    el.raan = raan;
+    el.argument_of_periapsis = argument_of_periapsis;
+    el.true_anomaly = true_anomaly;
+    var code = falak_require_all_finite(&el, 6, "OrbitalElements::new", err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    code = FALAK_ERR_INVALID_PARAMETER;
+    if (eccentricity < 0.0) {
+        return _falak_fail(err, code, "eccentricity must be non-negative, got {}", eccentricity, 0);
+    }
+    if (eccentricity < 1.0 && semi_major_axis <= 0.0) {
+        var ellipse = "semi-major axis must be positive for elliptical orbits, got {}";
+        return _falak_fail(err, code, ellipse, semi_major_axis, 0);
+    }
+    if (eccentricity > 1.0 && semi_major_axis >= 0.0) {
+        var hyperbola = "semi-major axis must be negative for hyperbolic orbits, got {}";
+        return _falak_fail(err, code, hyperbola, semi_major_axis, 0);
+    }
+    if (eccentricity == 1.0 && semi_major_axis <= 0.0) {
+        var parabola = "semi-latus rectum (stored as semi_major_axis) must be positive for parabolic orbits, got {}";
+        return _falak_fail(err, code, parabola, semi_major_axis, 0);
+    }
+    if (inclination < 0.0 || inclination > _FALAK_PI) {
+        return _falak_fail(err, code, "inclination must be in [0, pi], got {}", inclination, 0);
+    }
+    if (eccentricity >= 1.0) {
+        var cosine: f64 = _falak_cos(true_anomaly);
+        if (1.0 + eccentricity * cosine <= 0.0) {
+            var beyond = "true anomaly {} is beyond the asymptotes of an open orbit with e={}";
+            return _falak_fail(err, code, beyond, true_anomaly, eccentricity);
+        }
+    }
+    memcpy(out, &el, sizeof(FalakOrbitalElements));
+    return FALAK_ERR_NONE;
+}
+
+# The distance of closest approach, in the semi-major axis's unit.
+#must_use
+fn falak_orbital_elements_periapsis(el: *FalakOrbitalElements): f64 {
+    if (falak_orbital_elements_is_parabolic(el) == 1) { return el.semi_major_axis / 2.0; }
+    var a: f64 = f64_abs(el.semi_major_axis);
+    var d: f64 = f64_abs(1.0 - el.eccentricity);
+    return a * d;
+}
+
+# The farthest distance, in the semi-major axis's unit: an infinity for a parabola or a hyperbola.
+#must_use
+fn falak_orbital_elements_apoapsis(el: *FalakOrbitalElements): f64 {
+    if (el.eccentricity >= 1.0) { return F64_INFINITY; }
+    return el.semi_major_axis * (1.0 + el.eccentricity);
+}
+
+# The semi-latus rectum p = |a| |1 − e²|, in the semi-major axis's unit: for a parabola the stored value. 1 − e² is
+# worked out as (1 − e)(1 + e), which keeps its digits near e = 1 (ADR 007 row A15).
+#must_use
+fn falak_orbital_elements_semi_latus_rectum(el: *FalakOrbitalElements): f64 {
+    if (falak_orbital_elements_is_parabolic(el) == 1) { return el.semi_major_axis; }
+    var a: f64 = f64_abs(el.semi_major_axis);
+    var d: f64 = f64_abs((1.0 - el.eccentricity) * (1.0 + el.eccentricity));
+    return a * d;
+}
+
+# 1 for an ellipse: e < 1. Of this, falak_orbital_elements_is_parabolic and _is_hyperbolic exactly one is 1.
+#must_use
+fn falak_orbital_elements_is_elliptical(el: *FalakOrbitalElements): i64 {
+    return el.eccentricity < 1.0;
+}
+
+# 1 for a circle, or an ellipse so near one that its periapsis means nothing: e < 1e-10.
+#must_use
+fn falak_orbital_elements_is_circular(el: *FalakOrbitalElements): i64 {
+    return el.eccentricity < 0.0000000001;
+}
+
+# 1 for a parabola: e is exactly 1, and the semi-major axis's field holds the semi-latus rectum.
+#must_use
+fn falak_orbital_elements_is_parabolic(el: *FalakOrbitalElements): i64 {
+    return el.eccentricity == 1.0;
+}
+
+# 1 for a hyperbola: e > 1.
+#must_use
+fn falak_orbital_elements_is_hyperbolic(el: *FalakOrbitalElements): i64 {
+    return el.eccentricity > 1.0;
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_orbital_elements_eq(a: *FalakOrbitalElements, b: *FalakOrbitalElements): i64 {
+    return _falak_same_f64s(a, b, 6);
+}
+
+# The shape of the elements' JSON (src/json.cyr).
+#must_use
+fn _falak_orbital_elements_shape(): cstring {
+    return "1semi_major_axis\01eccentricity\01inclination\01raan\01argument_of_periapsis\01true_anomaly\0";
+}
+
+# Appends the elements as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_orbital_elements_to_json(el: *FalakOrbitalElements, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, el, _falak_orbital_elements_shape());
+}
+
+# Reads the `n` bytes at `p` as the JSON of elements into `out`, and checks them as falak_orbital_elements_new does.
+# Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in
+# `err`, which may be 0.
+fn falak_orbital_elements_from_json(out: *FalakOrbitalElements, p, n, err: *FalakError): i64 {
+    var el: FalakOrbitalElements;
+    var code = _falak_json_read_record(&el, _falak_orbital_elements_shape(), p, n, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    code = falak_orbital_elements_new(out, el.semi_major_axis, el.eccentricity, el.inclination, el.raan,
+      el.argument_of_periapsis, el.true_anomaly, err);
+    if (code != FALAK_ERR_NONE) { return _falak_json_invalid(err); }
+    return FALAK_ERR_NONE;
+}

@@ -18,16 +18,36 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M0 part 1: steps 0–3 (freeze, scaffold, documents, ADRs 006–011, manifest) | done 2026-12-18 (5f48449) |
 | M0 part 2: the oracle core (`mpfr_ref`, `golden`, `rustsrc`, `spec_facts`, `gen`, `literals`, `cr_verify`); falak's four functions; P1, P2, P7 | done 2026-12-18 (780f645) |
 | M0 part 3: the constants audit P3 against its sources, and ERFA with P8 | done 2026-12-19 (5fbc7af); A1–A12 accepted |
-| M0 part 4: the truth model and the conflict sweep P4, which fixes K; P5, P6 | done 2026-12-19 (7c05e81); A13–A26 accepted; the timings wait for a quiet host |
+| M0 part 4: the truth model and the conflict sweep P4, which fixes K; P5, P6 | done 2026-12-19 (7c05e81); A13–A26 accepted; the timings were taken with M2 part 1 |
 | M0 part 5: `gates.sh`, the ledgers, the upstream review; CI runs the gates | done 2026-12-19 (c1f2be6). **M0 is complete** |
 | M1 part 1: the constants, the math primitives, the vector records and a number's text; the first bundle; the golden replay | done 2026-12-19 (1076261) |
 | M1 part 2: owned arrays, the errors with Rust's text, the JSON parts | done 2026-12-19 (e50d52f) |
-| M1 part 3: logging, and the milestone's close | done 2026-12-19, to be committed. **M1 is complete** |
-| M2 Elements and Kepler | next |
+| M1 part 3: logging, and the milestone's close | done 2026-12-19 (e1f3d10). **M1 is complete** |
+| M2 part 1: the orbital elements, period and speed, Kepler's equation, the anomalies and the radius | done 2026-12-19, to be committed; A27 and A28 wait for acceptance |
+| M2 part 2: elements to state and back, and the milestone's close | next |
 | M3–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M2 part 1, 2026-12-19
+
+- **`src/orbit.cyr`**: `FalakOrbitalElements` with its validation, distances, kinds, equality and JSON. A document is checked as it is read, and a
+  refusal carries 1.1.0's own message.
+- **`src/kepler.cyr`**, its scalar half: period, mean motion and vis-viva; both solvers of Kepler's equation; every anomaly; the radius. With
+  A15 and A16 of [ADR 007](../adr/007-port-api-divergences.md).
+- **Two defects of 1.1.0 that P4 had not seen: rows A27 and A28, which wait for the maintainer's acceptance.** At a tiny mean anomaly the
+  elliptic solver gives up and the hyperbolic one returns wrong digits. Both are termination tests. The golden rows found the first, at the smallest f64s; the truth
+  gate draws anomalies of every size now, sees both in 1.1.0's forms, and passes the port's. The gate's own test ran again over the changed model.
+- **The numeric functions replay from one table** (`scripts/oracle/emit/physics.py`): the arguments are the truth gate's own samples and the branch
+  points of plan §6.1, and the calls are generated. 8,594 rows for the two files, and a refusal has to leave its output untouched.
+- **The gate**: all 56 steps pass in 291 s, none skipped; 100 % of the 37 public functions run.
+- **43 of M2's 52 Rust tests** and 7 of its 9 benches are ported.
+- **The timings owed since M0 are in**: the host fell quiet after the gate. P1's and P6's figures replace the orders of magnitude, and change none of
+  P1's decisions ([`port-parity.md`](port-parity.md)). The first seven twins take 9.4 to 12.3 times Rust's time
+  ([benchmarks](../benchmarks-rust-v-cyrius.md)).
+- **Planted faults**: 49. The first run missed five. Two needed an argument that tells, which the rows have now. Three cannot show: the last term
+  of the series for x − sin x, a short cut for M = 0, and the text of a failure that the elliptic solver no longer has.
 
 ### M1 part 3, 2026-12-19
 
@@ -196,13 +216,13 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: ten modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
-  `owned`, `error`, `logging` and `json`.
+- **Cyrius port**: twelve modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+  `owned`, `error`, `logging`, `json`, `orbit` and `kepler` (its scalar half).
 
 ## Tests
 
-451 assertions in six suites, the same on the three targets: `crmath` 192, `foundation` 126, `logging` 48, `mathx` 16, `numtext` 60, `parity` 9. They
-replay 18,702 golden rows. Two fuzz harnesses. The Rust test ledger stands at 10 of 403 (389 unit, 5 integration, 9 doc).
+567 assertions in eight suites, the same on the three targets: `crmath` 192, `foundation` 126, `kepler` 54, `logging` 48, `mathx` 16, `numtext` 60,
+`orbit` 60, `parity` 11. They replay 27,435 golden rows. Two fuzz harnesses. The Rust test ledger stands at 53 of 403 (389 unit, 5 integration, 9 doc).
 
 ## Dependencies
 
@@ -215,6 +235,5 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M2 Elements and Kepler** (plan §7): `FalakOrbitalElements`, the elliptic and hyperbolic solvers, every anomaly, and elements to state and
-back, with A13, A15 and A16 of [ADR 007](../adr/007-port-api-divergences.md): 52 Rust tests and the first bench twins. The timings of P1 and P6 are
-repeated before the first twin is recorded, when the host is quiet.
+**M2 part 2**: `FalakStateVector` with its JSON, `falak_elements_to_state` and `falak_state_to_elements` (A13 and A15 of
+[ADR 007](../adr/007-port-api-divergences.md)), their 9 Rust tests and 2 bench twins, and the invariants there and back. Then M2 closes.

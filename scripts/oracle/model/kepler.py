@@ -71,10 +71,14 @@ def kepler_signed(mean_anomaly, eccentricity):
         return -ecc_anom if reflect else ecc_anom
     if m == 0.0:
         return 0.0
+    one_minus_e = 1.0 - e
+    # E³'s term of the equation is below the rounding of (1 − e)E. 1.1.0 goes on, and has no steps left for an M below about 1e-56.
+    direct = m / one_minus_e
+    if e * direct * direct <= 0.0625 * EPSILON * one_minus_e:
+        return unfold(direct)
     lo = m
     hi = min_(m + e, PI)
     ecc_anom = min_(m + 0.85 * e, hi)
-    one_minus_e = 1.0 - e
     rel_tol = 8.0 * EPSILON
     for _ in range(MAX_ITERATIONS):
         if hi - lo <= rel_tol * hi:
@@ -105,6 +109,8 @@ def solve_kepler_hyperbolic(mean_anomaly, eccentricity):
         raise invalid(f"eccentricity must be > 1 for hyperbolic, got {shown(eccentricity)}")
     e = eccentricity
     m = abs_(mean_anomaly)
+    if m == 0.0:
+        return 0.0
     sign = -1.0 if mean_anomaly < 0.0 else 1.0
     h = ln(2.0 * m / e + 1.8)
     e_minus_one = e - 1.0
@@ -120,7 +126,7 @@ def solve_kepler_hyperbolic(mean_anomaly, eccentricity):
             raise convergence("Kepler hyperbolic: near-zero derivative", i)
         step = f / f_prime
         h -= step
-        if abs_(step) <= 4.0 * EPSILON * max_(abs_(h), 1.0):
+        if abs_(step) <= 4.0 * EPSILON * abs_(h):                  # of H itself: 1.1.0's max(|H|, 1) stops a small one early
             return sign * h
     raise convergence(f"Kepler hyperbolic did not converge for M={shown(mean_anomaly)}, e={shown(eccentricity)}", MAX_ITERATIONS)
 

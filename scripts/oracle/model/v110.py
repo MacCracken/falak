@@ -7,11 +7,11 @@ from . import kepler as kep
 from . import orbit
 from .ephemeris import EclipseInfo
 from .frame import Geodetic, WGS84_A, WGS84_E2, WGS84_F, mean_obliquity, nutation
-from .kepler import MAX_ITERATIONS, PARABOLIC_TOLERANCE, StateVector, eccentric_to_true_anomaly, mean_motion, true_to_eccentric_anomaly, x_minus_sin
+from .kepler import MAX_ITERATIONS, PARABOLIC_TOLERANCE, StateVector, eccentric_to_true_anomaly, mean_motion, true_to_eccentric_anomaly, sinh_minus_x, x_minus_sin
 from .maneuver import G0, require_non_negative, require_positive
 from .num import (EPSILON, FRAC_PI_2, INFINITY, MIN_POSITIVE, NAN, PI, TAU, abs_, acos, asin, atan2, cbrt, clamp, convergence, cos, div, exp, hypot, invalid,
                   is_finite, ln, math_error, max_, min_, powi, rem_euclid, require_all_finite, require_finite, require_finite_vec3,
-                  shown, sin, sin_cos, sqrt)
+                  shown, sin, sinh, sin_cos, sqrt)
 from .perturbation import ZERO
 from .propagate import dot3, wrap_two_pi
 from .transfer import (LAMBERT_MAX_EXPANSIONS, LAMBERT_MAX_ITER, LAMBERT_MIN_Z_TOL, LAMBERT_MULTI_REV_TOL_LOOSE, LAMBERT_TOL,
@@ -64,6 +64,33 @@ def solve_kepler_elliptic(mean_anomaly, eccentricity):
 def mean_to_true_anomaly(mean_anomaly, eccentricity):
     e_anom = solve_kepler_elliptic(mean_anomaly, eccentricity)
     return eccentric_to_true_anomaly(e_anom, eccentricity)
+
+
+def solve_kepler_hyperbolic(mean_anomaly, eccentricity):
+    require_finite(mean_anomaly, "solve_kepler_hyperbolic: mean_anomaly")
+    require_finite(eccentricity, "solve_kepler_hyperbolic: eccentricity")
+    if eccentricity <= 1.0:
+        raise invalid(f"eccentricity must be > 1 for hyperbolic, got {shown(eccentricity)}")
+    e = eccentricity
+    m = abs_(mean_anomaly)
+    sign = -1.0 if mean_anomaly < 0.0 else 1.0
+    h = ln(2.0 * m / e + 1.8)
+    e_minus_one = e - 1.0
+    for i in range(MAX_ITERATIONS):
+        linear = e_minus_one * h
+        cubic = e * sinh_minus_x(h)
+        f = linear + cubic - m
+        if abs_(f) <= 4.0 * EPSILON * (abs_(linear) + abs_(cubic) + m):
+            return sign * h
+        half_sinh = sinh(0.5 * h)
+        f_prime = e_minus_one + 2.0 * e * half_sinh * half_sinh
+        if abs_(f_prime) < 1e-300:
+            raise convergence("Kepler hyperbolic: near-zero derivative", i)
+        step = f / f_prime
+        h -= step
+        if abs_(step) <= 4.0 * EPSILON * max_(abs_(h), 1.0):
+            return sign * h
+    raise convergence(f"Kepler hyperbolic did not converge for M={shown(mean_anomaly)}, e={shown(eccentricity)}", MAX_ITERATIONS)
 
 
 def eccentric_to_mean_anomaly(eccentric_anomaly, eccentricity):

@@ -1,0 +1,258 @@
+# kepler.tcyr — 1.1.0's tests of kepler.rs: worked examples, and the equations that a solution has to satisfy. Values
+# are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+
+const MU_EARTH = 398600441800000.0;
+const TIGHT = 0.000000000001;               # 1e-12
+const TIGHTER = 0.00000000000001;           # 1e-14
+
+# Asserts that `got` is within `tol` of `want`.
+fn near(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(got - want) < tol, what);
+}
+
+# The result of a solver or a closed form that must succeed: each stores one f64.
+var out: f64 = 0.0;
+
+# How far two angles are apart, whole turns left out.
+#must_use
+fn apart(a: f64, b: f64): f64 {
+    var d: f64 = _falak_rem_euclid(a - b, _FALAK_TAU);
+    return _falak_min(d, _FALAK_TAU - d);
+}
+
+# rust src/kepler.rs: period_leo, period_geo, period_invalid, mean_motion_consistency, vis_viva_circular
+# rust src/kepler.rs: vis_viva_invalid, period_motion_vis_viva_reject_bad_input
+fn period_and_speed() {
+    test_group("period, mean motion and speed");
+    assert_eq(falak_orbital_period(&out, 6771000.0, MU_EARTH, 0), FALAK_ERR_NONE, "a low orbit");
+    near(out, 5545.0, 5.0, "... takes 92 minutes");
+    assert_eq(falak_orbital_period(&out, 42164000.0, MU_EARTH, 0), FALAK_ERR_NONE, "a geostationary one");
+    near(out, 86164.0, 10.0, "... a sidereal day");
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    assert_eq(falak_orbital_period(&out, -1.0, MU_EARTH, 0), bad, "a negative semi-major axis");
+    assert_eq(falak_orbital_period(&out, 7000000.0, -1.0, 0), bad, "a negative μ");
+    var t: f64 = 0.0;
+    falak_orbital_period(&t, 7000000.0, MU_EARTH, 0);
+    assert_eq(falak_mean_motion(&out, 7000000.0, MU_EARTH, 0), FALAK_ERR_NONE, "a mean motion");
+    near(out, _FALAK_TAU / t, TIGHT, "... is a turn over the period");
+    assert_eq(falak_vis_viva(&out, 7000000.0, 7000000.0, MU_EARTH, 0), FALAK_ERR_NONE, "a circle's speed");
+    near(out, f64_sqrt(MU_EARTH / 7000000.0), 0.01, "... is √(μ/r)");
+    assert_eq(falak_vis_viva(&out, -1.0, 7000000.0, MU_EARTH, 0), bad, "a negative radius");
+    assert_eq(falak_vis_viva(&out, 7000000.0, 7000000.0, -1.0, 0), bad, "a negative μ");
+    assert_eq(falak_vis_viva(&out, 30000000.0, 10000000.0, MU_EARTH, 0), bad, "a radius past 2a");
+    assert_eq(falak_vis_viva(&out, 7000000.0, 0.0, MU_EARTH, 0), bad, "no semi-major axis");
+    bad = FALAK_ERR_NON_FINITE;
+    assert_eq(falak_vis_viva(&out, 7000000.0, F64_NAN, MU_EARTH, 0), bad, "a NaN");
+    assert_eq(falak_orbital_period(&out, F64_NAN, MU_EARTH, 0), bad, "... in the period");
+    assert_eq(falak_mean_motion(&out, 7000000.0, F64_INFINITY, 0), bad, "an infinity in the mean motion");
+    assert_eq(falak_vis_viva(&out, 7000000.0, -20000000.0, MU_EARTH, 0), FALAK_ERR_NONE, "a hyperbola has a speed");
+    return 0;
+}
+
+# E − e sin E − M, M taken into [0, 2π), for the E that the solver gives.
+fn residual(m: f64, e: f64): f64 {
+    assert_eq(falak_solve_kepler_elliptic(&out, m, e, 0), FALAK_ERR_NONE, "solved");
+    var s: f64 = _falak_sin(out);
+    var turn: f64 = _falak_rem_euclid(m, _FALAK_TAU);
+    return out - e * s - turn;
+}
+
+# rust src/kepler.rs: kepler_circular, kepler_moderate_ecc, kepler_high_ecc, kepler_negative_m, kepler_invalid_ecc
+# rust src/kepler.rs: kepler_elliptic_high_eccentricity_small_m, kepler_elliptic_residual_sweep
+fn elliptic() {
+    test_group("Kepler's equation, elliptic");
+    falak_solve_kepler_elliptic(&out, 1.0, 0.0, 0);
+    near(out, 1.0, 0.000000000000001, "on a circle E is M");
+    near(residual(1.5, 0.5), 0.0, TIGHT, "e = 0.5");
+    near(residual(0.1, 0.99), 0.0, TIGHT, "e = 0.99");
+    near(residual(-1.0, 0.3), 0.0, TIGHT, "a negative M");
+    assert(out > 0.0 && out < _FALAK_TAU, "... gives an E in [0, 2π)");
+    assert_eq(falak_solve_kepler_elliptic(&out, 1.0, -0.1, 0), FALAK_ERR_INVALID_PARAMETER, "a negative e");
+    assert_eq(falak_solve_kepler_elliptic(&out, 1.0, 1.0, 0), FALAK_ERR_INVALID_PARAMETER, "a parabola's");
+    falak_solve_kepler_elliptic(&out, 0.03175760763832013, 0.999, 0);
+    near(out, 0.5753002781809018, TIGHTER, "e = 0.999 and a small M, against 200 bisections");
+
+    var tested: f64[8];
+    tested[0] = 0.0;
+    tested[1] = 0.3;
+    tested[2] = 0.9;
+    tested[3] = 0.99;
+    tested[4] = 0.998;
+    tested[5] = 0.999;
+    tested[6] = 0.9999;
+    tested[7] = 1.0 - 0.000000001;
+    var bad = 0;
+    var i = 0;
+    while (i < 8) {
+        var e: f64 = tested[i];
+        var k = -400;
+        while (k <= 400) {
+            var m: f64 = f64_from(k) * 0.025 + 0.001;
+            if (falak_solve_kepler_elliptic(&out, m, e, 0) != FALAK_ERR_NONE) { bad = bad + 1; }
+            if (!(out >= 0.0 && out < _FALAK_TAU)) { bad = bad + 1; }
+            var s: f64 = _falak_sin(out);
+            var turn: f64 = _falak_rem_euclid(m, _FALAK_TAU);
+            var left: f64 = out - e * s - turn;
+            if (!(f64_abs(left) < TIGHTER)) { bad = bad + 1; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    assert_eq(bad, 0, "6,408 solutions to 1e-14, up to e = 1 - 1e-9");
+    falak_solve_kepler_elliptic(&out, 0.0, 0.999, 0);
+    assert(out == 0.0, "at the periapsis E is 0");
+    falak_solve_kepler_elliptic(&out, _FALAK_PI, 0.999, 0);
+    near(out, _FALAK_PI, 0.000000000000001, "at the apoapsis π");
+    return 0;
+}
+
+# rust src/kepler.rs: kepler_hyperbolic_basic, kepler_hyperbolic_negative, kepler_hyperbolic_invalid
+# rust src/kepler.rs: kepler_hyperbolic_large_mean_anomaly, kepler_solvers_reject_non_finite
+fn hyperbolic() {
+    test_group("Kepler's equation, hyperbolic");
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    assert_eq(falak_solve_kepler_hyperbolic(&out, 1.0, 0.5, 0), bad, "an ellipse's e");
+    assert_eq(falak_solve_kepler_hyperbolic(&out, 1.0, 1.0, 0), bad, "a parabola's");
+    assert_eq(falak_solve_kepler_hyperbolic(&out, 100.0, 2.0, 0), FALAK_ERR_NONE, "M = 100");
+    near(out, 4.650719622246866, 0.0000000000001, "... to 1e-13");
+    falak_solve_kepler_hyperbolic(&out, -3.0, 2.0, 0);
+    assert(out < 0.0, "a negative M has a negative H");
+
+    var es: f64[5];
+    es[0] = 1.0001;
+    es[1] = 1.5;
+    es[2] = 2.0;
+    es[3] = 10.0;
+    es[4] = 100.0;
+    var ms: f64[13];
+    ms[0] = -1000000.0;
+    ms[1] = -500.0;
+    ms[2] = -5.0;
+    ms[3] = -0.1;
+    ms[4] = 0.0;
+    ms[5] = 0.000001;
+    ms[6] = 0.5;
+    ms[7] = 5.0;
+    ms[8] = 77.0;
+    ms[9] = 10000.0;
+    ms[10] = 100000000.0;
+    ms[11] = 2.0;
+    ms[12] = -3.0;
+    var wrong = 0;
+    var i = 0;
+    while (i < 65) {
+        var e: f64 = es[i / 13];
+        var m: f64 = ms[i % 13];
+        if (falak_solve_kepler_hyperbolic(&out, m, e, 0) != FALAK_ERR_NONE) { wrong = wrong + 1; }
+        var s: f64 = _falak_sinh(out);
+        var left: f64 = e * s - out - m;
+        var size: f64 = _falak_max(f64_abs(m), 1.0);
+        if (!(f64_abs(left) <= 0.0000000000001 * size)) { wrong = wrong + 1; }
+        i = i + 1;
+    }
+    assert_eq(wrong, 0, "65 solutions, M from -1e6 to 1e8");
+
+    bad = FALAK_ERR_NON_FINITE;
+    assert_eq(falak_solve_kepler_elliptic(&out, F64_NAN, 0.5, 0), bad, "a NaN M");
+    assert_eq(falak_solve_kepler_elliptic(&out, 1.0, F64_NAN, 0), FALAK_ERR_INVALID_PARAMETER, "a NaN e");
+    assert_eq(falak_solve_kepler_hyperbolic(&out, F64_INFINITY, 1.5, 0), bad, "an infinite M");
+    assert_eq(falak_solve_kepler_hyperbolic(&out, 1.0, F64_NAN, 0), bad, "a NaN e");
+    return 0;
+}
+
+# An M of any size has its E and its H, where 1.1.0 gave up or lost their digits: near 0 they are M/(1 − e) and
+# M/(e − 1) (ADR 007 rows A27 and A28).
+fn small_anomalies() {
+    test_group("mean anomalies down to the smallest");
+    var bad = 0;
+    var m: f64 = 0.0000000001;
+    var n = 0;
+    while (m > 0.0) {
+        var want: f64 = m / 0.5;
+        if (falak_solve_kepler_elliptic(&out, m, 0.5, 0) != FALAK_ERR_NONE || out != want) { bad = bad + 1; }
+        if (falak_solve_kepler_hyperbolic(&out, m, 1.5, 0) != FALAK_ERR_NONE) { bad = bad + 1; }
+        if (!(f64_abs(out - want) <= 4.0 * F64_EPSILON * want)) { bad = bad + 1; }
+        if (falak_solve_kepler_hyperbolic(&out, -m, 1.5, 0) != FALAK_ERR_NONE) { bad = bad + 1; }
+        if (!(f64_abs(out + want) <= 4.0 * F64_EPSILON * want)) { bad = bad + 1; }
+        m = m * 0.1;
+        n = n + 1;
+    }
+    assert(n > 300, "from 1e-10 to the smallest f64");
+    assert_eq(bad, 0, "each solved, to its last digits");
+    falak_solve_kepler_hyperbolic(&out, 0.0, 1.5, 0);
+    assert(out == 0.0, "and 0 at 0");
+    return 0;
+}
+
+# rust src/kepler.rs: eccentric_true_roundtrip, mean_true_roundtrip, eccentric_to_mean_identity_circular
+# rust src/kepler.rs: hyperbolic_true_roundtrip
+fn anomalies() {
+    test_group("the anomalies there and back");
+    var bad = 0;
+    var deg = 0;
+    while (deg < 360) {
+        var nu: f64 = f64_from(deg) * _FALAK_PI / 180.0;
+        var ecc_anom: f64 = falak_true_to_eccentric_anomaly(nu, 0.3);
+        var back: f64 = falak_eccentric_to_true_anomaly(ecc_anom, 0.3);
+        var gap: f64 = apart(nu, back);
+        if (!(gap < TIGHT)) { bad = bad + 1; }
+        var m: f64 = falak_true_to_mean_anomaly(nu, 0.4);
+        if (falak_mean_to_true_anomaly(&out, m, 0.4, 0) != FALAK_ERR_NONE) { bad = bad + 1; }
+        gap = apart(nu, out);
+        if (!(gap < 0.0000000001)) { bad = bad + 1; }
+        deg = deg + 15;
+    }
+    assert_eq(bad, 0, "true to eccentric and to mean, every 15 degrees");
+    near(falak_eccentric_to_mean_anomaly(2.0, 0.0), 2.0, 0.000000000000001, "on a circle M is E");
+    var nus: f64[4];
+    nus[0] = 0.1;
+    nus[1] = 0.5;
+    nus[2] = 1.0;
+    nus[3] = -0.5;
+    var k = 0;
+    while (k < 4) {
+        var h: f64 = falak_true_to_hyperbolic_anomaly(nus[k], 2.0);
+        near(falak_hyperbolic_to_true_anomaly(h, 2.0), nus[k], TIGHT, "true to hyperbolic");
+        k = k + 1;
+    }
+    var x: f64 = falak_true_to_hyperbolic_anomaly(2.5, 2.0);
+    assert(x != x, "beyond the asymptote there is none");
+    return 0;
+}
+
+# rust src/kepler.rs: radius_periapsis, radius_apoapsis
+fn radius() {
+    test_group("the radius");
+    near(falak_radius_at_true_anomaly(10000.0, 0.5, 0.0), 5000.0, 0.0000000001, "at the periapsis a(1 - e)");
+    near(falak_radius_at_true_anomaly(10000.0, 0.5, _FALAK_PI), 15000.0, 0.0000000001, "at the apoapsis a(1 + e)");
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    period_and_speed();
+    elliptic();
+    hyperbolic();
+    small_anomalies();
+    anomalies();
+    radius();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

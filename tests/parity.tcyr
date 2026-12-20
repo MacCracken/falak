@@ -1,9 +1,10 @@
 # parity.tcyr — replays the golden corpus (tests/golden/*.tsv) against the port, every class at 0 ulp.
 #
 # The corpus is generated, never committed: run `python3 -I -B scripts/oracle/gen.py --write .` first. Its values are
-# the accurate ones (ADR 008). The reader and the comparison are tests/parity_core.cyr; tests/parity_const.cyr,
-# generated, reads the constants back; tests/parity_json.cyr has the JSON; this file holds the other dispatchers, and
-# replays every module that modules.txt lists but `logging`, which tests/logging.tcyr does.
+# the accurate ones (ADR 008). The reader and the comparison are tests/parity_core.cyr. Two generated files do the
+# calls: tests/parity_const.cyr reads the constants back, and tests/parity_fns.cyr calls the numeric functions.
+# tests/parity_json.cyr has the JSON, and this file the other dispatchers. Every module that modules.txt lists is
+# replayed here but `logging`, which tests/logging.tcyr does.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -14,8 +15,11 @@ include "src/numtext.cyr"
 include "src/owned.cyr"
 include "src/error.cyr"
 include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
 include "tests/parity_const.cyr"
 include "tests/parity_core.cyr"
+include "tests/parity_fns.cyr"
 include "tests/parity_json.cyr"
 
 # Records an f64 output.
@@ -120,6 +124,23 @@ fn _par_got_check(e, through, x: f64, err: *FalakError, out: *FalakBuf): i64 {
     return 0;
 }
 
+# A function that can fail: its result's cells, of which `kinds` has a letter each, f or i, or its error's variant and
+# Display text. A refusal that touched the output is recorded as one cell too many.
+fn _par_got_code(e, cells, kinds: cstring, err: *FalakError, text: *FalakBuf): i64 {
+    var k = 0;
+    while (load8(kinds + k) != 0) {
+        var x: f64 = load64(cells + 8 * k);
+        if (e == FALAK_ERR_NONE) {
+            if (load8(kinds + k) == 105) { _par_got(105, load64(cells + 8 * k)); } else { _par_got_f(x); }
+        } elif (x != 7.0) {
+            _par_got_f(x);
+        }
+        k = k + 1;
+    }
+    if (e != FALAK_ERR_NONE) { _par_got_check(e, 0, 0.0, err, text); }
+    return 0;
+}
+
 # error: FalakError's Display text, the checks of error.rs, and a message's placeholders.
 fn _par_error_row(fp, n, err: *FalakError, out: *FalakBuf): i64 {
     var len = 0;
@@ -166,14 +187,15 @@ fn _par_error_row(fp, n, err: *FalakError, out: *FalakBuf): i64 {
     return 0;
 }
 
-# error: one row, leaving no block behind.
+# error, and the numeric functions: one row, leaving no block behind.
 fn _par_error(fp, n): i64 {
     var live = fl_live_count();
     var err: FalakError;
     var out: FalakBuf;
     falak_error_init(&err, 0);
     falak_buf_init(&out, 0);
-    var known = _par_error_row(fp, n, &err, &out);
+    var known = _par_fn(fp, n, &err, &out);
+    if (known == 0) { known = _par_error_row(fp, n, &err, &out); }
     falak_error_drop(&err);
     falak_buf_drop(&out);
     if (fl_live_count() != live) { _par_got(105, 0); }

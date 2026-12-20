@@ -21,6 +21,9 @@ The port to Cyrius, which ships as 2.0.0 ([port plan](docs/development/falak-por
   - **owned** — `FalakBuf`, an owned growable array. A refused allocation is a code, where Rust aborts.
   - **json** — the parts of the 32 codecs, byte-compatible with 1.x in both directions ([ADR 010](docs/adr/010-json-byte-compatible-with-1x.md)).
 - **M1 part 3, logging** under `-D FALAK_LOGGING`: `falak_log_init` and `falak_log_init_with_level`, which read `FALAK_LOG`, and the spans and the event that the modules will trace. One level holds for the whole library ([ADR 007](docs/adr/007-port-api-divergences.md), rows 21 to 23).
+- **M2 part 1, the elements and Kepler's equation**:
+  - **orbit** — `FalakOrbitalElements`: validation, periapsis, apoapsis, semi-latus rectum, the kinds of orbit, equality and JSON.
+  - **kepler** — period, mean motion, vis-viva, both solvers of Kepler's equation, the six anomaly conversions and the radius. The solvers now come to rest at mean anomalies of any size ([ADR 007](docs/adr/007-port-api-divergences.md), A27 and A28).
 - **crmath_ext** — correctly rounded `sinh`, `cosh`, `asinh` and `atanh`, which ganita does not have yet ([ADR 009](docs/adr/009-correct-rounding-and-rust-float-semantics.md)).
 - **numtext** — Rust's text of an f64 in 1.1.0's messages: `{}`, `{:.N}` and `{:.Ne}`.
 - ADRs 006–011: the port and its decisions, the divergence register, the two accuracy gates, correct rounding, JSON compatibility, and the perturbation callback's shape.

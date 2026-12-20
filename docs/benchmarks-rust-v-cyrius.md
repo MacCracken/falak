@@ -7,18 +7,19 @@ plan §9). Speed is measured, never gated; a claim of a speedup carries its numb
 **Five Rust rows are not measurements.** A result under 1 ns is a call the compiler folded away, so those rows are marked
 "folded" and a twin has nothing to be compared with.
 
-**Method for the twins**: the minimum of three runs on one pinned core, with nothing else running, read against a floor (the
-same loop with no call).
+**Method for the twins**: the least of five runs on one pinned core, less a floor (the same loop with no call). A run counts only if
+other processes used under 3 % of the host while it ran. M2's first seven were taken on 2026-12-19 at cyrius 6.7.22; their minima spread by 1 to 4 %
+from run to run. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
 
 Figures are ns per call. "—" is a twin not yet landed.
 
 | Bench | Rust 1.1.0 | Cyrius |
 |---|---:|---:|
-| `OrbitalElements::new` | 5.7 | — |
-| `solve_kepler_elliptic(e=0.5)` | 87.2 | — |
-| `solve_kepler_elliptic(e=0.99)` | 115 | — |
-| `solve_kepler_hyperbolic(e=1.5)` | 122 | — |
-| `mean_to_true_anomaly(e=0.3)` | 106 | — |
+| `OrbitalElements::new` | 5.7 | 62 (10.9×) |
+| `solve_kepler_elliptic(e=0.5)` | 87.2 | 819 (9.4×) |
+| `solve_kepler_elliptic(e=0.99)` | 115 | 1,168 (10.2×) |
+| `solve_kepler_hyperbolic(e=1.5)` | 122 | 1,499 (12.3×) |
+| `mean_to_true_anomaly(e=0.3)` | 106 | 1,103 (10.4×) |
 | `elements_to_state` | 48.2 | — |
 | `state_to_elements` | 53.5 | — |
 | `hohmann(LEO→GEO)` | 10.9 | — |
@@ -38,8 +39,8 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `nbody_rk4_step(2)` | 149 | — |
 | `stellar_mass_to_mu` | folded | — |
 | `orbital_to_gravity_force` | folded | — |
-| `solve_kepler_elliptic(e=0.999;M=0.03)` | 147 | — |
-| `solve_kepler_hyperbolic(e=2;M=100)` | 106 | — |
+| `solve_kepler_elliptic(e=0.999;M=0.03)` | 147 | 1,463 (10.0×) |
+| `solve_kepler_hyperbolic(e=2;M=100)` | 106 | 1,305 (12.3×) |
 | `lambert(300d;heliocentric)` | 400 | — |
 | `precess_j2000_to_date` | 30.8 | — |
 | `nutation` | 147 | — |

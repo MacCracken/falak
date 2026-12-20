@@ -17,19 +17,19 @@ the form it wants, `&s + offsetof(P1State, position)`. Passed through a fn decla
 it is silent. So a function that takes a vector by pointer is called on a record's inner vector that way.
 
 **Costs** (`scripts/probes/p1_layout.cyr`, `run.sh --timing`), the least of seven processes on one pinned core, each the
-least of 101 alternating rounds. **The host was very busy** (load average 42 on 16 threads, other sessions' work), so this is
-an order and not a set of figures; P6 times them again.
+least of 101 alternating rounds. Taken on 2026-12-19 on a quiet host (load average 1.4); the first figures, of the day before, were of a busy one
+and about twice as high, in the same order.
 
 | Shape | Form | ns an operation | Spread of the minima |
 |---|---|---:|---:|
-| a pair of the N-body loop | typed records, `b.position.x` | 62.6 | 4.0 % |
-| | raw loads and f64 locals | 65.9 | 4.5 % |
-| | records, with a vector helper called twice | 68.4 | 3.7 % |
-| the tree walk's opening test | one criterion compiled in | 10.1 | 5.5 % |
-| | the criterion as a run-time flag | 11.0 | 8.5 % |
-| | the loop alone | 4.7 | 13.1 % |
-| one stage of Cowell's method | the perturbation written in | 47.2 | 2.5 % |
-| | through the callback | 69.1 | 6.6 % |
+| a pair of the N-body loop | typed records, `b.position.x` | 31.7 | 1.2 % |
+| | raw loads and f64 locals | 43.3 | 2.5 % |
+| | records, with a vector helper called twice | 37.6 | 3.2 % |
+| the tree walk's opening test | one criterion compiled in | 5.3 | 3.9 % |
+| | the criterion as a run-time flag | 5.7 | 4.0 % |
+| | the loop alone | 2.6 | 0.9 % |
+| one stage of Cowell's method | the perturbation written in | 24.1 | 2.1 % |
+| | through the callback | 34.6 | 2.9 % |
 
 Every form of a shape gave the same bits.
 
@@ -239,6 +239,10 @@ time. They have one now. Barnes–Hut and the adaptive step have no exact value,
 Two limits of the sweep: a step turns the orbit by at most 10 radians at its periapsis, since from 100 on RK4's own stages grow
 without bound (a minute in low orbit is 0.07); and Lambert goes to 10⁷ revolutions.
 
+**Two more conflicts (M2, 2026-12-19).** P4 drew mean anomalies down to 1e-12 for the elliptic solver and 1e-9 for the hyperbolic one, and compared the
+first as an angle, whose ulp is never finer than π's. Drawn from 1e-300 up, 1.1.0's elliptic solver refuses 109 of 1,500 and its hyperbolic one is
+wrong in every digit at the smallest. They are rows A27 and A28 of [ADR 007](../adr/007-port-api-divergences.md); the new forms reach 5.3 and 3.4 of K = 16.
+
 ## P5 — 1.x's JSON (2026-12-19, bayan in cyrius 6.7.21, and again in 6.7.22)
 
 `scripts/probes/p5_json.py`: **1,934 documents of all 32 serde types and 40,020 numbers on each of the three targets, 0 bytes
@@ -247,21 +251,28 @@ printers the codecs will use. They cover `null` for an `Option`, the pairs of `T
 escape, and 1.0.x's `CombinedManeuver` without its four later fields. The model's float text equals serde_json's on 15,046 recorded
 values. D7 stands. The codecs' refusals and validation come with each type.
 
-## P6 — what it will cost (2026-12-19, an order and not figures)
+## P6 — what it will cost (2026-12-19, on a quiet host)
 
 `scripts/probes/p6_cost.py` counts the transcendentals in each of the 42 benches, in the port's form, and times each primitive in
-Cyrius. **The host was not quiet**: its load average was 44, 33 and 7 in three runs, and a sine came out at 156, 109 and 147 ns.
-The first and the last agree, with spreads under 12 and 5 %. The counts are exact; the times are good to a factor of two. P1's
-timings, taken again in the same state, spread by 18 to 98 % and settle nothing new.
+Cyrius through `src/mathx.cyr`. The load average was 1.4 before and after, and the seven processes' minima spread by 1 to 6 %. Three earlier runs
+on a busy host gave an order only, with a sine at 109 to 156 ns.
 
-- A correctly rounded transcendental costs 50 to 300 ns. Square roots cost nothing that shows above the loop.
-- **The 26 benches that call transcendentals cannot come in under about 6 to 18 times Rust's time**, from
-  `lambert_multi_rev(N=1;100deg)` to `combined_maneuver_optimal(LEO->GEO;28.5deg)`. That is the price of correct rounding (D12),
-  known when it was chosen; speed is measured and not gated.
-- For the other 11 measured benches the primitives set no floor: roots, arithmetic and calls decide, which only the twins will show.
+| Primitive | ns | Primitive | ns | Primitive | ns |
+|---|---:|---|---:|---|---:|
+| `sin` | 83 | `acos` | 132 | `asinh` | 132 |
+| `cos` | 79 | `atan` | 104 | `exp_m1` | 42 |
+| `sin_cos` | 111 | `atan2` | 106 | `ln` | 46 |
+| `tan` | 169 | `hypot` | 136 | `cbrt` | 91 |
+| `asin` | 142 | `sinh` | 117 | `powf` | 127 |
+| `powi(x, 3)` | 11 | `cosh` | 113 | `sqrt` | nothing above the loop |
+
+- **The 26 benches that call transcendentals cannot come in under 4.5 to 13.6 times Rust's time**, from `lambert_multi_rev(N=1;100deg)` to
+  `combined_maneuver_optimal(LEO->GEO;28.5deg)`. That is the price of correct rounding (D12), known when it was chosen; speed is
+  measured and not gated.
+- **The first twins bear it out**: Kepler's solvers have floors of 6.6 to 9.3 times Rust's time and come in at 9.4 to 12.3
+  ([benchmarks](../benchmarks-rust-v-cyrius.md)).
+- For the other 11 measured benches the primitives set next to no floor: roots, arithmetic and calls decide, which only the twins will show.
 - The five rows Rust folded away have nothing to compare with.
-
-Both timings are to be repeated on a quiet host, before the first twin is recorded (M2; M1 ports no bench).
 
 ## P7 — Rust's text of an f64 (2026-12-18, bayan in cyrius 6.7.21, and again in 6.7.22)
 

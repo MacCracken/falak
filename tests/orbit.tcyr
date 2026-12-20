@@ -1,0 +1,189 @@
+# orbit.tcyr — 1.1.0's tests of orbit.rs, and what golden rows cannot say: equality, and a refused document's message.
+# Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+
+# The elements in hand, six f64s.
+var orbit_now: f64[6];
+
+# falak_orbital_elements_new into orbit_now, with no error record.
+fn make(a: f64, e: f64, i: f64, raan: f64, argp: f64, nu: f64): i64 {
+    return falak_orbital_elements_new(&orbit_now, a, e, i, raan, argp, nu, 0);
+}
+
+# Asserts that `got` is within `tol` of `want`.
+fn near(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(got - want) < tol, what);
+}
+
+# Each kind of orbit is made and says which it is.
+# rust src/orbit.rs: valid_elliptical, valid_hyperbolic, valid_parabolic, orbit_type_queries
+# rust src/orbit.rs: orbit_classes_are_exclusive
+fn kinds() {
+    test_group("the kinds of orbit");
+    assert_eq(make(7000000.0, 0.01, 0.9, 1.0, 0.5, 0.0), FALAK_ERR_NONE, "an ellipse");
+    assert_eq(falak_orbital_elements_is_elliptical(&orbit_now), 1, "... says so");
+    assert_eq(make(-10000000.0, 1.5, 0.5, 0.0, 0.0, 0.5), FALAK_ERR_NONE, "a hyperbola");
+    assert_eq(falak_orbital_elements_is_hyperbolic(&orbit_now), 1, "... says so");
+    assert_eq(make(7000000.0, 1.0, 0.0, 0.0, 0.0, 0.0), FALAK_ERR_NONE, "a parabola");
+    assert_eq(falak_orbital_elements_is_parabolic(&orbit_now), 1, "... says so");
+    assert_eq(make(7000.0, 0.0, 0.0, 0.0, 0.0, 0.0), FALAK_ERR_NONE, "a circle");
+    assert_eq(falak_orbital_elements_is_circular(&orbit_now), 1, "... says so");
+    assert_eq(falak_orbital_elements_is_elliptical(&orbit_now), 1, "... and is an ellipse");
+    assert_eq(falak_orbital_elements_is_hyperbolic(&orbit_now), 0, "... not a hyperbola");
+    assert_eq(falak_orbital_elements_is_parabolic(&orbit_now), 0, "... nor a parabola");
+    var tiny: f64 = 0.000000000001;
+    var k = 0;
+    while (k < 4) {
+        var a: f64 = 10000000.0;
+        var e: f64 = 0.5;
+        if (k == 1) { e = 1.0; }
+        if (k == 2) {
+            a = -a;
+            e = 1.0 + tiny;
+        }
+        if (k == 3) { e = 1.0 - tiny; }
+        assert_eq(make(a, e, 0.0, 0.0, 0.0, 0.0), FALAK_ERR_NONE, "an orbit at or beside a parabola");
+        var n = falak_orbital_elements_is_elliptical(&orbit_now) + falak_orbital_elements_is_parabolic(&orbit_now);
+        assert_eq(n + falak_orbital_elements_is_hyperbolic(&orbit_now), 1, "... is of exactly one kind");
+        k = k + 1;
+    }
+    return 0;
+}
+
+# What falak_orbital_elements_new refuses.
+# rust src/orbit.rs: negative_sma_rejected_elliptical, positive_sma_rejected_hyperbolic, negative_eccentricity_rejected
+# rust src/orbit.rs: non_finite_elements_rejected, open_orbit_true_anomaly_beyond_asymptote_rejected
+fn refusals() {
+    test_group("refused elements");
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    assert_eq(make(-1.0, 0.5, 0.0, 0.0, 0.0, 0.0), bad, "an ellipse of a negative semi-major axis");
+    assert_eq(make(1000.0, 1.5, 0.0, 0.0, 0.0, 0.0), bad, "a hyperbola of a positive one");
+    assert_eq(make(7000000.0, -0.1, 0.0, 0.0, 0.0, 0.0), bad, "a negative eccentricity");
+    bad = FALAK_ERR_NON_FINITE;
+    assert_eq(make(F64_NAN, 0.5, 0.1, 0.0, 0.0, 0.0), bad, "a NaN");
+    assert_eq(make(7000000.0, F64_NAN, 0.1, 0.0, 0.0, 0.0), bad, "... in the eccentricity");
+    assert_eq(make(F64_INFINITY, 0.5, 0.1, 0.0, 0.0, 0.0), bad, "an infinity");
+    assert_eq(make(7000000.0, 0.5, 0.1, F64_NAN, F64_INFINITY, 0.0), bad, "... and two at once");
+    assert_eq(make(-10000000.0, 2.0, 0.0, 0.0, 0.0, 2.0), FALAK_ERR_NONE, "a hyperbola short of its asymptote");
+    assert_eq(make(-10000000.0, 2.0, 0.0, 0.0, 0.0, 2.5), FALAK_ERR_INVALID_PARAMETER, "... and beyond it");
+    assert_eq(make(10000000.0, 1.0, 0.0, 0.0, 0.0, _FALAK_PI), FALAK_ERR_INVALID_PARAMETER, "a parabola at infinity");
+    return 0;
+}
+
+# The distances of each kind.
+# rust src/orbit.rs: periapsis_apoapsis_elliptical, apoapsis_hyperbolic_infinite, semi_latus_rectum, periapsis_parabolic
+# rust src/orbit.rs: periapsis_hyperbolic, near_parabolic_periapsis, parabolic_semi_latus_rectum
+fn distances() {
+    test_group("distances");
+    var tol: f64 = 0.0000000001;
+    make(10000.0, 0.5, 0.0, 0.0, 0.0, 0.0);
+    near(falak_orbital_elements_periapsis(&orbit_now), 5000.0, tol, "an ellipse's periapsis");
+    near(falak_orbital_elements_apoapsis(&orbit_now), 15000.0, tol, "... its apoapsis");
+    near(falak_orbital_elements_semi_latus_rectum(&orbit_now), 7500.0, tol, "... and its semi-latus rectum");
+    make(-10000.0, 1.5, 0.0, 0.0, 0.0, 0.0);
+    assert(falak_orbital_elements_apoapsis(&orbit_now) == F64_INFINITY, "a hyperbola has no farthest point");
+    near(falak_orbital_elements_periapsis(&orbit_now), 5000.0, tol, "... its periapsis");
+    make(14000.0, 1.0, 0.0, 0.0, 0.0, 0.0);
+    near(falak_orbital_elements_periapsis(&orbit_now), 7000.0, tol, "a parabola's periapsis is p/2");
+    near(falak_orbital_elements_semi_latus_rectum(&orbit_now), 14000.0, tol, "... and p is what it stores");
+    # Beside a parabola, 1.1.0 took the semi-major axis for p before 1.0.1.
+    var d: f64 = 0.00000000005;
+    var a: f64 = 140000000000000000.0;
+    make(a, 1.0 - d, 0.0, 0.0, 0.0, 0.0);
+    near(falak_orbital_elements_periapsis(&orbit_now), 7000000.0, 7000.0, "a long ellipse's periapsis");
+    make(-a, 1.0 + d, 0.0, 0.0, 0.0, 0.0);
+    near(falak_orbital_elements_periapsis(&orbit_now), 7000000.0, 7000.0, "a hyperbola's as near a parabola");
+    assert_eq(falak_orbital_elements_is_parabolic(&orbit_now), 0, "... which it is not");
+    return 0;
+}
+
+# Two records are equal when every field is.
+fn equality() {
+    test_group("equality");
+    var a: FalakOrbitalElements;
+    var b: FalakOrbitalElements;
+    falak_orbital_elements_new(&a, 7000000.0, 0.01, 0.9, 1.0, 0.5, 0.2, 0);
+    var k = 0;
+    while (k < 6) {
+        memcpy(&b, &a, sizeof(FalakOrbitalElements));
+        assert_eq(falak_orbital_elements_eq(&a, &b), 1, "a copy is equal");
+        var x: f64 = load64(&b + 8 * k);
+        x = x + 1.0;
+        store64(&b + 8 * k, load64(&x));
+        assert_eq(falak_orbital_elements_eq(&a, &b), 0, "... and not with one field changed");
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The error's text as a C string, in a fresh buffer.
+fn shown(err: *FalakError): i64 {
+    var b: FalakBuf;
+    falak_buf_init(&b, 0);
+    if (falak_error_display(err, &b) != FALAK_ERR_NONE) { return "refused"; }
+    var p = alloc(b.len + 1);
+    memcpy(p, b.ptr, b.len);
+    store8(p + b.len, 0);
+    falak_buf_drop(&b);
+    return p;
+}
+
+# Reading a document checks the elements it holds, and says what is wrong with them.
+# rust src/orbit.rs: serde_validates
+fn json() {
+    test_group("elements as JSON");
+    var live = fl_live_count();
+    var a: FalakOrbitalElements;
+    var b: FalakOrbitalElements;
+    var out: FalakBuf;
+    var err: FalakError;
+    falak_buf_init(&out, 0);
+    falak_error_init(&err, 0);
+    falak_orbital_elements_new(&a, 7000000.0, 0.01, 0.9, 1.0, 0.5, 0.2, 0);
+    assert_eq(falak_orbital_elements_to_json(&a, &out), FALAK_ERR_NONE, "elements are written");
+    assert_eq(falak_orbital_elements_from_json(&b, out.ptr, out.len, &err), FALAK_ERR_NONE, "... and read");
+    assert_eq(falak_orbital_elements_eq(&a, &b), 1, "... as they were");
+    var bad = "{\"semi_major_axis\":-1.0,\"eccentricity\":0.5,\"inclination\":0.0,\"raan\":0.0,"
+        + "\"argument_of_periapsis\":0.0,\"true_anomaly\":0.0}";
+    assert_eq(falak_orbital_elements_from_json(&b, bad, strlen(bad), &err), FALAK_ERR_DESERIALIZE, "invalid ones");
+    var want = "deserialize error: invalid parameter: semi-major axis must be positive for elliptical orbits, got -1";
+    assert_streq(shown(&err), want, "... are refused as falak_orbital_elements_new refuses them");
+    assert_eq(falak_orbital_elements_eq(&a, &b), 1, "... with the output as it was");
+    assert_eq(falak_orbital_elements_from_json(&b, bad, strlen(bad), 0), FALAK_ERR_DESERIALIZE, "with no record too");
+    fl_fail_after(0);
+    out.len = 0;
+    falak_error_set(&err, FALAK_ERR_MATH, "", 0);
+    assert_eq(falak_orbital_elements_from_json(&b, bad, strlen(bad), &err), FALAK_ERR_OUT_OF_MEMORY, "without memory");
+    fl_fail_after(-1);
+    falak_buf_drop(&out);
+    falak_error_drop(&err);
+    assert_eq(fl_live_count(), live, "every block was given back");
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();
+    kinds();
+    refusals();
+    distances();
+    equality();
+    json();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

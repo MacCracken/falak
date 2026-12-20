@@ -77,6 +77,11 @@ def mean(r):
     return r.choice((r.uniform(-10.0, 10.0), turn(r), lg(r, 1e-12, 1.0), r.uniform(-1e6, 1e6)))
 
 
+def mean_small(r):
+    """Every size a mean anomaly can have: a solver has to come to rest at the smallest too."""
+    return r.choice((mean(r), mean(r), sgn(r) * lg(r, 1e-300, 1e-9), sgn(r) * lg(r, 1e-60, 1e-9)))
+
+
 def direction(r):
     z, t = r.uniform(-1.0, 1.0), r.uniform(0.0, TAU)
     s = math.sqrt(1.0 - z * z)
@@ -369,13 +374,14 @@ CASES = [
     Case("kepler.mean_motion", lambda r: (sma(r), mu_(r)), kepler.mean_motion, M.mean_motion, "r"),
     Case("kepler.vis_viva", lambda r: (lambda a: (a * r.choice((r.uniform(0.01, 2.0), 2.0 - lg(r, 1e-9, 0.1))), a, mu_(r)))(sma(r)),
          kepler.vis_viva, M.vis_viva, "r"),
-    Case("kepler.solve_kepler_elliptic", lambda r: (mean(r), ecc(r)), kepler.solve_kepler_elliptic, M.solve_kepler_elliptic, "a"),
-    Case("kepler.solve_kepler_hyperbolic", lambda r: (r.choice((r.uniform(-50.0, 50.0), sgn(r) * lg(r, 1e-9, 1e6))), ecc_open(r)),
+    Case("kepler.solve_kepler_elliptic", lambda r: (mean_small(r), ecc(r)), kepler.solve_kepler_elliptic, M.solve_kepler_elliptic, "a"),
+    Case("kepler.solve_kepler_hyperbolic", lambda r: (r.choice((r.uniform(-50.0, 50.0), sgn(r) * lg(r, 1e-9, 1e6), sgn(r) * lg(r, 1e-300, 1e-9),
+                                                                sgn(r) * lg(r, 1e-40, 1e-9))), ecc_open(r)),
          kepler.solve_kepler_hyperbolic, M.solve_kepler_hyperbolic, "r"),
     Case("kepler.eccentric_to_true_anomaly", lambda r: (turn(r), ecc(r)), kepler.eccentric_to_true_anomaly, M.eccentric_to_true_anomaly, "a"),
     Case("kepler.true_to_eccentric_anomaly", lambda r: (turn(r), ecc(r)), kepler.true_to_eccentric_anomaly, M.true_to_eccentric_anomaly, "a"),
     Case("kepler.eccentric_to_mean_anomaly", lambda r: (turn(r), ecc(r)), kepler.eccentric_to_mean_anomaly, M.eccentric_to_mean_anomaly, "a"),
-    Case("kepler.mean_to_true_anomaly", lambda r: (mean(r), ecc(r)), kepler.mean_to_true_anomaly, M.mean_to_true_anomaly, "a"),
+    Case("kepler.mean_to_true_anomaly", lambda r: (mean_small(r), ecc(r)), kepler.mean_to_true_anomaly, M.mean_to_true_anomaly, "a"),
     Case("kepler.true_to_mean_anomaly", lambda r: (turn(r), ecc(r)), kepler.true_to_mean_anomaly, M.true_to_mean_anomaly, "a"),
     Case("kepler.hyperbolic_to_true_anomaly", lambda r: (sgn(r) * lg(r, 1e-9, 20.0), ecc_open(r)), kepler.hyperbolic_to_true_anomaly,
          M.hyperbolic_to_true_anomaly, "a"),
@@ -579,6 +585,7 @@ def multi_old(x1, y1, z1, x2, y2, z2, tof, mu, prograde, n):
 OLD = {
     "orbit.distances": lambda a, e: (*orbit_distances(a, e)[:2], abs(v110.semi_latus_rectum_from(a, e))),
     "kepler.solve_kepler_elliptic": v110.solve_kepler_elliptic,
+    "kepler.solve_kepler_hyperbolic": v110.solve_kepler_hyperbolic,
     "kepler.mean_to_true_anomaly": v110.mean_to_true_anomaly,
     "kepler.eccentric_to_mean_anomaly": v110.eccentric_to_mean_anomaly,
     "kepler.true_to_mean_anomaly": v110.true_to_mean_anomaly,

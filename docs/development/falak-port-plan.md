@@ -479,5 +479,5 @@ entry built up by milestone with a **Breaking** section.
   the nine doc tests are the README's code blocks, so 1.1.0's README is frozen in `rust-old/` too.
 - **2026-12-18, P1, P2 and P7** (part 2): D9 is typed records in every loop, D11's tree walk takes its criterion as a run-time
   argument, and D10's and D12's forms hold on three targets. The constants are generated only after P3 has checked them.
-- **2026-12-19, M0 and M1 are complete** ([`state.md`](state.md)). M1 took the three parts expected. The timings of P1 and P6 are
-  still owed: no quiet host so far.
+- **2026-12-19, M0 and M1 are complete** ([`state.md`](state.md)). M1 took the three parts expected. The timings of P1 and P6 were
+  taken the same evening, on a quiet host.

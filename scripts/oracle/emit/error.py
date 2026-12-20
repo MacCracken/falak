@@ -27,30 +27,37 @@ def formatted(text, args):
     return re.sub(r"\{\}|\{:\.4\}|\{:\.3e\}|\{i\}|\{s\}", lambda m: how[m[0]](next(rest)), text)
 
 
+def shapes():
+    """{variant: its Display form}, from the spec."""
+    variants = next(e for e in R.enums("error.rs") if e[0] == "FalakError")[4]
+    return {name: next(a for a in attrs if a.startswith("error("))[7:-2] for name, _, attrs in variants}
+
+
+def refusal(e):
+    """The tokens of an error: its variant and its Display text."""
+    context, value = e.message if e.kind == "NonFinite" else (e.message, 0.0)
+    fields = {"0": context, "message": context, "context": context, "iterations": str(e.iterations), "value": G.rust_display(value)}
+    return [G.err(e.kind), G.s(display(shapes(), e.kind, fields))]
+
+
 def outcome(fn, *args):
-    """What a check answers: the tokens of its Ok, or its error's variant and Display text."""
+    """What a check answers: the tokens of its Ok, or its error's."""
     try:
         got = fn(*args)
     except N.FalakError as e:
-        if e.kind == "NonFinite":
-            return [G.err(e.kind), G.s(f"non-finite input in {e.message[0]}: {G.rust_display(e.message[1])}")]
-        return [G.err(e.kind), G.s(f"math error: {e.message}")]
+        return refusal(e)
     return [G.i(0)] if got is None else [G.f(got)]
 
 
 def emit():
     m = G.Module("error")
-    variants = next(e for e in R.enums("error.rs") if e[0] == "FalakError")[4]
-    shapes = {}
-    for name, _, attrs in variants:
-        shapes[name] = next(a for a in attrs if a.startswith("error("))[7:-2]
-    assert list(shapes) == ["InvalidParameter", "MathError", "ConvergenceError", "EphemerisError", "NonFinite", "Io"], shapes
-    assert shapes["NonFinite"] == "non-finite input in {context}: {value}", shapes                  # outcome() writes it out
-    for name, shape in shapes.items():
+    forms = shapes()
+    assert list(forms) == ["InvalidParameter", "MathError", "ConvergenceError", "EphemerisError", "NonFinite", "Io"], forms
+    for name in forms:
         for t in TEXTS:
             for n, x in {"ConvergenceError": [(k, 0.0) for k in (0, 1, 100, 2 ** 32 - 1)], "NonFinite": [(0, x) for x in VALUES]}.get(name, [(0, 0.0)]):
                 fields = {"0": t, "message": t, "context": t, "iterations": str(n), "value": G.rust_display(x)}
-                m.row("FalakError::to_string", "A", [G.e("FalakError", name), G.s(t), G.i(n), G.f(x)], [G.s(display(shapes, name, fields))])
+                m.row("FalakError::to_string", "A", [G.e("FalakError", name), G.s(t), G.i(n), G.f(x)], [G.s(display(forms, name, fields))])
     rng = random.Random(4102)
     values = VALUES + [M.from_bits(rng.getrandbits(64)) for _ in range(40)] + [M.from_bits(0xFFF8000000000001), 5e-324]
     for x in values:

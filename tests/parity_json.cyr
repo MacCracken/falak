@@ -123,6 +123,12 @@ fn _par_codec(ty, n, p, len, err: *FalakError, out: *FalakBuf): (i64, i64) {
         if (e == FALAK_ERR_NONE) { e = _falak_json_put_record(out, &rec, shape); }
         return (1, e);
     }
+    if (_par_eq(ty, n, "OrbitalElements") == 1) {
+        var el: FalakOrbitalElements;
+        e = falak_orbital_elements_from_json(&el, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_orbital_elements_to_json(&el, out); }
+        return (1, e);
+    }
     if (_par_eq(ty, n, "Planet") == 1) {
         var k = 0;
         e = _falak_json_read_variant(&k, p, len, err, &_par_planet_name, 6);

@@ -175,6 +175,18 @@ fn _falak_json_close(r: *FalakJson): i64 {
     return r.code;
 }
 
+# Makes `err`, which holds why a value that was read is not valid, the FALAK_ERR_DESERIALIZE with that error's text as
+# its message, as serde gives it. `err` may be 0. Returns that code.
+fn _falak_json_invalid(err: *FalakError): i64 {
+    if (err == 0) { return FALAK_ERR_DESERIALIZE; }
+    var why: FalakBuf;
+    falak_buf_init(&why, 0);
+    if (falak_error_display(err, &why) != FALAK_ERR_NONE) { why.len = 0; }
+    falak_error_set(err, FALAK_ERR_DESERIALIZE, why.ptr, why.len);
+    falak_buf_drop(&why);
+    return FALAK_ERR_DESERIALIZE;
+}
+
 # Fails the read, unless it has failed already: "<field>: <why>" goes to the caller's record. Returns 0.
 fn _falak_json_refuse(r: *FalakJson, why: cstring): i64 {
     if (r.code != FALAK_ERR_NONE) { return 0; }

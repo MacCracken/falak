@@ -1,0 +1,73 @@
+# kepler.bcyr — the twins of 1.1.0's criterion benches of orbit.rs and kepler.rs, with their inputs. The Rust column is
+# docs/benchmarks-rust-v-cyrius.md's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+
+const CALLS = 16384;      # calls a window
+const WINDOWS = 15;       # the least of these is the figure to read on a busy host
+
+var out: f64[6];
+var sink = 0;
+
+# Each bench's mean anomaly and eccentricity, in memory so that no call can be worked out beforehand.
+var in_m: f64[7] = {0.0, 0.0, 1.5, 0.1, 2.0, 1.0, 0.03175760763832013};
+var in_e: f64[7] = {0.0, 0.0, 0.5, 0.99, 1.5, 0.3, 0.999};
+
+# One bench by number; 0 is the loop's floor.
+fn call(which): i64 {
+    if (which == 0) { return 0; }
+    if (which == 1) { return falak_orbital_elements_new(&out, 7000000.0, 0.01, 0.9, 1.0, 0.5, 0.0, 0); }
+    if (which == 4) { return falak_solve_kepler_hyperbolic(&out, in_m[4], in_e[4], 0); }
+    if (which == 5) { return falak_mean_to_true_anomaly(&out, in_m[5], in_e[5], 0); }
+    if (which == 7) { return falak_solve_kepler_hyperbolic(&out, 100.0, 2.0, 0); }
+    return falak_solve_kepler_elliptic(&out, in_m[which], in_e[which], 0);
+}
+
+# Times WINDOWS windows of CALLS calls of bench `which`.
+fn measure(name, which) {
+    var b = bench_new(name);
+    var w = 0;
+    while (w < WINDOWS) {
+        var i = 0;
+        bench_batch_start(b);
+        while (i < CALLS) {
+            sink = sink + call(which) + load64(&out);
+            i = i + 1;
+        }
+        bench_batch_stop(b, CALLS);
+        w = w + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# rust benches/benchmarks.rs: OrbitalElements::new, solve_kepler_elliptic(e=0.5), solve_kepler_elliptic(e=0.99)
+# rust benches/benchmarks.rs: solve_kepler_hyperbolic(e=1.5), mean_to_true_anomaly(e=0.3)
+# rust benches/benchmarks.rs: solve_kepler_elliptic(e=0.999;M=0.03), solve_kepler_hyperbolic(e=2;M=100)
+fn main(): i64 {
+    alloc_init();
+    measure("kepler_floor", 0);
+    measure("OrbitalElements::new", 1);
+    measure("solve_kepler_elliptic(e=0.5)", 2);
+    measure("solve_kepler_elliptic(e=0.99)", 3);
+    measure("solve_kepler_hyperbolic(e=1.5)", 4);
+    measure("mean_to_true_anomaly(e=0.3)", 5);
+    measure("solve_kepler_elliptic(e=0.999;M=0.03)", 6);
+    measure("solve_kepler_hyperbolic(e=2;M=100)", 7);
+    if (sink == 1) { println("sink"); }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

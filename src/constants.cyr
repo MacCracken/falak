@@ -93,6 +93,9 @@ const _FALAK_MAX_ITERATIONS = 100;
 # An eccentricity this near 1 is a parabola's when elements are recovered from a state.
 const _FALAK_PARABOLIC_TOLERANCE = 0.0000000001;
 
+# The hyperbolic solver gives up where the slope is below this: 1e-300, by its bits.
+var _FALAK_KEPLER_MIN_SLOPE: f64 = 0x01A56E1FC2F8F359;
+
 # ── maneuver.rs ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 # Standard gravity (m/s²), which turns a specific impulse into an exhaust velocity. CODATA 2022, exact.
