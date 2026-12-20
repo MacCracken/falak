@@ -29,12 +29,29 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M3 part 2: dates, sidereal time, the planets and the Moon, rise and set, eclipses; the milestone's close | done 2026-12-19 (c26becc). **M3 is complete** |
 | M4 part 1: perturbations, the circular restricted three-body problem, 1.1.0's bridge conversions | done 2026-12-19 (4d4c93a) |
 | The pin to cyrius 6.7.23 | done 2026-12-19 (7ee4349) |
-| M4 part 2: maneuvers, and the milestone's close | done 2026-12-19, to be committed. **M4 is complete**; A29 waits for the maintainer |
-| M5: transfers and Lambert | next |
+| M4 part 2: maneuvers, and the milestone's close | done 2026-12-19 (be39ab3). **M4 is complete**; A29 accepted |
+| M5 part 1: transfers between circular orbits | done 2026-12-19, to be committed |
+| M5 part 2: Lambert's problem, single and multi-revolution, and the milestone's close | next |
 | M6–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M5 part 1, 2026-12-19
+
+- **`src/transfer.cyr`**: Hohmann's transfer, the bi-elliptic, a plane change, phasing, and the combined maneuver with all of the turn in one burn or
+  split the cheapest way; with their four types. Row A22 of [ADR 007](../adr/007-port-api-divergences.md); no new one.
+- **Two weaknesses of A22's own form, found by asking where it could fail**, and repaired within it. For radii more than about 10⁴ apart the far burn
+  lost digits, as 1.1.0's does: 160 last places at 10⁶. And the bi-elliptic's middle burn divided by a product that could underflow, a NaN where 1.1.0 is
+  finite. The truth gate draws radii up to 10¹⁵ apart now: at worst 2.5 of K = 16. Its own test ran again: 574 literals, none unexplained.
+- **Outwards and inwards are the same to the bit**, with the burns the other way round, since a split is told by the burn at the smaller radius.
+- **1,949 golden rows** for `transfer`, and 359 more documents for its codecs. The best split is also held to a search of every split, in 99 cases
+  that include those with two minima.
+- **Planted faults**: 55. Six were missed at first. Four change no result. The other two have rows now: a phasing ellipse that just reaches the centre,
+  and a cheapest split that lies on a point of the search's grid to the last bit, which the wrong comparison would pass over.
+- **The gate**: all 56 steps pass in 298 s, none skipped; 100 % of the 182 public functions run.
+- **30 of M5's 52 Rust tests and 4 of its 7 benches** are ported, `maneuver.rs`'s comparison of the spiral with Hohmann's among them. The four take
+  4.7 to 12.3 times Rust's time ([benchmarks](../benchmarks-rust-v-cyrius.md)); the dearest is the split's search, which is all sines.
 
 ### M4 part 2, 2026-12-19
 
@@ -42,7 +59,7 @@ before any module is written** (plan §5).
   Edelbaum's Δv. Rows A20 and A21 of [ADR 007](../adr/007-port-api-divergences.md).
 - **The first type that owns memory**: a plan keeps its burns in a `FalakBuf`, sorted by time as Rust's `total_cmp` has them. With memory refused at each
   allocation in turn it stays as it was and leaves no block behind, and a burn of the plan itself can be added to it again.
-- **A new conflict, A29, which waits for the maintainer.** `low_thrust_spiral` took its Δv as the difference of two nearly equal speeds: 8e-9 off for
+- **A new conflict, A29, accepted by the maintainer.** `low_thrust_spiral` took its Δv as the difference of two nearly equal speeds: 8e-9 off for
   radii 1 to 100 m apart. It has the form of A21 and A22 now, 4e-16 off, and with no change of plane Edelbaum's Δv is the same to the bit.
 - **2,795 golden rows** for `maneuver`, among them 67 plans whose burns come in any order, with ties, NaNs and infinities; and 309 more documents for its
   three new codecs. The truth gate's worst figure over its 7 cases is 3.4 of K = 16.
@@ -318,15 +335,15 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: twenty modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+- **Cyrius port**: twenty-one modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
   `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated), `ephemeris`, `perturbation`,
-  `cr3bp`, `maneuver` and `bridge`.
+  `cr3bp`, `maneuver`, `transfer` and `bridge`.
 
 ## Tests
 
-1,243 assertions in fifteen suites, the same on the three targets: `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
-`frame` 66, `kepler` 54, `logging` 48, `maneuver` 137, `mathx` 16, `numtext` 60, `orbit` 60, `parity` 17, `perturbation` 48, `state` 86. They
-replay 47,447 golden rows. Two fuzz harnesses. The Rust test ledger stands at 217 of 403 (389 unit, 5 integration, 9 doc).
+1,387 assertions in sixteen suites, the same on the three targets: `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
+`frame` 66, `kepler` 54, `logging` 48, `maneuver` 137, `mathx` 16, `numtext` 60, `orbit` 60, `parity` 18, `perturbation` 48, `state` 86,
+`transfer` 143. They replay 49,755 golden rows. Two fuzz harnesses. The Rust test ledger stands at 247 of 403 (389 unit, 5 integration, 9 doc).
 
 ## Dependencies
 
@@ -339,5 +356,5 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M5**: `transfer`, with rows A22, A25 and A26 of [ADR 007](../adr/007-port-api-divergences.md): Hohmann, bi-elliptic, phasing, plane changes and the
-combined maneuvers with the best split of the turn; then Lambert's problem, single and multi-revolution. 42 items of the surface.
+**M5 part 2**: Lambert's problem in `src/lambert.cyr`: `lambert`, `lambert_multi_rev` and `lambert_min_time_of_flight`, with rows A25 and A26 of
+[ADR 007](../adr/007-port-api-divergences.md): 22 Rust tests and 3 benches; five more tests wait for M7's propagation. Then M5 closes.

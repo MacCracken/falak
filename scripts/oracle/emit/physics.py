@@ -17,7 +17,7 @@ from typing import Callable, NamedTuple
 
 import golden as G
 from emit import error
-from model import bridge, cr3bp, ephemeris, frame, kepler, maneuver, orbit, perturbation
+from model import bridge, cr3bp, ephemeris, frame, kepler, maneuver, orbit, perturbation, transfer
 from model.num import FalakError, asin, atan2, sqrt
 from truth import cases as T
 
@@ -120,6 +120,13 @@ FNS = [
     Fn("maneuver::oberth_factor", "falak_oberth_factor", "ff", "f", "B", maneuver.oberth_factor),
     Fn("maneuver::low_thrust_spiral", "falak_low_thrust_spiral", "ffff", "!fffff", "B", maneuver.low_thrust_spiral),
     Fn("maneuver::edelbaum_delta_v", "falak_edelbaum_delta_v", "ffff", "!f", "C", maneuver.edelbaum_delta_v),
+    Fn("transfer::hohmann", "falak_hohmann", "fff", "!fffff", "B", transfer.hohmann),
+    Fn("transfer::bi_elliptic", "falak_bi_elliptic", "ffff", "!ffffff", "B", transfer.bi_elliptic),
+    Fn("transfer::plane_change", "falak_plane_change", "ff", "!ff", "C", transfer.plane_change),
+    Fn("transfer::phasing", "falak_phasing", "fffi", "!ff", "C", transfer.phasing),
+    Fn("transfer::combined_maneuver", "falak_combined_maneuver", "ffff", "!fffffffff", "C", transfer.combined_maneuver),
+    Fn("transfer::combined_maneuver_optimal", "falak_combined_maneuver_optimal", "ffff", "!fffffffff", "D", transfer.combined_maneuver_optimal),
+    Fn("transfer::rotation_delta_v_derivs", "_falak_rotation_delta_v_derivs", "fff", "=fff", "C", transfer.rotation_delta_v_derivs),
     Fn("bridge::stellar_mass_to_mu", "falak_stellar_mass_to_mu", "f", "f", "B", bridge.stellar_mass_to_mu),
     Fn("bridge::luminosity_to_habitable_zone_au", "falak_luminosity_to_habitable_zone_au", "f", "f", "B", bridge.luminosity_to_habitable_zone_au),
     Fn("bridge::orbital_to_gravity_force", "falak_orbital_to_gravity_force", "Vff", "f", "B", bridge.orbital_to_gravity_force),
@@ -367,7 +374,31 @@ EDGES |= {
     "maneuver::edelbaum_delta_v": [(a, b, d, 3.986004418e14) for a, b in RADII for d in (0.0, -0.0, 1e-9, 0.4974188, *about(2.0), 2.5, -0.1)]
                                   + [(a, b, d, m) for a in SIGNS for b in (7e6, -1.0) for d in (0.5, -1.0) for m in (4e14, -1.0)] + [(1e300, 1e301, 0.0, 1e-100)] + each_wild((7e6, 42e6, 0.5, 4e14)),
 }
+APART = [*RADII[:8], (1.0, 1e15), (1e15, 1.0), (7e8, 4.5e12), (1e-200, 1e200), (7e6, 7e6 * (1.0 + 1e-9))]
+TURNS = (0.0, -0.0, 5e-324, 1e-170, 1e-30, 1e-9, 0.0087, 0.4974188368183839, 1.0471975511965976, PI / 2, 2.0943951023931953, 2.9670597283903604, *about(PI)[:2])
+NOT_TURNS = (about(PI)[2], 4.0, -5e-324, -0.1, NAN, INF)
+MU_E = 3.986004418e14
+# From 6671 km: (the other radius, the turn) whose split costs least at a point of the 32-cell grid, the slope there 0 to the last bit. Found by bisecting the radius.
+ON_GRID = [(7103555.391824411, 0.8726646259971648), (9774112.616632758, 0.8726646259971648), (7682407.777905468, 1.2217304763960306), (19902729.87969275, 1.2217304763960306),
+           (9003167.284966296, 1.5707963267948966), (10677995.791825136, 1.7453292519943295), (26299679.432878308, 1.7453292519943295), (8857288.482458636, 2.0943951023931953)]
+COMBINED = ([(a, b, d, MU_E) for a, b in APART for d in TURNS] + [(6.671e6, 42164e3, d, MU_E) for d in NOT_TURNS] + [(x, 42164e3, 0.5, MU_E) for x in SIGNS] + [(6.671e6, x, 0.5, MU_E) for x in SIGNS]
+            + [(6.671e6, 42164e3, 0.5, x) for x in SIGNS] + each_wild((6.671e6, 42164e3, 0.5, MU_E)) + [(-1.0, NAN, 4.0, 0.0), (6.671e6, 42164e3, 4.0, 0.0)])
+EDGES |= {
+    "transfer::hohmann": [(a, b, MU_E) for a, b in APART] + [(1e110, 2e110, MU_E), (5e-324, 5e-324, MU_E)] + [(a, b, m) for a in SIGNS for b in (7e6, -1.0) for m in (MU_E, -1.0)] + [(7e6, b, MU_E) for b in SIGNS]
+                         + [(7e6, 42e6, m) for m in SIGNS] + each_wild((7e6, 42e6, MU_E)),
+    "transfer::bi_elliptic": [(a, b, max(a, b) * k, MU_E) for a, b in APART for k in (2.0, 1.0 + 2.0 ** -52, 1.0, 0.5, 1e4)] + [(1e-200, 1e-200, 1e200, MU_E), (2.5e-182, 2.5e-182, 5e-182, 1e73), (7e6, 8e6, 7.5e6, MU_E)]
+                             + [(a, b, 1e8, MU_E) for a in SIGNS for b in (7e6, -1.0)] + [(7e6, 42e6, x, MU_E) for x in SIGNS] + [(7e6, 42e6, 1e8, m) for m in SIGNS] + each_wild((7e6, 42e6, 1e8, MU_E)),
+    "transfer::plane_change": [(v, d) for v in (7700.0, 1e-300, *SIGNS) for d in (*TURNS, *NOT_TURNS)] + each_wild((7700.0, 0.5)),
+    "transfer::phasing": [(7e6, MU_E, f, n) for n in (1, 2, 100, 4294967295) for f in (0.0, -0.0, PI / 4, 1e-12, -1e-12, 5e-324, 4.0, 4.0492, 4.0614, 4.0617, 4.0668, 4.1888, 2 * PI, 6.9813, -6.9813, 8.0, -1e6, 1e300)]
+                         + [(7e6, MU_E, f, n) for a, n in ((4.061743838100403, 1), (8.123487676200806, 2)) for f in about(a)]            # the other apsis at the centre to the bit
+                         + [(7e6, MU_E, 0.5, n) for n in (0, -1, 4294967296, 2 ** 62)] + [(x, MU_E, 0.5, 1) for x in (*SIGNS, 1e200, 1e-200)] + [(7e6, x, 0.5, 1) for x in (*SIGNS, 1e300)]
+                         + [(*a, 1) for a in each_wild((7e6, MU_E, 0.5))] + [(NAN, -1.0, NAN, 0), (7e6, MU_E, NAN, 0)],
+    "transfer::combined_maneuver": COMBINED,
+    "transfer::combined_maneuver_optimal": COMBINED + [(6.671e6, b, d, MU_E) for b, d in ON_GRID],
+    "transfer::rotation_delta_v_derivs": [(d, ab, a) for d in (0.0, 100.0, -100.0) for ab in (5.5e7, 0.0) for a in (0.0, -0.0, 1e-200, 1e-9, 0.5, PI / 2, PI)] + each_wild((100.0, 5.5e7, 0.5)),
+}
 SAMPLES = {c.name: c.sample for c in T.CASES}
+SAMPLES["transfer.rotation_delta_v_derivs"] = lambda r: (T.sgn(r) * T.lg(r, 1e-6, 1e4), T.lg(r, 1.0, 1e9), T.bend(r))
 SAMPLES["maneuver.ImpulsiveBurn.new"] = SAMPLES["maneuver.ImpulsiveBurn.magnitude"]
 SAMPLES |= {f"maneuver.ImpulsiveBurn.{n}": lambda r: (T.sgn(r) * T.lg(r, 1e-3, 1e5),) for n in ("prograde", "retrograde", "normal", "radial")}
 SAMPLES["maneuver.capture_delta_v"] = SAMPLES["maneuver.escape_delta_v"]

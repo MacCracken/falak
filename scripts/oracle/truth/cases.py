@@ -151,6 +151,14 @@ def radii(r):
     return r1, r1 * k
 
 
+def far_radii(r):
+    """Two radii, one time in three as far apart as a centimetre and a light-year."""
+    if r.random() < 0.67:
+        return radii(r)
+    r1 = lg(r, 1e-2, 1e16)
+    return r1, r1 * lg(r, 1e-15, 1e15)
+
+
 def bend(r):
     return r.choice((r.uniform(0.0, PI), lg(r, 1e-9, 0.1), PI - lg(r, 1e-9, 0.1), 0.0, PI))
 
@@ -536,14 +544,14 @@ CASES = [
          lambda *v: S.eclipse_cylindrical(*v[:7]), "sr"),
     Case("ephemeris.eclipse_conical", eclipse_args, lambda *v: ephemeris.eclipse_conical(v[:3], v[3:6], *v[6:]), S.eclipse_conical, "sr"),
     # transfer
-    Case("transfer.hohmann", lambda r: (*radii(r), mu_(r)), transfer.hohmann, R.hohmann, "rrrrr"),
-    Case("transfer.bi_elliptic", lambda r: (lambda a, b: (a, b, max(a, b) * (1.0 + r.choice((lg(r, 1e-6, 1.0), lg(r, 1.0, 100.0)))), mu_(r)))(*radii(r)),
+    Case("transfer.hohmann", lambda r: (*far_radii(r), mu_(r)), transfer.hohmann, R.hohmann, "rrrrr"),
+    Case("transfer.bi_elliptic", lambda r: (lambda a, b: (a, b, max(a, b) * (1.0 + r.choice((lg(r, 1e-6, 1.0), lg(r, 1.0, 100.0)))), mu_(r)))(*far_radii(r)),
          lambda *v: transfer.bi_elliptic(*v)[:5], R.bi_elliptic, "rrrrr"),
     Case("transfer.plane_change", lambda r: (lg(r, 1.0, 1e5), bend(r)), lambda *v: transfer.plane_change(*v)[:1], R.plane_change, "r"),
     Case("transfer.phasing", lambda r: (lambda n: (sma(r), mu_(r), n * r.choice((r.uniform(-3.0, 3.9), sgn(r) * lg(r, 1e-9, 1.0))), n))(
         r.choice((1, 2, 5, 100))), transfer.phasing, R.phasing, "rr"),
-    Case("transfer.combined_maneuver", lambda r: (*radii(r), bend(r), mu_(r)), transfer.combined_maneuver, R.combined, "rrrrrrrrr"),
-    Case("transfer.combined_maneuver_optimal", lambda r: (*radii(r), bend(r), mu_(r)), transfer.combined_maneuver_optimal,
+    Case("transfer.combined_maneuver", lambda r: (*far_radii(r), bend(r), mu_(r)), transfer.combined_maneuver, R.combined, "rrrrrrrrr"),
+    Case("transfer.combined_maneuver_optimal", lambda r: (*far_radii(r), bend(r), mu_(r)), transfer.combined_maneuver_optimal,
          R.optimal, "rrrrrrraa", 10, R.optimal_start, exact_prepare=True),
     Case("transfer.lambert", lambert_args, lambert_model, lambda *v: R.lambert(*v[:8], *v[9]), "vvvvvv", 4, lambert_start),
     Case("transfer.lambert_multi_rev", multi_args, multi_model, multi_truth, "v" * 12, 8, multi_start),

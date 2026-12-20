@@ -1,0 +1,502 @@
+# transfer.tcyr — 1.1.0's tests of transfer.rs for the transfers between circles: published figures, the crossovers of
+# the bi-elliptic transfer, and the best split of a turn against a search of every split. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+include "src/maneuver.cyr"
+include "src/transfer.cyr"
+
+const MU_EARTH = 398600441800000.0;
+const R_LEO = 6671000.0;
+const R_GEO = 42164000.0;
+
+# Asserts that `got` is within `tol` of `want`.
+fn near(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(got - want) < tol, what);
+}
+
+# Asserts that the JSON in `out` is `want`.
+fn json_is(out: *FalakBuf, want: cstring, what: cstring): i64 {
+    return assert(out.len == strlen(want) && memeq(out.ptr, want, out.len) == 1, what);
+}
+
+# Asserts that a Hohmann transfer is refused with this code, the output as it was.
+fn no_hohmann(r1: f64, r2: f64, mu: f64, code, what: cstring): i64 {
+    var h: FalakHohmannTransfer;
+    h.delta_v1 = 7.0;
+    assert_eq(falak_hohmann(&h, r1, r2, mu, 0), code, what);
+    return assert(h.delta_v1 == 7.0, "... with the output as it was");
+}
+
+# rust src/transfer.rs: hohmann_leo_to_geo, hohmann_symmetric, hohmann_same_orbit, hohmann_invalid
+# rust src/transfer.rs: hohmann_rejects_non_finite
+# rust src/maneuver.rs: low_thrust_spiral_vs_hohmann
+fn hohmann() {
+    test_group("Hohmann's transfer");
+    var up: FalakHohmannTransfer;
+    var down: FalakHohmannTransfer;
+    assert_eq(falak_hohmann(&up, R_LEO, R_GEO, MU_EARTH, 0), FALAK_ERR_NONE, "from low orbit to GEO");
+    near(up.total_delta_v, 3895.336, 0.001, "its cost");
+    near(up.time_of_flight / 3600.0, 5.27, 0.01, "its time in hours");
+    assert(up.delta_v1 > up.delta_v2 && up.delta_v2 > 0.0, "the first burn is the larger");
+    assert(up.transfer_sma == 24417500.0, "its semi-major axis");
+    falak_hohmann(&down, R_GEO, R_LEO, MU_EARTH, 0);
+    assert(down.delta_v1 == up.delta_v2 && down.delta_v2 == up.delta_v1, "back is the same, the burns the other way");
+    assert(down.total_delta_v == up.total_delta_v, "... to the bit");
+    falak_hohmann(&up, R_LEO, R_LEO, MU_EARTH, 0);
+    assert(up.total_delta_v == 0.0, "to the same orbit nothing");
+    # A metre up: each burn is v/(4r) to the first order, where the speeds agree to ten digits.
+    falak_hohmann(&up, 7000000.0, 7000001.0, MU_EARTH, 0);
+    var v: f64 = f64_sqrt(MU_EARTH / 7000000.0);
+    near(up.delta_v1 / (v / 28000000.0), 1.0, 0.000001, "a metre up at 7000 km");
+    # From Neptune's orbit down to the Sun's surface: 1 − √(2r₂/(r₁ + r₂)) of the speed there, to the last place, though
+    # the ellipse all but stops.
+    falak_hohmann(&up, 4500000000000.0, 700000000.0, FALAK_MU_SUN, 0);
+    var far: f64 = f64_sqrt(FALAK_MU_SUN / 4500000000000.0);
+    near(up.delta_v1 / far, 0.98236302963725537, 0.0000000000000004, "a fall from Neptune to the Sun");
+    var spiral: FalakLowThrustTransfer;
+    falak_low_thrust_spiral(&spiral, 6778000.0, R_GEO, MU_EARTH, 0.001, 0);
+    falak_hohmann(&up, 6778000.0, R_GEO, MU_EARTH, 0);
+    assert(spiral.delta_v > up.total_delta_v, "a low-thrust spiral costs more");
+
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    no_hohmann(-1.0, R_GEO, MU_EARTH, bad, "a negative first radius");
+    no_hohmann(R_LEO, -1.0, MU_EARTH, bad, "a negative second one");
+    no_hohmann(R_LEO, R_GEO, -1.0, bad, "a negative mu");
+    no_hohmann(F64_NAN, R_GEO, MU_EARTH, FALAK_ERR_NON_FINITE, "a NaN");
+    no_hohmann(F64_INFINITY, R_GEO, MU_EARTH, FALAK_ERR_NON_FINITE, "an infinity");
+    no_hohmann(R_LEO, F64_INFINITY, MU_EARTH, FALAK_ERR_NON_FINITE, "... in the second radius");
+    no_hohmann(R_LEO, R_GEO, F64_NAN, FALAK_ERR_NON_FINITE, "... or a NaN in mu");
+    return 0;
+}
+
+# 1 when the bi-elliptic transfer between radii in this ratio, by way of `by` times the smaller, is cheaper than
+# Hohmann's.
+#must_use
+fn three_win(ratio: f64, by: f64): i64 {
+    var r1: f64 = 7000000.0;
+    var b: FalakBiEllipticTransfer;
+    var h: FalakHohmannTransfer;
+    falak_bi_elliptic(&b, r1, r1 * ratio, r1 * by, MU_EARTH, 0);
+    falak_hohmann(&h, r1, r1 * ratio, MU_EARTH, 0);
+    return b.total_delta_v < h.total_delta_v;
+}
+
+# rust src/transfer.rs: bi_elliptic_basic, bi_elliptic_high_ratio, bi_elliptic_crossover_regions, bi_elliptic_invalid
+fn bi_elliptic() {
+    test_group("the bi-elliptic transfer");
+    var b: FalakBiEllipticTransfer;
+    var h: FalakHohmannTransfer;
+    assert_eq(falak_bi_elliptic(&b, R_LEO, R_GEO, 126492000.0, MU_EARTH, 0), FALAK_ERR_NONE, "by three times GEO");
+    falak_hohmann(&h, R_LEO, R_GEO, MU_EARTH, 0);
+    assert(b.total_delta_v > h.total_delta_v && b.time_of_flight > h.time_of_flight, "costs more and takes longer");
+    assert(b.intermediate_radius == 126492000.0, "... and has that radius");
+    assert(b.total_delta_v == b.delta_v1 + b.delta_v2 + b.delta_v3, "its three burns");
+    assert_eq(three_win(15.0, 30.0), 1, "between orbits in the ratio 15, by twice the larger, it is cheaper");
+    assert_eq(three_win(11.5, 1000000.0), 0, "under 11.94 it never is");
+    assert_eq(three_win(13.0, 19.5), 0, "between there and 15.58 it is not by a near radius");
+    assert_eq(three_win(13.0, 10000.0), 1, "... and is by a far one");
+    assert_eq(three_win(16.0, 16.16), 1, "past it it is by any");
+    assert_eq(three_win(16.0, 10000.0), 1, "... near or far");
+    b.delta_v1 = 7.0;
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    assert_eq(falak_bi_elliptic(&b, R_LEO, R_GEO, R_LEO, MU_EARTH, 0), bad, "by a radius between the two");
+    assert_eq(falak_bi_elliptic(&b, R_LEO, R_GEO, R_GEO, MU_EARTH, 0), bad, "... or the larger one");
+    assert_eq(falak_bi_elliptic(&b, R_LEO, R_GEO, -1.0, MU_EARTH, 0), bad, "... or a negative one");
+    assert_eq(falak_bi_elliptic(&b, R_LEO, R_GEO, F64_INFINITY, MU_EARTH, 0), FALAK_ERR_NON_FINITE, "... or none");
+    assert(b.delta_v1 == 7.0, "... each with the output as it was");
+    return 0;
+}
+
+# rust src/transfer.rs: plane_change_basic, plane_change_zero, plane_change_invalid, plane_change_angle_domain
+fn plane() {
+    test_group("a turn of the plane");
+    var p: FalakPlaneChange;
+    var tilt: f64 = _falak_to_radians(28.5);
+    var v: f64 = f64_sqrt(MU_EARTH / R_LEO);
+    assert_eq(falak_plane_change(&p, v, tilt, 0), FALAK_ERR_NONE, "28.5° in low orbit");
+    near(p.delta_v, 3805.5, 0.1, "... costs half the speed");
+    assert(p.delta_inclination == tilt, "... and says how far");
+    falak_plane_change(&p, 7700.0, 0.0, 0);
+    assert(p.delta_v == 0.0, "no turn, no burn");
+    falak_plane_change(&p, 7700.0, _FALAK_PI, 0);
+    assert(p.delta_v == 15400.0, "half a turn is twice the speed");
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    assert_eq(falak_plane_change(&p, -1.0, 0.5, 0), bad, "a negative speed");
+    assert_eq(falak_plane_change(&p, 7700.0, -0.1, 0), bad, "a negative turn");
+    assert_eq(falak_plane_change(&p, 7700.0, 3.0 * _FALAK_PI, 0), bad, "more than half a turn");
+    assert_eq(falak_plane_change(&p, 7700.0, F64_NAN, 0), FALAK_ERR_NON_FINITE, "a NaN");
+    assert(p.delta_v == 15400.0, "... each with the output as it was");
+    return 0;
+}
+
+# The code of a change of phase by this many degrees in n turns at 7000 km; the result goes to `out`.
+fn phase(out, degrees: f64, n): i64 {
+    return falak_phasing(out, 7000000.0, MU_EARTH, _falak_to_radians(degrees), n, 0);
+}
+
+# rust src/transfer.rs: phasing_basic, phasing_invalid, phasing_rejects_unphysical_orbit
+fn phasing() {
+    test_group("a change of phase");
+    var got: f64[2];
+    var t: f64 = 0.0;
+    falak_orbital_period(&t, 7000000.0, MU_EARTH, 0);
+    assert_eq(phase(&got, 45.0, 1), FALAK_ERR_NONE, "45° ahead in one turn");
+    near(got[0], 359.8628, 0.0001, "its burn");
+    near(got[1], 0.875 * t, 0.000000001 * t, "its period is seven eighths");
+    phase(&got, 232.0, 1);
+    near(got[0], 6891.885, 0.001, "just inside the limit of 232.7°");
+    assert_eq(phase(&got, 240.0, 2), FALAK_ERR_NONE, "240° in two turns");
+    assert_eq(phase(&got, -400.0, 1), FALAK_ERR_NONE, "any angle behind");
+    assert(got[1] > t, "... by a longer period");
+    # A tiny angle: Δv is v·φ/(6πn) to the first order, where the two speeds agree to eleven digits.
+    falak_phasing(&got, 7000000.0, MU_EARTH, 0.0000000001, 1, 0);
+    var v: f64 = f64_sqrt(MU_EARTH / 7000000.0);
+    near(got[0] / (v * 0.0000000001 / (6.0 * _FALAK_PI)), 1.0, 0.00000001, "a ten-billionth of a radian");
+    got[0] = 7.0;
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    assert_eq(phase(&got, 233.0, 1), bad, "past the limit");
+    assert_eq(phase(&got, 240.0, 1), bad, "... by more");
+    assert_eq(phase(&got, 400.0, 1), bad, "more than a turn in one");
+    assert_eq(phase(&got, 45.0, 0), bad, "in no turns");
+    assert_eq(phase(&got, 45.0, 4294967296), bad, "... or more than a u32 counts");
+    assert_eq(falak_phasing(&got, -1.0, MU_EARTH, 1.0, 1, 0), bad, "a negative radius");
+    assert_eq(falak_phasing(&got, 7000000.0, MU_EARTH, F64_NAN, 1, 0), FALAK_ERR_NON_FINITE, "a NaN");
+    assert(got[0] == 7.0, "... each with the output as it was");
+    return 0;
+}
+
+# A combined maneuver between these radii with a turn in degrees.
+fn both(out: *FalakCombinedManeuver, r1: f64, r2: f64, degrees: f64): i64 {
+    return falak_combined_maneuver(out, r1, r2, _falak_to_radians(degrees), MU_EARTH, 0);
+}
+
+# ... with the best split of the turn.
+fn best(out: *FalakCombinedManeuver, r1: f64, r2: f64, degrees: f64): i64 {
+    return falak_combined_maneuver_optimal(out, r1, r2, _falak_to_radians(degrees), MU_EARTH, 0);
+}
+
+# rust src/transfer.rs: combined_maneuver_pure_altitude, combined_maneuver_pure_plane_change
+# rust src/transfer.rs: combined_maneuver_saves_over_separate, combined_maneuver_leo_to_geo_reference
+# rust src/transfer.rs: combined_maneuver_savings_non_negative, combined_maneuver_invalid
+# rust src/transfer.rs: combined_maneuver_per_burn_fields
+fn combined() {
+    test_group("radius and plane together");
+    var m: FalakCombinedManeuver;
+    var down: FalakCombinedManeuver;
+    var h: FalakHohmannTransfer;
+    var p: FalakPlaneChange;
+    var tilt: f64 = _falak_to_radians(28.5);
+    falak_hohmann(&h, R_LEO, R_GEO, MU_EARTH, 0);
+    assert_eq(both(&m, R_LEO, R_GEO, 0.0), FALAK_ERR_NONE, "with no turn");
+    assert(m.delta_v == h.total_delta_v && m.separate_delta_v == h.total_delta_v, "... it is Hohmann's to the bit");
+    assert(m.savings == 0.0, "... and saves nothing");
+    both(&m, 7000000.0, 7000000.0, 28.5);
+    falak_plane_change(&p, f64_sqrt(MU_EARTH / 7000000.0), tilt, 0);
+    near(m.delta_v, p.delta_v, 0.00000000001, "between equal radii only a turn");
+
+    both(&m, R_LEO, R_GEO, 28.5);
+    near(m.delta_v, 4258.439, 0.001, "from low orbit to GEO with 28.5°");
+    near(m.separate_delta_v, 4686.522, 0.001, "... against a turn apart");
+    near(m.savings, 428.082, 0.001, "... saves 428 m/s");
+    near(m.savings, m.separate_delta_v - m.delta_v, 0.00000000001, "... their difference");
+    near(m.delta_v1, 2427.769, 0.001, "its first burn");
+    near(m.delta_v2, 1830.670, 0.001, "its second");
+    assert(m.delta_v1 == h.delta_v1, "... the first is Hohmann's");
+    assert(m.delta_v == m.delta_v1 + m.delta_v2, "... their sum");
+    assert(m.inclination_change_1 == 0.0 && m.inclination_change_2 == tilt, "all of the turn is in the second");
+    assert(m.v_initial == f64_sqrt(MU_EARTH / R_LEO) && m.v_final == f64_sqrt(MU_EARTH / R_GEO), "the circular speeds");
+    both(&down, R_GEO, R_LEO, 28.5);
+    assert(down.delta_v == m.delta_v && down.savings == m.savings, "downwards it is the same to the bit");
+    assert(down.delta_v1 == m.delta_v2 && down.delta_v2 == m.delta_v1, "... the burns the other way");
+    assert(down.inclination_change_1 == tilt && down.inclination_change_2 == 0.0, "... and the turn in the first");
+    assert(down.v_initial == m.v_final && down.v_final == m.v_initial, "... and the speeds");
+
+    var ratios: f64[6];
+    ratios[0] = 0.2;
+    ratios[1] = 0.9;
+    ratios[2] = 1.0;
+    ratios[3] = 1.5;
+    ratios[4] = 6.32;
+    ratios[5] = 20.0;
+    var broken = 0;
+    var k = 0;
+    while (k < 6) {
+        var degrees = 0;
+        while (degrees <= 180) {
+            both(&m, R_LEO, R_LEO * ratios[k], f64_from(degrees));
+            if (!(m.savings >= 0.0 && m.delta_v <= m.separate_delta_v + 0.000000001)) { broken = broken + 1; }
+            degrees = degrees + 10;
+        }
+        k = k + 1;
+    }
+    assert_eq(broken, 0, "it never costs more than the two apart");
+
+    m.delta_v = 7.0;
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    assert_eq(falak_combined_maneuver(&m, -1.0, R_GEO, 0.5, MU_EARTH, 0), bad, "a negative radius");
+    assert_eq(falak_combined_maneuver(&m, R_LEO, R_GEO, -0.1, MU_EARTH, 0), bad, "a negative turn");
+    assert_eq(falak_combined_maneuver(&m, R_LEO, R_GEO, 4.0, MU_EARTH, 0), bad, "more than half a turn");
+    assert_eq(falak_combined_maneuver(&m, R_LEO, F64_NAN, 0.5, MU_EARTH, 0), FALAK_ERR_NON_FINITE, "a NaN");
+    assert(m.delta_v == 7.0, "... each with the output as it was");
+    return 0;
+}
+
+# |v_b − v_a| of velocities an angle x apart by the law of cosines: another form than the module's.
+#must_use
+fn by_cosines(a: f64, b: f64, x: f64): f64 {
+    var c: f64 = _falak_cos(x);
+    return f64_sqrt(_falak_max(a * a + b * b - 2.0 * a * b * c, 0.0));
+}
+
+# The speeds that split_cost takes: circular and transfer at r1, transfer and circular at r2; and the turn.
+var speeds: f64[5];
+
+# What the maneuver costs with x of the turn in the first burn.
+#must_use
+fn split_cost(x: f64): f64 {
+    var first: f64 = by_cosines(speeds[0], speeds[1], x);
+    var second: f64 = by_cosines(speeds[2], speeds[3], speeds[4] - x);
+    return first + second;
+}
+
+# The cheapest split by brute force: 2,000 splits, then a golden-section search beside the best. (its angle, its cost).
+#must_use
+fn search_split(r1: f64, r2: f64, degrees: f64): (f64, f64) {
+    var a: f64 = 0.5 * (r1 + r2);
+    var di: f64 = _falak_to_radians(degrees);
+    speeds[0] = f64_sqrt(MU_EARTH / r1);
+    speeds[1] = f64_sqrt(MU_EARTH * (2.0 / r1 - 1.0 / a));
+    speeds[2] = f64_sqrt(MU_EARTH * (2.0 / r2 - 1.0 / a));
+    speeds[3] = f64_sqrt(MU_EARTH / r2);
+    speeds[4] = di;
+    var width: f64 = di / 2000.0;
+    var least: f64 = F64_INFINITY;
+    var at = 0;
+    var k = 0;
+    while (k <= 2000) {
+        var cost: f64 = split_cost(width * f64_from(k));
+        if (cost < least) {
+            least = cost;
+            at = k;
+        }
+        k = k + 1;
+    }
+    var lo: f64 = _falak_max(width * f64_from(at - 1), 0.0);
+    var hi: f64 = _falak_min(width * f64_from(at + 1), di);
+    var golden: f64 = f64_sqrt(5.0);
+    golden = 0.5 * (golden - 1.0);
+    k = 0;
+    while (k < 80) {
+        var p: f64 = hi - golden * (hi - lo);
+        var q: f64 = lo + golden * (hi - lo);
+        var cost_p: f64 = split_cost(p);
+        var cost_q: f64 = split_cost(q);
+        if (cost_p < cost_q) { hi = q; } else { lo = p; }
+        k = k + 1;
+    }
+    var x: f64 = 0.5 * (lo + hi);
+    var found: f64 = split_cost(x);
+    return (x, _falak_min(found, least));
+}
+
+# rust src/transfer.rs: combined_maneuver_optimal_leo_geo_reference, combined_maneuver_optimal_limits
+# rust src/transfer.rs: combined_maneuver_optimal_matches_brute_force, combined_maneuver_optimal_invalid
+fn optimal() {
+    test_group("the best split of the turn");
+    var m: FalakCombinedManeuver;
+    var c: FalakCombinedManeuver;
+    var down: FalakCombinedManeuver;
+    var tilt: f64 = _falak_to_radians(28.5);
+    assert_eq(best(&m, R_LEO, R_GEO, 28.5), FALAK_ERR_NONE, "from low orbit to GEO with 28.5°");
+    both(&c, R_LEO, R_GEO, 28.5);
+    near(_falak_to_degrees(m.inclination_change_1), 2.198007, 0.000001, "2.2° of it in the first burn");
+    near(m.delta_v, 4233.831, 0.001, "... costs 4233.8 m/s");
+    near(m.delta_v1, 2451.449, 0.001, "... the first burn");
+    near(m.delta_v2, 1782.382, 0.001, "... the second");
+    assert(m.delta_v == m.delta_v1 + m.delta_v2, "... their sum");
+    near(m.inclination_change_1 + m.inclination_change_2, tilt, 0.000000000000001, "the parts make the turn");
+    var x, cost = search_split(R_LEO, R_GEO, 28.5);
+    var split: f64 = x;
+    near(m.inclination_change_1, split, 0.000001, "a search of every split finds the same");
+    assert(m.separate_delta_v == c.separate_delta_v && m.savings > c.savings, "it saves more than with all in one");
+    near(m.savings, 452.691, 0.001, "... 453 m/s");
+    assert(m.v_initial == c.v_initial && m.v_final == c.v_final, "the circular speeds are the same");
+    best(&down, R_GEO, R_LEO, 28.5);
+    assert(down.delta_v == m.delta_v && down.delta_v1 == m.delta_v2, "downwards it is the same to the bit");
+    assert(down.inclination_change_2 == m.inclination_change_1, "... the small part in the second burn");
+
+    var ratios: f64[11];
+    ratios[0] = 1.000001;
+    ratios[1] = 1.001;
+    ratios[2] = 1.01;
+    ratios[3] = 1.05;
+    ratios[4] = 1.5;
+    ratios[5] = 2.0;
+    ratios[6] = 6.32;
+    ratios[7] = 20.0;
+    ratios[8] = 0.99;
+    ratios[9] = 0.5;
+    ratios[10] = 0.1;
+    var turns: f64[9];
+    turns[0] = 0.5;
+    turns[1] = 5.0;
+    turns[2] = 28.5;
+    turns[3] = 60.0;
+    turns[4] = 90.0;
+    turns[5] = 120.0;
+    turns[6] = 150.0;
+    turns[7] = 170.0;
+    turns[8] = 180.0;
+    var off = 0;
+    var worse = 0;
+    var k = 0;
+    while (k < 99) {
+        var r2: f64 = R_LEO * ratios[k / 9];
+        best(&m, R_LEO, r2, turns[k % 9]);
+        both(&c, R_LEO, r2, turns[k % 9]);
+        var angle, least = search_split(R_LEO, r2, turns[k % 9]);
+        var cheapest: f64 = least;
+        if (!(f64_abs(m.delta_v - cheapest) < 0.00001)) { off = off + 1; }
+        if (!(m.delta_v <= c.delta_v && m.savings >= c.savings && m.savings >= 0.0)) { worse = worse + 1; }
+        if (!(m.inclination_change_1 >= 0.0 && m.inclination_change_2 >= 0.0)) { worse = worse + 1; }
+        k = k + 1;
+    }
+    assert_eq(off, 0, "99 of them cost what the search finds, those with two minima too");
+    assert_eq(worse, 0, "... and never more than with all the turn in one burn");
+
+    var h: FalakHohmannTransfer;
+    falak_hohmann(&h, R_LEO, R_GEO, MU_EARTH, 0);
+    best(&m, R_LEO, R_GEO, 0.0);
+    assert(m.delta_v == h.total_delta_v && m.delta_v1 == h.delta_v1, "with no turn it is Hohmann's to the bit");
+    assert(m.inclination_change_1 == 0.0 && m.inclination_change_2 == 0.0, "... with none to split");
+    assert(m.savings == 0.0, "... and nothing saved");
+    best(&m, 7000000.0, 7000000.0, 28.5);
+    var p: FalakPlaneChange;
+    falak_plane_change(&p, f64_sqrt(MU_EARTH / 7000000.0), tilt, 0);
+    near(m.delta_v, p.delta_v, 0.00000000001, "between equal radii it is one turn");
+    assert(m.inclination_change_1 == 0.0 || m.inclination_change_2 == 0.0, "... in one burn");
+
+    m.delta_v = 7.0;
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var none = FALAK_ERR_NON_FINITE;
+    assert_eq(falak_combined_maneuver_optimal(&m, -1.0, R_GEO, 0.5, MU_EARTH, 0), bad, "a negative radius");
+    assert_eq(falak_combined_maneuver_optimal(&m, R_LEO, R_GEO, 4.0, MU_EARTH, 0), bad, "more than half a turn");
+    assert_eq(falak_combined_maneuver_optimal(&m, R_LEO, R_GEO, -0.1, MU_EARTH, 0), bad, "a negative one");
+    assert_eq(falak_combined_maneuver_optimal(&m, R_LEO, R_GEO, 0.5, 0.0, 0), bad, "no mass");
+    assert_eq(falak_combined_maneuver_optimal(&m, F64_NAN, R_GEO, 0.5, MU_EARTH, 0), none, "a NaN");
+    assert_eq(falak_combined_maneuver_optimal(&m, R_LEO, F64_INFINITY, 0.5, MU_EARTH, 0), none, "an infinity");
+    assert_eq(falak_combined_maneuver_optimal(&m, R_LEO, R_GEO, F64_NAN, MU_EARTH, 0), none, "... in the turn");
+    assert_eq(falak_combined_maneuver_optimal(&m, R_LEO, R_GEO, 0.5, F64_NEG_INFINITY, 0), none, "... in mu");
+    assert(m.delta_v == 7.0, "... each with the output as it was");
+    return 0;
+}
+
+# The second difference of a burn's cost by its angle, for speeds a and b.
+#must_use
+fn bend(a: f64, b: f64, x: f64): f64 {
+    var h: f64 = 0.0001;
+    var ab: f64 = a * b;
+    var above: f64 = _falak_rotation_delta_v(a - b, ab, x + h);
+    var here: f64 = _falak_rotation_delta_v(a - b, ab, x);
+    var below: f64 = _falak_rotation_delta_v(a - b, ab, x - h);
+    return (above - 2.0 * here + below) / (h * h);
+}
+
+# Asserts that a burn between speeds a < b is convex in its angle up to arccos(a/b) and not past it.
+fn convex_up_to(a: f64, b: f64, what: cstring): i64 {
+    var edge: f64 = _falak_acos(a / b);
+    assert(bend(a, b, 0.95 * edge) > 0.0 && bend(a, b, 1.05 * edge) < 0.0, what);
+    var f, df, ddf = _falak_rotation_delta_v_derivs(a - b, a * b, 0.5 * edge);
+    var got: f64 = ddf;
+    return near(got / bend(a, b, 0.5 * edge), 1.0, 0.0001, "... and its second derivative is the difference's");
+}
+
+# rust src/transfer.rs: combined_split_convexity_bound
+fn convexity() {
+    test_group("where one burn's cost is convex");
+    convex_up_to(7730.0, 10158.0, "low orbit's speeds");
+    convex_up_to(1607.0, 3075.0, "GEO's");
+    return convex_up_to(5000.0, 5100.0, "two that are nearly equal");
+}
+
+# rust src/transfer.rs: combined_maneuver_deserializes_1_0_json
+fn records() {
+    test_group("equality and JSON");
+    var out: FalakBuf;
+    falak_buf_init(&out, 0);
+    var old = "{\"delta_v\":4258.4,\"separate_delta_v\":4686.5,\"savings\":428.1,\"v_initial\":7730.0,"
+        + "\"v_final\":3074.7}";
+    var m: FalakCombinedManeuver;
+    var same: FalakCombinedManeuver;
+    assert_eq(falak_combined_maneuver_from_json(&m, old, strlen(old), 0), FALAK_ERR_NONE, "a maneuver that 1.0 wrote");
+    assert(m.delta_v == 4258.4 && m.v_final == 3074.7, "... has its fields");
+    assert(m.delta_v1 == 0.0 && m.delta_v2 == 0.0, "... and 0 for those it did not have");
+    assert(m.inclination_change_1 == 0.0 && m.inclination_change_2 == 0.0, "... all four");
+    both(&m, R_LEO, R_GEO, 28.5);
+    assert_eq(falak_combined_maneuver_to_json(&m, &out), FALAK_ERR_NONE, "one of its own");
+    assert_eq(falak_combined_maneuver_from_json(&same, out.ptr, out.len, 0), FALAK_ERR_NONE, "... reads back");
+    assert_eq(falak_combined_maneuver_eq(&m, &same), 1, "... the same");
+    same.inclination_change_2 = 0.0;
+    assert_eq(falak_combined_maneuver_eq(&m, &same), 0, "... and not with another turn");
+
+    var h: FalakHohmannTransfer;
+    var i: FalakHohmannTransfer;
+    falak_hohmann(&h, R_LEO, R_GEO, MU_EARTH, 0);
+    out.len = 0;
+    falak_hohmann_transfer_to_json(&h, &out);
+    assert_eq(falak_hohmann_transfer_from_json(&i, out.ptr, out.len, 0), FALAK_ERR_NONE, "Hohmann's reads back");
+    assert_eq(falak_hohmann_transfer_eq(&h, &i), 1, "... the same");
+    i.transfer_sma = 0.0;
+    assert_eq(falak_hohmann_transfer_eq(&h, &i), 0, "... and not on another ellipse");
+    var b: FalakBiEllipticTransfer;
+    var d: FalakBiEllipticTransfer;
+    falak_bi_elliptic(&b, R_LEO, R_GEO, 126492000.0, MU_EARTH, 0);
+    out.len = 0;
+    falak_bi_elliptic_transfer_to_json(&b, &out);
+    assert_eq(falak_bi_elliptic_transfer_from_json(&d, out.ptr, out.len, 0), FALAK_ERR_NONE, "the bi-elliptic too");
+    assert_eq(falak_bi_elliptic_transfer_eq(&b, &d), 1, "... the same");
+    d.intermediate_radius = 0.0;
+    assert_eq(falak_bi_elliptic_transfer_eq(&b, &d), 0, "... and not by another radius");
+    var p: FalakPlaneChange;
+    var q: FalakPlaneChange;
+    p.delta_v = 2.5;
+    p.delta_inclination = 0.5;
+    out.len = 0;
+    falak_plane_change_to_json(&p, &out);
+    json_is(&out, "{\"delta_v\":2.5,\"delta_inclination\":0.5}", "a turn's JSON");
+    assert_eq(falak_plane_change_from_json(&q, out.ptr, out.len, 0), FALAK_ERR_NONE, "... reads back");
+    assert_eq(falak_plane_change_eq(&p, &q), 1, "... the same");
+    q.delta_inclination = 0.25;
+    assert_eq(falak_plane_change_eq(&p, &q), 0, "... and not with another angle");
+    falak_buf_drop(&out);
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    hohmann();
+    bi_elliptic();
+    plane();
+    phasing();
+    combined();
+    optimal();
+    convexity();
+    records();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

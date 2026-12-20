@@ -4,16 +4,6 @@
 # codecs written out from the parts of src/json.cyr, in every form a codec takes. When a type's module lands, its own
 # codec takes the place of the one here.
 
-# The shape of a type of numbers and vectors alone, or 0.
-#must_use
-fn _par_shape(ty, n): i64 {
-    if (_par_eq(ty, n, "CombinedManeuver") == 1) {
-        return "1delta_v\01separate_delta_v\01savings\01v_initial\01v_final\0"
-            + "ddelta_v1\0ddelta_v2\0dinclination_change_1\0dinclination_change_2\0";
-    }
-    return 0;
-}
-
 # Body: two vectors, a number and an Option at the end.
 fn _par_json_body(r: *FalakJson, v, out: *FalakBuf): i64 {
     var at: f64[6];
@@ -98,13 +88,6 @@ fn _par_json_type(r: *FalakJson, v, ty, n, out: *FalakBuf): i64 {
 # here. A record of numbers and an enum go through the calls a `_from_json` makes.
 fn _par_codec(ty, n, p, len, err: *FalakError, out: *FalakBuf): (i64, i64) {
     var e = FALAK_ERR_NONE;
-    var shape = _par_shape(ty, n);
-    if (shape != 0) {
-        var rec: f64[_FALAK_JSON_CELLS];
-        e = _falak_json_read_record(&rec, shape, p, len, err);
-        if (e == FALAK_ERR_NONE) { e = _falak_json_put_record(out, &rec, shape); }
-        return (1, e);
-    }
     if (_par_eq(ty, n, "OrbitalElements") == 1) {
         var el: FalakOrbitalElements;
         e = falak_orbital_elements_from_json(&el, p, len, err);
@@ -182,6 +165,30 @@ fn _par_codec(ty, n, p, len, err: *FalakError, out: *FalakBuf): (i64, i64) {
         var spiral: FalakLowThrustTransfer;
         e = falak_low_thrust_transfer_from_json(&spiral, p, len, err);
         if (e == FALAK_ERR_NONE) { e = falak_low_thrust_transfer_to_json(&spiral, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "HohmannTransfer") == 1) {
+        var hohmann: FalakHohmannTransfer;
+        e = falak_hohmann_transfer_from_json(&hohmann, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_hohmann_transfer_to_json(&hohmann, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "BiEllipticTransfer") == 1) {
+        var three: FalakBiEllipticTransfer;
+        e = falak_bi_elliptic_transfer_from_json(&three, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_bi_elliptic_transfer_to_json(&three, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "PlaneChange") == 1) {
+        var turn: FalakPlaneChange;
+        e = falak_plane_change_from_json(&turn, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_plane_change_to_json(&turn, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "CombinedManeuver") == 1) {
+        var both: FalakCombinedManeuver;
+        e = falak_combined_maneuver_from_json(&both, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_combined_maneuver_to_json(&both, out); }
         return (1, e);
     }
     if (_par_eq(ty, n, "AtmosphereParams") == 1) {

@@ -60,15 +60,20 @@ class LambertMultiRev(NamedTuple):
     long_period: LambertSolution
 
 
+def apsis_ratio(r, other):
+    """The speed at the apsis r of the ellipse to the apsis `other`, over the circular speed there."""
+    return sqrt(2.0 * other / (r + other))
+
+
 def apsis_gain(v_circ, r, other):
-    """The speed at the apsis r of the ellipse to the apsis `other`, less the circular speed there: v² = v_c²(1 + x) with
-    x = (other − r)/(other + r), so v − v_c = v_c·x/(1 + √(1 + x)). Nothing nearly equal is subtracted but the radii."""
+    """That speed less the circular one: v² = v_c²(1 + x) with x = (other − r)/(other + r), so v − v_c = v_c·x/(1 + v/v_c). Nothing nearly
+    equal is subtracted but the radii; 1 + x itself loses the digits of a far smaller `other`, so v/v_c is apsis_ratio's."""
     x = (other - r) / (other + r)
-    return v_circ * x / (1.0 + sqrt(1.0 + x))
+    return v_circ * x / (1.0 + apsis_ratio(r, other))
 
 
 def apsis_speed(v_circ, r, other):
-    return v_circ * sqrt(2.0 * other / (r + other))
+    return v_circ * apsis_ratio(r, other)
 
 
 def hohmann(r1, r2, mu):
@@ -95,9 +100,9 @@ def bi_elliptic(r1, r2, r_intermediate, mu):
     a1 = (r1 + rb) / 2.0
     a2 = (r2 + rb) / 2.0
     delta_v1 = abs_(apsis_gain(sqrt(mu / r1), r1, rb))
-    v_circ_b = sqrt(mu / rb)                                     # v² of the two ellipses at rb differ by 2μ(r₂ − r₁)/((r₁ + rb)(r₂ + rb))
-    both = apsis_speed(v_circ_b, rb, r1) + apsis_speed(v_circ_b, rb, r2)
-    delta_v2 = abs_(0.5 * mu * (r2 - r1) / (a1 * a2)) / both
+    both = apsis_ratio(rb, r1) + apsis_ratio(rb, r2)             # the squares of the two differ by 2rb(r₂ − r₁)/((r₁ + rb)(r₂ + rb))
+    gap = abs_((r2 - r1) / (r1 + rb)) * (2.0 * rb / (r2 + rb))
+    delta_v2 = sqrt(mu / rb) * gap / both if both > 0.0 else 0.0
     delta_v3 = abs_(apsis_gain(sqrt(mu / r2), r2, rb))
     total_delta_v = delta_v1 + delta_v2 + delta_v3
     tof1 = PI * sqrt(a1 * a1 * a1 / mu)
@@ -115,8 +120,10 @@ def phasing(radius, mu, phase_angle, n_orbits):
     validate_positive("phasing: radius", radius)
     validate_positive("phasing: mu", mu)
     require_finite(phase_angle, "phasing: phase_angle")
-    if n_orbits == 0:
+    if n_orbits < 1:
         raise invalid("n_orbits must be at least 1")
+    if n_orbits >= 2 ** 32:
+        raise invalid(f"n_orbits must fit a u32, got {n_orbits}")
     t_orig = kepler.orbital_period(radius, mu)
     n = float(n_orbits)
     fraction = phase_angle / TAU
@@ -194,9 +201,9 @@ class HohmannSpeeds:
         saved = 4.0 * v_transfer * abs_(gain) * s * (c * c / (1.0 + s)) / total if total > 0.0 else 0.0
         if near_angle > 0.0:                                     # and what moving near_angle to the periapsis burn saves
             half = sin(0.5 * near_angle)
-            saved += 4.0 * half * (v_circ * v_transfer * sin(delta_inclination - 0.5 * near_angle)
-                                   / (whole + self.burn(self.far, delta_inclination - near_angle))
-                                   - self.near[0] * self.near[1] * half / (self.burn(self.near, near_angle) + abs_(self.near[2])))
+            moved = div(v_circ * v_transfer * sin(delta_inclination - 0.5 * near_angle), whole + self.burn(self.far, delta_inclination - near_angle))
+            spent = div(self.near[0] * self.near[1] * half, self.burn(self.near, near_angle) + abs_(self.near[2]))
+            saved += 4.0 * half * (moved - spent)                # a NaN for an angle whose square is 0: then it is not taken
         return saved
 
     def split_slope(self, delta_inclination, near_angle):
@@ -206,7 +213,7 @@ class HohmannSpeeds:
 
     def split_is_convex(self, delta_inclination):
         def ratio(a, b):
-            return min_(a, b) / max_(a, b)
+            return div(min_(a, b), max_(a, b))
         limit = max_(ratio(self.near[0], self.near[1]), ratio(self.far[1], self.far[0]))
         return cos(delta_inclination) >= limit
 

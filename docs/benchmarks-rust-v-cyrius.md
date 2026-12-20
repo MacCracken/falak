@@ -8,7 +8,7 @@ plan §9). Speed is measured, never gated; a claim of a speedup carries its numb
 "folded" and a twin has nothing to be compared with.
 
 **Method for the twins**: the least of five runs on one pinned core, less a floor (the same loop with no call). A run counts only if
-other processes used under 3 % of the host while it ran. All 23 were taken on 2026-12-19 at cyrius 6.7.23; their minima
+other processes used under 3 % of the host while it ran. All 27 were taken on 2026-12-19 at cyrius 6.7.23; their minima
 spread by 1 to 6 % from run to run. 6.7.23 keeps the values of a float expression in registers, which took 21 to 38 % off most of them and 6 to 44 %
 off the rest. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
 
@@ -23,9 +23,9 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `mean_to_true_anomaly(e=0.3)` | 106 | 806 (7.6×) |
 | `elements_to_state` | 48.2 | 497 (10.3×) |
 | `state_to_elements` | 53.5 | 531 (9.9×) |
-| `hohmann(LEO→GEO)` | 10.9 | — |
-| `bi_elliptic` | 16.2 | — |
-| `plane_change` | 9.0 | — |
+| `hohmann(LEO→GEO)` | 10.9 | 52 (4.7×) |
+| `bi_elliptic` | 16.2 | 78 (4.8×) |
+| `plane_change` | 9.0 | 99 (11.0×) |
 | `lambert(90°)` | 96.8 | — |
 | `perifocal_to_eci` | folded | 275 |
 | `ecef_to_geodetic` | 159 | 1,148 (7.2×) |
@@ -54,7 +54,7 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `mean_to_osculating` | 413 | — |
 | `propagate::encke_rectified(1d;dt=60;J2;1e-3)` | 402,990 | — |
 | `lambert_multi_rev(N=1;100deg)` | 1,123 | — |
-| `combined_maneuver_optimal(LEO->GEO;28.5deg)` | 383 | — |
+| `combined_maneuver_optimal(LEO->GEO;28.5deg)` | 383 | 4,713 (12.3×) |
 | `planetary_position(Mars)` | 157 | 1,170 (7.5×) |
 | `nbody_step_adaptive_with(2;extrapolated)` | 548 | — |
 | `barnes_hut_with(200;theta=0.5;Barnes)` | 209,910 | — |

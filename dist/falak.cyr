@@ -4887,6 +4887,588 @@ fn falak_edelbaum_delta_v(out, r1: f64, r2: f64, delta_inclination: f64, mu: f64
     return _falak_give(out, f64_sqrt(gap * gap + turn), 0);
 }
 
+# --- transfer.cyr ---
+
+# transfer.cyr — changes of orbit between circles: Hohmann's, the bi-elliptic, a turn of the plane, a change of phase,
+# and a change of radius and plane together, with the best split of the turn between its two burns.
+# spec: transfer.rs
+#
+# Radii are in metres, μ in m³/s², angles in radians, Δv in m/s and times in seconds. Each function puts its result at
+# `out` and returns FALAK_ERR_NONE; or, with `out` as it was, FALAK_ERR_NON_FINITE for a NaN or an infinity, or
+# FALAK_ERR_INVALID_PARAMETER for a value out of range. Radii and μ are positive, and a turn of the plane is from 0 to
+# π.
+#
+# 1.1.0 takes a burn as the difference of two speeds, which for orbits beside each other agree to most of their digits.
+# Here the speeds' difference comes from the radii (ADR 007 row A22).
+
+# FALAK_ERR_NONE when `value` is a turn of the plane, from 0 to π, or the code of what it is.
+fn _falak_require_turn(value: f64, what: cstring, err: *FalakError): i64 {
+    var code = falak_require_finite(value, what, err);
+    if (code != FALAK_ERR_NONE || (value >= 0.0 && value <= _FALAK_PI)) { return code; }
+    return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "{s} must be in [0, π] rad, got {}", what, value);
+}
+
+# The speed at the apsis r of the ellipse whose other apsis is `other`, over the circular speed at r: √(2·other/(r +
+# other)).
+#must_use
+fn _falak_apsis_ratio(r: f64, other: f64): f64 {
+    return f64_sqrt(2.0 * other / (r + other));
+}
+
+# That speed less the circular one, `v_circ`, there. Its square is v_circ²(1 + x) with x = (other − r)/(other + r), so
+# it is v_circ·x over 1 and the ratio above. Nothing nearly equal is subtracted but the radii.
+#must_use
+fn _falak_apsis_gain(v_circ: f64, r: f64, other: f64): f64 {
+    var x: f64 = (other - r) / (other + r);
+    var ratio: f64 = _falak_apsis_ratio(r, other);
+    return v_circ * x / (1.0 + ratio);
+}
+
+# Half the period of an ellipse of semi-major axis `a`.
+#must_use
+fn _falak_half_period(a: f64, mu: f64): f64 {
+    return _FALAK_PI * f64_sqrt(a * a * a / mu);
+}
+
+# ── Hohmann's transfer ──────────────────────────────────────────────────────────────────────────────────────────────
+
+# Two burns, half an ellipse apart, from one circle to another in the same plane.
+struct FalakHohmannTransfer {
+    # The burns onto the ellipse and off it.
+    delta_v1: f64;
+    delta_v2: f64;
+    total_delta_v: f64;
+    time_of_flight: f64;
+    # The semi-major axis of the ellipse.
+    transfer_sma: f64;
+}
+
+# The fields of a Hohmann transfer in its JSON.
+const _FALAK_HOHMANN_SHAPE = "1delta_v1\01delta_v2\01total_delta_v\01time_of_flight\01transfer_sma\0";
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_hohmann_transfer_eq(a: *FalakHohmannTransfer, b: *FalakHohmannTransfer): i64 {
+    return _falak_same_f64s(a, b, 5);
+}
+
+# Appends the transfer as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_hohmann_transfer_to_json(t: *FalakHohmannTransfer, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, t, _FALAK_HOHMANN_SHAPE);
+}
+
+# Reads the `n` bytes at `p` as the JSON of a transfer into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_hohmann_transfer_from_json(out: *FalakHohmannTransfer, p, n, err: *FalakError): i64 {
+    return _falak_json_read_record(out, _FALAK_HOHMANN_SHAPE, p, n, err);
+}
+
+# Hohmann's transfer from the circle of radius r1 to that of r2, the cheapest with two burns in one plane. No
+# bi-elliptic one is cheaper while the larger radius is under 11.94 times the smaller.
+fn falak_hohmann(out: *FalakHohmannTransfer, r1: f64, r2: f64, mu: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::transfer::hohmann");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var code = _falak_require_positive(r1, "hohmann: r1", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(r2, "hohmann: r2", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "hohmann: mu", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var sma: f64 = (r1 + r2) / 2.0;
+    var dv1: f64 = f64_abs(_falak_apsis_gain(f64_sqrt(mu / r1), r1, r2));
+    var dv2: f64 = f64_abs(_falak_apsis_gain(f64_sqrt(mu / r2), r2, r1));
+    out.delta_v1 = dv1;
+    out.delta_v2 = dv2;
+    out.total_delta_v = dv1 + dv2;
+    out.time_of_flight = _falak_half_period(sma, mu);
+    out.transfer_sma = sma;
+    return FALAK_ERR_NONE;
+}
+
+# ── the bi-elliptic transfer ────────────────────────────────────────────────────────────────────────────────────────
+
+# Three burns, with two half ellipses that meet at an apoapsis beyond both circles.
+struct FalakBiEllipticTransfer {
+    delta_v1: f64;
+    # At the intermediate radius.
+    delta_v2: f64;
+    delta_v3: f64;
+    total_delta_v: f64;
+    time_of_flight: f64;
+    intermediate_radius: f64;
+}
+
+# The fields of a bi-elliptic transfer in its JSON.
+const _FALAK_BI_ELLIPTIC_SHAPE = "1delta_v1\01delta_v2\01delta_v3\01total_delta_v\01time_of_flight\0"
+    + "1intermediate_radius\0";
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_bi_elliptic_transfer_eq(a: *FalakBiEllipticTransfer, b: *FalakBiEllipticTransfer): i64 {
+    return _falak_same_f64s(a, b, 6);
+}
+
+# Appends the transfer as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_bi_elliptic_transfer_to_json(t: *FalakBiEllipticTransfer, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, t, _FALAK_BI_ELLIPTIC_SHAPE);
+}
+
+# Reads the `n` bytes at `p` as the JSON of a transfer into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_bi_elliptic_transfer_from_json(out: *FalakBiEllipticTransfer, p, n, err: *FalakError): i64 {
+    return _falak_json_read_record(out, _FALAK_BI_ELLIPTIC_SHAPE, p, n, err);
+}
+
+# The bi-elliptic transfer from the circle of radius r1 to that of r2 through `r_intermediate`, which is larger than
+# both. With R the larger radius over the smaller, Hohmann's is cheaper for R under 11.94 and this one over 15.58;
+# between the two this one is, if the intermediate radius is large enough. It always takes longer.
+fn falak_bi_elliptic(out: *FalakBiEllipticTransfer, r1: f64, r2: f64, r_intermediate: f64, mu: f64,
+  err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::transfer::bi_elliptic");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var code = _falak_require_positive(r1, "bi_elliptic: r1", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(r2, "bi_elliptic: r2", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(r_intermediate, "bi_elliptic: r_intermediate", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "bi_elliptic: mu", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var r_max: f64 = _falak_max(r1, r2);
+    var rb: f64 = r_intermediate;
+    if (rb <= r_max) {
+        var range = "intermediate radius ({}) must be greater than max(r1, r2) = {}";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, range, rb, r_max);
+    }
+    var a1: f64 = (r1 + rb) / 2.0;
+    var a2: f64 = (r2 + rb) / 2.0;
+    var dv1: f64 = f64_abs(_falak_apsis_gain(f64_sqrt(mu / r1), r1, rb));
+    # At rb, over the circular speed there: the two ellipses' speeds, whose squares differ by `gap`.
+    var first: f64 = _falak_apsis_ratio(rb, r1);
+    var second: f64 = _falak_apsis_ratio(rb, r2);
+    var both: f64 = first + second;
+    var gap: f64 = f64_abs((r2 - r1) / (r1 + rb)) * (2.0 * rb / (r2 + rb));
+    var dv2: f64 = 0.0;                                             # lit: both are 0 for radii past f64's range apart
+    if (both > 0.0) { dv2 = f64_sqrt(mu / rb) * gap / both; }       # lit: ADR 007 row A22
+    var dv3: f64 = f64_abs(_falak_apsis_gain(f64_sqrt(mu / r2), r2, rb));
+    out.delta_v1 = dv1;
+    out.delta_v2 = dv2;
+    out.delta_v3 = dv3;
+    out.total_delta_v = dv1 + dv2 + dv3;
+    var tof1: f64 = _falak_half_period(a1, mu);
+    var tof2: f64 = _falak_half_period(a2, mu);
+    out.time_of_flight = tof1 + tof2;
+    out.intermediate_radius = rb;
+    return FALAK_ERR_NONE;
+}
+
+# ── a turn of the plane ─────────────────────────────────────────────────────────────────────────────────────────────
+
+# One burn that turns the plane of an orbit and leaves its speed.
+struct FalakPlaneChange {
+    delta_v: f64;
+    # The turn.
+    delta_inclination: f64;
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_plane_change_eq(a: *FalakPlaneChange, b: *FalakPlaneChange): i64 {
+    return _falak_same_f64s(a, b, 2);
+}
+
+# Appends the change as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_plane_change_to_json(change: *FalakPlaneChange, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, change, "1delta_v\01delta_inclination\0");
+}
+
+# Reads the `n` bytes at `p` as the JSON of a change into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_plane_change_from_json(out: *FalakPlaneChange, p, n, err: *FalakError): i64 {
+    return _falak_json_read_record(out, "1delta_v\01delta_inclination\0", p, n, err);
+}
+
+# The burn that turns the plane at this speed (m/s), which is positive: 2v sin(Δi/2). It costs least where the orbit is
+# slowest.
+fn falak_plane_change(out: *FalakPlaneChange, velocity: f64, delta_inclination: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::transfer::plane_change");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var code = _falak_require_positive(velocity, "plane_change: velocity", err);
+    if (code == FALAK_ERR_NONE) {
+        code = _falak_require_turn(delta_inclination, "plane_change: delta_inclination", err);
+    }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var s: f64 = _falak_sin(delta_inclination / 2.0);
+    out.delta_v = 2.0 * velocity * s;
+    out.delta_inclination = delta_inclination;
+    return FALAK_ERR_NONE;
+}
+
+# ── a change of phase ───────────────────────────────────────────────────────────────────────────────────────────────
+
+# Puts two f64s at `out` for a chaser that gains `phase_angle` on a target in the same circular orbit in `n_orbits`
+# turns of an ellipse: the Δv of the burn onto it, which is that of the burn back too, and the ellipse's period, T·(n −
+# φ/2π)/n. The angle is positive for a target ahead. It is under 2πn(1 − 2^(−3/2)), about 233° a turn, where the ellipse
+# would reach the centre; whether its other apsis, at 2a − radius, clears the surface is the caller's to check.
+fn falak_phasing(out, radius: f64, mu: f64, phase_angle: f64, n_orbits, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::transfer::phasing");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var code = _falak_require_positive(radius, "phasing: radius", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "phasing: mu", err); }
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite(phase_angle, "phasing: phase_angle", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (n_orbits < 1) { return _falak_fail(err, bad, "n_orbits must be at least 1", 0, 0); }
+    if (n_orbits > _FALAK_U32_MAX) { return _falak_fail(err, bad, "n_orbits must fit a u32, got {i}", n_orbits, 0); }
+    var t_orig: f64 = 0.0;                                          # lit: until the period is at it
+    code = falak_orbital_period(&t_orig, radius, mu, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var n: f64 = f64_from(n_orbits);
+    var fraction: f64 = phase_angle / _FALAK_TAU;
+    var t_phase: f64 = t_orig * (n - fraction) / n;
+    if (!(t_phase > 0.0)) {
+        var period = "phase_angle {} rad with n_orbits = {i} gives a non-positive phasing period; "
+            + "require phase_angle < 2π·n·(1 − 2^(−3/2))";
+        return _falak_fail(err, bad, period, phase_angle, n_orbits);
+    }
+    var mean: f64 = t_phase / _FALAK_TAU;
+    var a_phase: f64 = _falak_cbrt(mu * (mean * mean));
+    var other_apsis: f64 = 2.0 * a_phase - radius;
+    if (!(other_apsis > 0.0)) {
+        var ellipse = "phase_angle {} rad with n_orbits = {i} needs a phasing orbit with semi-major axis {} m "
+            + "≤ radius/2 (no real ellipse); require phase_angle < 2π·n·(1 − 2^(−3/2))";
+        return _falak_fail4(err, bad, ellipse, phase_angle, n_orbits, a_phase, 0);
+    }
+    # a/r = c² with c³ = 1 − u, and v² = v_c²(2 − r/a) = v_c²(1 + x): x without a difference of nearly equal numbers.
+    var u: f64 = fraction / n;
+    var c: f64 = _falak_cbrt(1.0 - u);                              # lit: ADR 007 row A22
+    var x: f64 = -u * (1.0 + c) / (c * c * (1.0 + c + c * c));      # lit: ADR 007 row A22
+    var delta_v: f64 = f64_abs(f64_sqrt(mu / radius) * x / (1.0 + f64_sqrt(1.0 + x)));   # lit: ADR 007 row A22
+    store64(out, load64(&delta_v));
+    store64(out + 8, load64(&t_phase));
+    return FALAK_ERR_NONE;
+}
+
+# ── a change of radius and plane together ───────────────────────────────────────────────────────────────────────────
+
+# A Hohmann transfer whose burns turn the plane too. The first burn is the one at r1, whichever radius is larger.
+struct FalakCombinedManeuver {
+    # Both burns.
+    delta_v: f64;
+    # What it would cost with the turn as a burn of its own at the apoapsis.
+    separate_delta_v: f64;
+    # How much less than that this is: 0 or more.
+    savings: f64;
+    # The circular speeds at r1 and r2.
+    v_initial: f64;
+    v_final: f64;
+    # The two burns, and how much of the turn each has. In the JSON of 1.0.x these four are not there, and are read as
+    # 0.
+    delta_v1: f64;
+    delta_v2: f64;
+    inclination_change_1: f64;
+    inclination_change_2: f64;
+}
+
+# The fields of a combined maneuver in its JSON.
+const _FALAK_COMBINED_SHAPE = "1delta_v\01separate_delta_v\01savings\01v_initial\01v_final\0ddelta_v1\0ddelta_v2\0"
+    + "dinclination_change_1\0dinclination_change_2\0";
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_combined_maneuver_eq(a: *FalakCombinedManeuver, b: *FalakCombinedManeuver): i64 {
+    return _falak_same_f64s(a, b, 9);
+}
+
+# Appends the maneuver as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_combined_maneuver_to_json(m: *FalakCombinedManeuver, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, m, _FALAK_COMBINED_SHAPE);
+}
+
+# Reads the `n` bytes at `p` as the JSON of a maneuver into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_combined_maneuver_from_json(out: *FalakCombinedManeuver, p, n, err: *FalakError): i64 {
+    return _falak_json_read_record(out, _FALAK_COMBINED_SHAPE, p, n, err);
+}
+
+# One end of a transfer between circles: the circular speed there, the transfer ellipse's, and the second less the
+# first.
+struct FalakTransferEnd { circular: f64; transfer: f64; gain: f64; }
+
+# Both ends: `near` at the smaller radius, the ellipse's periapsis, and `far` at the larger. `outward` is 1 when the
+# transfer starts at the near one. A split of the turn is told by the near burn's part, which is the small one; 1.1.0
+# tells it by the first burn's, and for a transfer inwards has the small part only as a difference.
+struct FalakTransferEnds { near: FalakTransferEnd; far: FalakTransferEnd; outward; }
+
+# Makes `end` the one at radius r of the transfer whose other end is at `other`.
+fn _falak_transfer_end(end: *FalakTransferEnd, r: f64, other: f64, mu: f64): i64 {
+    var v: f64 = f64_sqrt(mu / r);
+    var ratio: f64 = _falak_apsis_ratio(r, other);
+    end.circular = v;
+    end.transfer = v * ratio;
+    end.gain = _falak_apsis_gain(v, r, other);
+    return 0;
+}
+
+# Makes `s` the ends of the transfer from r1 to r2.
+fn _falak_transfer_ends(s: *FalakTransferEnds, r1: f64, r2: f64, mu: f64): i64 {
+    var at = s;
+    s.outward = r2 >= r1;
+    var near: f64 = r1;
+    var far: f64 = r2;
+    if (s.outward == 0) {
+        near = r2;
+        far = r1;
+    }
+    _falak_transfer_end(at + offsetof(FalakTransferEnds, near), near, far, mu);
+    return _falak_transfer_end(at + offsetof(FalakTransferEnds, far), far, near, mu);
+}
+
+# |v_b − v_a| of two velocities `angle` apart, from the difference of their speeds and the product: √(dv² + 4ab
+# sin²(angle/2)).
+#must_use
+fn _falak_rotation_delta_v(dv: f64, ab: f64, angle: f64): f64 {
+    var s: f64 = _falak_sin(0.5 * angle);
+    return f64_sqrt(dv * dv + 4.0 * ab * s * s);
+}
+
+# That f with its first and second derivatives by the angle: ab sin(angle)/f and (ab cos(angle) − f′²)/f. Where f is 0
+# they are those of 2√(ab) sin(angle/2).
+#must_use
+fn _falak_rotation_delta_v_derivs(dv: f64, ab: f64, angle: f64): (f64, f64, f64) {
+    var f: f64 = _falak_rotation_delta_v(dv, ab, angle);
+    if (f <= 0.0) {
+        var v: f64 = f64_sqrt(ab);
+        return (0.0, v, 0.0);
+    }
+    var s, c = _falak_sin_cos(angle);
+    var df: f64 = ab * s / f;
+    var ddf: f64 = (ab * c - df * df) / f;
+    return (f, df, ddf);
+}
+
+# The burn at the near end that also turns the plane by `angle`.
+#must_use
+fn _falak_near_burn(s: *FalakTransferEnds, angle: f64): f64 {
+    return _falak_rotation_delta_v(s.near.gain, s.near.circular * s.near.transfer, angle);
+}
+
+# The burn at the far end that also turns the plane by `angle`.
+#must_use
+fn _falak_far_burn(s: *FalakTransferEnds, angle: f64): f64 {
+    return _falak_rotation_delta_v(s.far.gain, s.far.circular * s.far.transfer, angle);
+}
+
+# What a maneuver with `near_angle` of the turn at the near end saves against a Hohmann transfer and a turn on its own
+# at the apoapsis, found without subtracting the two totals, which can agree to the last digit (ADR 007 row A22). With
+# the whole turn at the far end it is 4tA·s(1 − s) over their sum, for s = sin(Δi/2), t the ellipse's speed there and A
+# the circular one less t.
+#must_use
+fn _falak_split_saving(s: *FalakTransferEnds, di: f64, near_angle: f64): f64 {
+    var sine, cosine = _falak_sin_cos(di / 2.0);
+    var t: f64 = s.far.transfer;
+    var gain: f64 = f64_abs(s.far.gain);
+    var whole: f64 = _falak_far_burn(s, di);
+    var total: f64 = gain + 2.0 * t * sine + whole;
+    var saved: f64 = 0.0;
+    if (total > 0.0) { saved = 4.0 * t * gain * sine * (cosine * cosine / (1.0 + sine)) / total; }
+    if (!(near_angle > 0.0)) { return saved; }
+    # ... and what moving near_angle from there to the near burn saves.
+    var half: f64 = _falak_sin(0.5 * near_angle);
+    var turned: f64 = _falak_sin(di - 0.5 * near_angle);
+    var left: f64 = _falak_far_burn(s, di - near_angle);
+    var moved: f64 = s.far.circular * t * turned / (whole + left);
+    var near_burn: f64 = _falak_near_burn(s, near_angle);
+    var spent: f64 = s.near.circular * s.near.transfer * half / (near_burn + f64_abs(s.near.gain));
+    return saved + 4.0 * half * (moved - spent);
+}
+
+# Puts at `out` the maneuver that has `near_angle` of the turn `di` at the near end.
+fn _falak_split_budget(out: *FalakCombinedManeuver, s: *FalakTransferEnds, di: f64, near_angle: f64): i64 {
+    var far_angle: f64 = di - near_angle;
+    var near_dv: f64 = _falak_near_burn(s, near_angle);
+    var far_dv: f64 = _falak_far_burn(s, far_angle);
+    var sine: f64 = _falak_sin(di / 2.0);
+    var apart: f64 = f64_abs(s.near.gain) + f64_abs(s.far.gain) + 2.0 * s.far.transfer * sine;
+    out.delta_v = near_dv + far_dv;
+    out.separate_delta_v = apart;
+    out.savings = _falak_max(_falak_split_saving(s, di, near_angle), 0.0);
+    if (s.outward == 1) {
+        out.v_initial = s.near.circular;
+        out.v_final = s.far.circular;
+        out.delta_v1 = near_dv;
+        out.delta_v2 = far_dv;
+        out.inclination_change_1 = near_angle;
+        out.inclination_change_2 = far_angle;
+    } else {
+        out.v_initial = s.far.circular;
+        out.v_final = s.near.circular;
+        out.delta_v1 = far_dv;
+        out.delta_v2 = near_dv;
+        out.inclination_change_1 = far_angle;
+        out.inclination_change_2 = near_angle;
+    }
+    return FALAK_ERR_NONE;
+}
+
+# The first and second derivatives of the two burns' sum by the near one's part of the turn.
+#must_use
+fn _falak_split_slope(s: *FalakTransferEnds, di: f64, near_angle: f64): (f64, f64) {
+    var f1, d1, dd1 = _falak_rotation_delta_v_derivs(s.near.gain, s.near.circular * s.near.transfer, near_angle);
+    var f2, d2, dd2 = _falak_rotation_delta_v_derivs(s.far.gain, s.far.circular * s.far.transfer, di - near_angle);
+    var slope: f64 = d1 - d2;
+    var bend: f64 = dd1 + dd2;
+    return (slope, bend);
+}
+
+# The smaller of two speeds over the larger.
+#must_use
+fn _falak_speed_ratio(a: f64, b: f64): f64 {
+    var small: f64 = _falak_min(a, b);
+    var large: f64 = _falak_max(a, b);
+    return small / large;
+}
+
+# 1 when the burns' sum is convex in the split, and so has one minimum: each burn is, in its angle, as long as the
+# angle's cosine is at least the ratio of its two speeds.
+#must_use
+fn _falak_split_is_convex(s: *FalakTransferEnds, di: f64): i64 {
+    var near: f64 = _falak_speed_ratio(s.near.circular, s.near.transfer);
+    var far: f64 = _falak_speed_ratio(s.far.transfer, s.far.circular);
+    var limit: f64 = _falak_max(near, far);
+    var cosine: f64 = _falak_cos(di);
+    return cosine >= limit;
+}
+
+# The near burn's part of the turn `di` with which the two burns cost least: 0 unless another saves more. Minima lie
+# where the slope goes from negative to positive, and each cell of the turn where it does is searched: one, or 32 when
+# the sum is not convex.
+#must_use
+fn _falak_optimal_split(s: *FalakTransferEnds, di: f64): f64 {
+    var best: f64 = 0.0;
+    var most: f64 = _falak_split_saving(s, di, 0.0);
+    var other: f64 = _falak_split_saving(s, di, di);
+    if (other > most) {
+        best = di;
+        most = other;
+    }
+    if (di <= 0.0) { return best; }
+    var cells = _FALAK_SPLIT_GRID_CELLS;
+    if (_falak_split_is_convex(s, di) == 1) { cells = 1; }
+    var width: f64 = di / f64_from(cells);
+    var lo: f64 = 0.0;
+    var slope_lo, bend_lo = _falak_split_slope(s, di, lo);
+    var k = 1;
+    while (k <= cells) {
+        var hi: f64 = di;
+        if (k < cells) { hi = width * f64_from(k); }
+        var slope_hi, bend_hi = _falak_split_slope(s, di, hi);
+        if (slope_lo < 0.0 && slope_hi >= 0.0) {
+            var angle: f64 = _falak_refine_split(s, di, lo, hi);
+            var saved: f64 = _falak_split_saving(s, di, angle);
+            if (saved > most) {
+                best = angle;
+                most = saved;
+            }
+        }
+        lo = hi;
+        slope_lo = slope_hi;
+        k = k + 1;
+    }
+    return best;
+}
+
+# Where the slope crosses 0 between `lo` and `hi`, by Newton's method held to the bracket, to four last places of the
+# angle found. 1.1.0 stops at four last places of the whole turn, which can be far larger.
+#must_use
+fn _falak_refine_split(s: *FalakTransferEnds, di: f64, lo: f64, hi: f64): f64 {
+    var alpha: f64 = 0.5 * (lo + hi);
+    var dx_old: f64 = hi - lo;
+    var dx: f64 = dx_old;
+    var g, h = _falak_split_slope(s, di, alpha);
+    var k = 0;
+    while (k < _FALAK_SPLIT_MAX_ITER) {
+        if (g < 0.0) {
+            lo = alpha;
+        } elif (g > 0.0) {
+            hi = alpha;
+        } else {
+            return alpha;
+        }
+        var tol: f64 = 4.0 * F64_EPSILON * alpha;
+        var step: f64 = g / h;
+        if ((h > 0.0 && f64_abs(step) <= tol) || hi - lo <= tol) { return alpha; }
+        var newton: f64 = alpha - step;
+        var inside = newton > lo && newton < hi;
+        var ok = h > 0.0 && _falak_is_finite(step) == 1 && inside == 1 && f64_abs(2.0 * step) <= f64_abs(dx_old);
+        dx_old = dx;
+        if (ok == 1) {
+            dx = step;
+            alpha = newton;
+        } else {
+            dx = 0.5 * (hi - lo);
+            alpha = lo + dx;
+        }
+        g, h = _falak_split_slope(s, di, alpha);
+        k = k + 1;
+    }
+    return alpha;
+}
+
+# FALAK_ERR_NONE when the four arguments of a combined maneuver are in range, or the code of what the first bad one is.
+# Each name starts with the function's, which is the only difference between the two that call this.
+fn _falak_require_combined(r1: f64, r2: f64, di: f64, mu: f64, names, err: *FalakError): i64 {
+    var code = _falak_require_positive(r1, load64(names), err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(r2, load64(names + 8), err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, load64(names + 16), err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_turn(di, load64(names + 24), err); }
+    return code;
+}
+
+# The transfer between the circles of radii r1 and r2 that also turns the plane by `delta_inclination`, all of it in the
+# burn at the larger radius, where the ellipse is slowest.
+fn falak_combined_maneuver(out: *FalakCombinedManeuver, r1: f64, r2: f64, delta_inclination: f64, mu: f64,
+  err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::transfer::combined_maneuver");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var names: i64[4];
+    names[0] = "combined_maneuver: r1";
+    names[1] = "combined_maneuver: r2";
+    names[2] = "combined_maneuver: mu";
+    names[3] = "combined_maneuver: delta_inclination";
+    var code = _falak_require_combined(r1, r2, delta_inclination, mu, &names, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var s: FalakTransferEnds;
+    _falak_transfer_ends(&s, r1, r2, mu);
+    return _falak_split_budget(out, &s, delta_inclination, 0.0);
+}
+
+# The same transfer with the turn split between the burns so that they cost least. A burn that changes the speed can
+# turn the plane a little for almost nothing, so some of the turn goes to the smaller radius unless the radii are equal:
+# from 6671 km to GEO with 28.5°, 2.2° does, and saves 25 m/s.
+fn falak_combined_maneuver_optimal(out: *FalakCombinedManeuver, r1: f64, r2: f64, delta_inclination: f64, mu: f64,
+  err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::transfer::combined_maneuver_optimal");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var names: i64[4];
+    names[0] = "combined_maneuver_optimal: r1";
+    names[1] = "combined_maneuver_optimal: r2";
+    names[2] = "combined_maneuver_optimal: mu";
+    names[3] = "combined_maneuver_optimal: delta_inclination";
+    var code = _falak_require_combined(r1, r2, delta_inclination, mu, &names, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var s: FalakTransferEnds;
+    _falak_transfer_ends(&s, r1, r2, mu);
+    return _falak_split_budget(out, &s, delta_inclination, _falak_optimal_split(&s, delta_inclination));
+}
+
 # --- bridge.cyr ---
 
 # bridge.cyr — 1.1.0's conversions between falak's quantities and those of the other AGNOS science libraries. They take
