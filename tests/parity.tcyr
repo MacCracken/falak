@@ -105,8 +105,8 @@ fn _par_text(fp, n): i64 {
     var x: f64 = load64(&_par_in_val);
     var out = alloc(400);
     if (_par_eq(fp, n, "{}") == 1) { return 1 + _par_got_bytes(115, out, _falak_display(x, out)); }
-    if (_par_eq(fp, n, "{:.4}") == 1) { return 1 + _par_got_bytes(115, out, _falak_fixed(x, 4, out)); }
-    if (_par_eq(fp, n, "{:.3e}") == 1) { return 1 + _par_got_bytes(115, out, _falak_lower_exp(x, 3, out)); }
+    if (_par_eq(fp, n, "{:.4}") == 1) { return 1 + _par_got_bytes(115, out, fmt_float_fixed_buf(load64(&x), out, 4)); }
+    if (_par_eq(fp, n, "{:.3e}") == 1) { return 1 + _par_got_bytes(115, out, fmt_float_exp_buf(load64(&x), out, 3)); }
     return 0;
 }
 

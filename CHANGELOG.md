@@ -32,13 +32,13 @@ The port to Cyrius, which ships as 2.0.0 ([port plan](docs/development/falak-por
   - **cr3bp** — the five Lagrange points, the Jacobi constant, the pseudo-potential and the equations of motion.
   - **bridge** — 1.1.0's thirteen conversions for the other AGNOS science libraries, with the IAU's and CODATA's constants (A8, A9).
 - **crmath_ext** — correctly rounded `sinh`, `cosh`, `asinh` and `atanh`, which ganita does not have yet ([ADR 009](docs/adr/009-correct-rounding-and-rust-float-semantics.md)).
-- **numtext** — Rust's text of an f64 in 1.1.0's messages: `{}`, `{:.N}` and `{:.Ne}`.
+- **numtext** — Rust's `{}` text of an f64 in 1.1.0's messages. The stdlib's new `float_text` has the other two forms they use, `{:.N}` and `{:.Ne}`.
 - ADRs 006–011: the port and its decisions, the divergence register, the two accuracy gates, correct rounding, JSON compatibility, and the perturbation callback's shape.
 - `docs/benchmarks-rust-v-cyrius.md`, holding 1.1.0's recorded 42 benchmarks as the Rust column. Five of them are calls the compiler folded away, and are marked so.
 
 ### Changed
 
-- The toolchain pin is **cyrius 6.7.22** (6.7.21 through M0), with the stdlib in `lib/` vendored again.
+- The toolchain pin is **cyrius 6.7.23** (6.7.21 through M0, 6.7.22 to M4 part 1), with the stdlib in `lib/` vendored again. Every result keeps its bits, and the benches take 6 to 44 % less time ([docs/benchmarks-rust-v-cyrius.md](docs/benchmarks-rust-v-cyrius.md)). The stdlib leaf `float_text` joins, and falak's own two float printers are gone.
 - The Rust 1.1.0 crate moved to `rust-old/`, unchanged. It is the port's functional spec, read as text and never built.
 - ADRs 001–005 moved from `docs/architecture/adr/` to `docs/adr/`.
 - `CLAUDE.md`, `CONTRIBUTING.md`, the README, the roadmap and the architecture overview describe the port. The overview no longer lists `warn!` and `error!` events, which 1.1.0 does not have.

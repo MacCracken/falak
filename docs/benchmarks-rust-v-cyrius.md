@@ -8,52 +8,53 @@ plan §9). Speed is measured, never gated; a claim of a speedup carries its numb
 "folded" and a twin has nothing to be compared with.
 
 **Method for the twins**: the least of five runs on one pinned core, less a floor (the same loop with no call). A run counts only if
-other processes used under 3 % of the host while it ran. M2's nine, M3's nine and M4's first three were taken on 2026-12-19 at cyrius 6.7.22; their minima spread by
-0.4 to 5 % from run to run, and the shortest, `stellar_mass_to_mu`, by 10 %. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
+other processes used under 3 % of the host while it ran. All 21 were taken on 2026-12-19 at cyrius 6.7.23; their minima
+spread by 1 to 6 % from run to run. 6.7.23 keeps the values of a float expression in registers, which took 21 to 38 % off most of them and 6 to 44 %
+off the rest. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
 
 Figures are ns per call. "—" is a twin not yet landed.
 
 | Bench | Rust 1.1.0 | Cyrius |
 |---|---:|---:|
-| `OrbitalElements::new` | 5.7 | 62 (10.9×) |
-| `solve_kepler_elliptic(e=0.5)` | 87.2 | 819 (9.4×) |
-| `solve_kepler_elliptic(e=0.99)` | 115 | 1,168 (10.2×) |
-| `solve_kepler_hyperbolic(e=1.5)` | 122 | 1,499 (12.3×) |
-| `mean_to_true_anomaly(e=0.3)` | 106 | 1,103 (10.4×) |
-| `elements_to_state` | 48.2 | 683 (14.2×) |
-| `state_to_elements` | 53.5 | 714 (13.3×) |
+| `OrbitalElements::new` | 5.7 | 57 (10.1×) |
+| `solve_kepler_elliptic(e=0.5)` | 87.2 | 590 (6.8×) |
+| `solve_kepler_elliptic(e=0.99)` | 115 | 819 (7.1×) |
+| `solve_kepler_hyperbolic(e=1.5)` | 122 | 1,149 (9.4×) |
+| `mean_to_true_anomaly(e=0.3)` | 106 | 806 (7.6×) |
+| `elements_to_state` | 48.2 | 497 (10.3×) |
+| `state_to_elements` | 53.5 | 531 (9.9×) |
 | `hohmann(LEO→GEO)` | 10.9 | — |
 | `bi_elliptic` | 16.2 | — |
 | `plane_change` | 9.0 | — |
 | `lambert(90°)` | 96.8 | — |
-| `perifocal_to_eci` | folded | 400 |
-| `ecef_to_geodetic` | 159 | 1,589 (10.0×) |
-| `calendar_to_jd` | 8.6 | 26 (3.0×) |
-| `gmst` | folded | 30 |
+| `perifocal_to_eci` | folded | 275 |
+| `ecef_to_geodetic` | 159 | 1,148 (7.2×) |
+| `calendar_to_jd` | 8.6 | 18 (2.0×) |
+| `gmst` | folded | 18 |
 | `propagate::kepler(1_period)` | 56.2 | — |
 | `propagate::cowell(100s;dt=10)` | 436 | — |
-| `j2_acceleration` | folded | 28 |
+| `j2_acceleration` | folded | 16 |
 | `propellant_mass_fraction` | 7.4 | — |
 | `escape_delta_v` | 8.0 | — |
 | `nbody_leapfrog_step(2)` | 53.1 | — |
 | `nbody_rk4_step(2)` | 149 | — |
 | `stellar_mass_to_mu` | folded | 2 |
-| `orbital_to_gravity_force` | folded | 8 |
-| `solve_kepler_elliptic(e=0.999;M=0.03)` | 147 | 1,463 (10.0×) |
-| `solve_kepler_hyperbolic(e=2;M=100)` | 106 | 1,305 (12.3×) |
+| `orbital_to_gravity_force` | folded | 6 |
+| `solve_kepler_elliptic(e=0.999;M=0.03)` | 147 | 1,081 (7.4×) |
+| `solve_kepler_hyperbolic(e=2;M=100)` | 106 | 1,032 (9.7×) |
 | `lambert(300d;heliocentric)` | 400 | — |
-| `precess_j2000_to_date` | 30.8 | 444 (14.4×) |
-| `nutation` | 147 | 1,422 (9.7×) |
-| `rise_transit_set` | 61.7 | 604 (9.8×) |
+| `precess_j2000_to_date` | 30.8 | 306 (9.9×) |
+| `nutation` | 147 | 991 (6.7×) |
+| `rise_transit_set` | 61.7 | 468 (7.6×) |
 | `osculating_to_mean` | 198 | — |
 | `propagate::encke(600s;dt=10;J2)` | 26,045 | — |
 | `barnes_hut(200;theta=0.5)` | 186,700 | — |
-| `nutation_iau1980(106_terms)` | 1,457 | 14,667 (10.1×) |
+| `nutation_iau1980(106_terms)` | 1,457 | 10,125 (6.9×) |
 | `osculating_to_mean_brouwer` | 226 | — |
 | `mean_to_osculating` | 413 | — |
 | `propagate::encke_rectified(1d;dt=60;J2;1e-3)` | 402,990 | — |
 | `lambert_multi_rev(N=1;100deg)` | 1,123 | — |
 | `combined_maneuver_optimal(LEO->GEO;28.5deg)` | 383 | — |
-| `planetary_position(Mars)` | 157 | 1,602 (10.2×) |
+| `planetary_position(Mars)` | 157 | 1,170 (7.5×) |
 | `nbody_step_adaptive_with(2;extrapolated)` | 548 | — |
 | `barnes_hut_with(200;theta=0.5;Barnes)` | 209,910 | — |

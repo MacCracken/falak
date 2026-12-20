@@ -103,14 +103,14 @@ fn _falak_buf_display(b: *FalakBuf, x: f64): i64 {
 #must_use
 fn _falak_buf_fixed(b: *FalakBuf, x: f64, places): i64 {
     var text[_FALAK_F64_TEXT];
-    return _falak_buf_append(b, &text, _falak_fixed(x, places, &text), 1);
+    return _falak_buf_append(b, &text, fmt_float_fixed_buf(load64(&x), &text, places), 1);
 }
 
 # Appends x as Rust's `{:.Ne}` writes an f64, N being `places`.
 #must_use
 fn _falak_buf_lower_exp(b: *FalakBuf, x: f64, places): i64 {
     var text[_FALAK_F64_TEXT];
-    return _falak_buf_append(b, &text, _falak_lower_exp(x, places, &text), 1);
+    return _falak_buf_append(b, &text, fmt_float_exp_buf(load64(&x), &text, places), 1);
 }
 
 # Appends the integer n, a minus sign before a negative one.

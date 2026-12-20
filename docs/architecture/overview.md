@@ -13,7 +13,7 @@ One bundle, `dist/falak.cyr`. The order is the dependency order in `cyrius.cyml`
 | `constants` | M1 | generated from the spec record: each constant from its cited source, and 1.1.0's thresholds and caps |
 | `crmath_data`, `crmath_ext`, `mathx` | M1 | falak's own `sinh`, `cosh`, `asinh` and `atanh` with their generated tables; the correctly rounded transcendentals and Rust's float rules ([ADR 009](../adr/009-correct-rounding-and-rust-float-semantics.md)) |
 | `vec3` | M1 | the vector and synodic-state records |
-| `numtext` | M1 | Rust's `{}`, `{:.N}` and `{:.Ne}` text of an f64 |
+| `numtext` | M1 | Rust's `{}` text of an f64. `{:.N}` and `{:.Ne}` are the stdlib's `float_text` |
 | `owned` | M1 | `FalakBuf`, an owned growable array, and `FalakRegion`, scratch memory given back at once |
 | `error` | M1 | `FALAK_ERR_*` and `FalakError`, with 1.1.0's text |
 | `logging` | M1 | `FALAK_LOG`, the spans and the event, under `-D FALAK_LOGGING` |

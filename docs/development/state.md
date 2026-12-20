@@ -27,12 +27,26 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M2 part 2: elements to state and back, and the milestone's close | done 2026-12-19 (a44be6b). **M2 is complete** |
 | M3 part 1: the reference frames, precession and nutation | done 2026-12-19 (b96670f) |
 | M3 part 2: dates, sidereal time, the planets and the Moon, rise and set, eclipses; the milestone's close | done 2026-12-19 (c26becc). **M3 is complete** |
-| M4 part 1: perturbations, the circular restricted three-body problem, 1.1.0's bridge conversions | done 2026-12-19, to be committed |
+| M4 part 1: perturbations, the circular restricted three-body problem, 1.1.0's bridge conversions | done 2026-12-19 (4d4c93a) |
+| The pin to cyrius 6.7.23 | done 2026-12-19, to be committed |
 | M4 part 2: maneuvers, and the milestone's close | next |
 | M5–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### The pin to cyrius 6.7.23, 2026-12-19
+
+- **cyrius 6.7.23 was released the same evening**, and the pin follows releases (D20). Four vendored files are new or changed that falak compiles:
+  `math`, `fmt`, `cpuid` and `float_text`. ganita, bayan and the rest are the same.
+- **Every result keeps its bits**, though float expressions are compiled another way now, in registers: all 44,343 golden rows, and
+  `cr_verify.py` in full, 7,450,473 arguments on each of the three targets, 0 problems.
+- **falak's two float printers are gone**, 220 lines: `lib/float_text.cyr` is the resolution of falak's and its siblings' own request (L3 of plan
+  §10). It gives Rust's text on P7's 23,875 values in 11 forms on each target. The fixed texts of `tests/numtext.tcyr` stay, since messages need them byte for byte.
+- **Upstream**: L1, ganita's correctly rounded `sinh`, `cosh`, `asinh` and `atanh`, is the one request still open.
+- **The gate**: all 56 steps pass in 295 s, none skipped; 100 % of the 128 public functions run.
+- **Every bench is faster**, most by 21 to 38 %: the 21 twins now take 6.7 to 10.3 times Rust's time, and 2.0 for `calendar_to_jd`
+  ([benchmarks](../benchmarks-rust-v-cyrius.md)). P1 and P6 were timed again too, and change no decision ([`port-parity.md`](port-parity.md)).
 
 ### M4 part 1, 2026-12-19
 
@@ -272,13 +286,12 @@ before any module is written** (plan §5).
 ## Filed upstream
 
 - **ganita**: `2026-12-18-correctly-rounded-sinh-cosh-asinh-atanh`, with its repro (plan §10, L1). Uncommitted in that repo.
-- **cyrius**: the exponent form `{:.Ne}` added to `2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision` (L3). **Resolved in 6.7.23**, which is
-  not released yet: its new `lib/float_text.cyr` has both forms with Rust's text, and takes the place of falak's two printers when the pin moves.
-  Uncommitted in that repo.
+- **cyrius**: the exponent form `{:.Ne}` added to `2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision` (L3). **Resolved in 6.7.23**, whose
+  `lib/float_text.cyr` took the place of falak's two printers.
 
 ## Toolchain
 
-- **Cyrius pin**: 6.7.22 (`cyrius.cyml` `[package].cyrius`), since 2026-12-19. It follows cyrius's releases until 2.0.0 (D20); 6.7.23 is next, once it is released
+- **Cyrius pin**: 6.7.23 (`cyrius.cyml` `[package].cyrius`), since 2026-12-19. It follows cyrius's releases until 2.0.0 (D20)
 - **Reference tooling** ([`scripts/oracle/`](../../scripts/oracle/README.md)): Python 3 and MPFR 4.2.2 through ctypes; gcc 16.2.1
   and ERFA 2.0.1 for the third references. No Rust.
 
@@ -297,7 +310,7 @@ rows. Two fuzz harnesses. The Rust test ledger stands at 188 of 403 (389 unit, 5
 
 ## Dependencies
 
-stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita, bayan, freelist, sakshi; for tests, assert and bench.
+stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita, bayan, float_text, freelist, sakshi; for tests, assert and bench.
 
 ## Consumers
 

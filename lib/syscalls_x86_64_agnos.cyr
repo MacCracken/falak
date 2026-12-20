@@ -33,8 +33,8 @@
 # Linux -errno).
 #
 # ⚠ #96 / #97 (agnos, assigned by operator ruling 2026-08-05). Both are MINTED. The highest number
-# here is #115 (fsync, agnos 1.57.18; #111 fd_kind came with 1.57.13). #116 (boot_kernel) is
-# agnos 1.57.20's: its peer waits on that tag, so a new number is agnos's to assign past it.
+# here is #116 (boot_kernel, agnos 1.57.20; #112 - #115 came with 1.57.18, #111 fd_kind with 1.57.13),
+# so a new number is agnos's to assign past it.
 #   #97 = chan_op — MINTED at cyrius 6.5.8. The kernel arm shipped in agnos 1.56.40
 #                   (`kernel/core/syscall.cyr`, `if (num == 97)`), with all five
 #                   ops CAPS/MINT/SEND/RECV/CLOSE dispatching and `CH_OP_SUPPORTED`
@@ -108,6 +108,8 @@ enum SysNrAgnos {
     #   no arguments — see PowerSrc and sys_power_source. CHANGELOG [6.7.22]
     SYS_FSYNC = 115;               # fsync(fd) → 0 / -1: ONE file made durable (agnos 1.57.18) — see
     #   sys_fsync; SYS_SYNC = 12 is the whole system. CHANGELOG [6.7.22]
+    SYS_BOOT_KERNEL = 116;         # boot_kernel(op, fd) → op 0: a state word (≥ 0) / op 1: 0 or -1..-8
+    #   (agnos 1.57.20) — see BootKernelOp and sys_boot_kernel. CHANGELOG [6.7.23]
     SYS_STATFS = 103;              # statfs(path, pathlen, buf) → 0 / -1; fills a FROZEN 32-byte record (1.56.56/.57)
     SYS_MOUNTLIST = 104;           # mountlist(buf, max) → record count / -1; 80-byte records (1.56.59)
     # ⛔ SYS_BLKSTATS = 105 WAS HERE AND IS WITHDRAWN (v6.5.45). agnos minted it in the
@@ -260,6 +262,34 @@ enum PowerSrc {
     PSRC_F_AC = 0x800;           # an AC adapter (ACPI0003) is declared
     PSRC_F_INFERRED = 0x1000;    # inferred from declarations, not evaluated (every state 1 in 1.57.18)
     PSRC_F_MALFORMED = 0x2000;   # a table failed a bound check (the state is then 0)
+}
+
+# boot_kernel#116 (SYS_BOOT_KERNEL above; agnos 1.57.20): its operations, the bits of the state word
+# and the refusals of an install — see sys_boot_kernel. There is no operation that confirms a kernel,
+# on purpose: the kernel confirms itself once the system has come up. CHANGELOG [6.7.23]
+enum BootKernelOp {
+    BKO_STATE = 0;       # → a word of BKS_* bits, never negative; the fd is ignored
+    BKO_INSTALL = 1;     # install the kernel in the open regular file `fd` → 0, or the NEGATIVE of a BKE_*
+}
+
+# ⚠ Test the bits, never the whole word: an ordinary boot under gnoboot 0.10.0 answers 16.
+enum BootKernelState {
+    BKS_TRIAL = 1;       # this kernel is on trial and not confirmed yet
+    BKS_FALLBACK = 2;    # the previous kernel is running: the default one was missing or damaged
+    BKS_CONFIRMED = 4;   # this kernel was on trial and was confirmed in this boot
+    BKS_INSTALLED = 8;   # a new kernel was installed in this boot
+    BKS_CAPABLE = 16;    # this gnoboot tries new kernels; when it is clear, an install is -BKE_LOADER
+}
+
+enum BootKernelErr {
+    BKE_ARG = 1;         # no such operation, or no open regular file; every op on a kernel before 1.57.20
+    BKE_IMAGE = 2;       # the file is not a kernel gnoboot would load
+    BKE_ESP = 3;         # no boot partition holds the running kernel (it was started from another disk)
+    BKE_TRIAL = 4;       # this boot is itself an unconfirmed trial
+    BKE_SPACE = 5;       # the boot partition has no room
+    BKE_IO = 6;          # a read, a write or the comparison failed
+    BKE_BUSY = 7;        # another install is running, or there is no memory
+    BKE_LOADER = 8;      # the gnoboot that started this boot does no trials (0.9.0 or older)
 }
 
 # ── Pointer band (agnos 1.56.42, `#98 ptrscan`) ─────────────────────
@@ -1468,6 +1498,15 @@ var PWR_REBOOT = 3;
 fn sys_reboot(magic1, magic2, cmd, arg): i64 {
     return syscall(SYS_REBOOT, magic1, magic2, cmd, arg);
 }
+
+# The boot partition's kernel (#116, agnos 1.57.20). `sys_boot_kernel(BKO_STATE, 0)` answers a word of
+# BKS_* bits; negative is a kernel before 1.57.20. `sys_boot_kernel(BKO_INSTALL, fd)` installs the
+# kernel in the open regular file `fd`, read from its start whatever the fd's position, which is kept.
+# It returns once the kernel is written, read back and compared: 0, or the negative of a BKE_*. The
+# next boot tries that kernel once; it becomes the default only if it comes up, else the boot after it
+# is the previous kernel again. A second install replaces the first. a3 and a4 are unused today and
+# passed as zeros: a shorter `syscall` leaves a stale a3. CHANGELOG [6.7.23]
+fn sys_boot_kernel(op, fd): i64 { return syscall(SYS_BOOT_KERNEL, op, fd, 0, 0); }
 
 # What the machine runs on: one word the kernel computed at boot (#114, agnos 1.57.18) — no argument,
 # no pointer, no lock, so polling it costs nothing. `w & 0xFF` is the state (PSRC_UNKNOWN /

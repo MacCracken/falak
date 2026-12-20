@@ -109,11 +109,11 @@ fn texts(x: f64): i64 {
     want(n > 0 && n <= _FALAK_F64_TEXT && load8(&room + _FALAK_F64_TEXT) == 7, "{} in its room", x);
     var places = (roll() >> 1) % 41;
     memset(&room, 7, ROOM);
-    n = _falak_fixed(x, places, &room);
-    want(n > 0 && n <= 351 && load8(&room + n) == 7, "{:.N} in its room", x);
+    n = fmt_float_fixed_buf(load64(&x), &room, places);
+    want(n > 0 && n <= 311 + places && load8(&room + n) == 7, "{:.N} in its room", x);
     memset(&room, 7, ROOM);
-    n = _falak_lower_exp(x, places, &room);
-    want(n > 0 && n <= 48 && load8(&room + n) == 7, "{:.Ne} in its room", x);
+    n = fmt_float_exp_buf(load64(&x), &room, places);
+    want(n > 0 && n <= 8 + places && load8(&room + n) == 7, "{:.Ne} in its room", x);
     return 0;
 }
 

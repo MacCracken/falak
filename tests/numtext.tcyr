@@ -1,14 +1,12 @@
-# Rust's `{:.N}` and `{:.Ne}` of an f64 (src/numtext.cyr), on fixed texts: ties, carries, signs, the range's ends.
-# The wide check is scripts/probes/p7_text.py. The expected texts are scripts/oracle/golden.py's, from exact rationals.
-
-include "src/numtext.cyr"
+# Rust's `{:.N}` and `{:.Ne}` of an f64, which falak's messages need byte for byte and lib/float_text.cyr writes, on
+# fixed texts: ties, carries, signs, the range's ends. The wide check is scripts/probes/p7_text.py. The expected texts
+# are scripts/oracle/golden.py's, from exact rationals.
 
 # One row: form 1 is `{:.N}`, form 2 is `{:.Ne}`, of the f64 with bits xw.
 fn row(form, xw, places, want: cstring): i64 {
-    var x: f64 = xw;
     var out[400];
     var n = 0;
-    if (form == 1) { n = _falak_fixed(x, places, &out); } else { n = _falak_lower_exp(x, places, &out); }
+    if (form == 1) { n = fmt_float_fixed_buf(xw, &out, places); } else { n = fmt_float_exp_buf(xw, &out, places); }
     var len = strlen(want);
     assert_eq(n, len, want);
     var i = 0;

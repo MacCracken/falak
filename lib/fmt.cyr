@@ -417,11 +417,56 @@ fn _fmt_float_big(bits, buf, decimals, neg): i64 {
     return pos + fmt_int_buf(ex, buf + pos);
 }
 
-# Format f64 to buffer as "integer.fraction" with given decimal places.
+# The fraction of val times `scale`, rounded half to even on val's exact value: an integer, 0 .. scale.
+# val is 0 <= val < 2^63 and `whole` its integer part; scale is 10^d, d <= 18. The fraction is m / 2^s
+# with m < 2^53, so m * scale is below 2^113 and 128 bits (hi:lo) hold it whole. Scaling in binary64
+# rounds once before the rounding that is asked for: 0.15 * 10 is 1.5 there. CHANGELOG [6.7.23]
+fn _fmt_frac_exact(val, whole, scale): i64 {
+    var be = (val >> 52) & 0x7FF;
+    var m = val & 0x000FFFFFFFFFFFFF;
+    var s = 1074;
+    if (be != 0) { m = m | 0x0010000000000000; s = 1075 - be; }
+    if (s <= 0) { return 0; }                   # a whole number
+    if (s >= 128) { return 0; }                 # below 2^113 / 2^128: far under a half
+    if (s < 53) { m = m & ((1 << s) - 1); }
+    var hi = mulh64(m, scale);
+    var lo = m * scale;
+    var q = 0;                                  # the product's bits from 2^s up,
+    var half = 0;                               # the bit below them,
+    var rest = 0;                               # and whether anything is below that
+    if (s > 64) {
+        var t = s - 64;
+        q = hi >> t;
+        half = (hi >> (t - 1)) & 1;
+        rest = (hi & ((1 << (t - 1)) - 1)) | lo;
+    } elif (s == 64) {
+        q = hi;
+        half = (lo >> 63) & 1;
+        rest = lo & 0x7FFFFFFFFFFFFFFF;
+    } else {
+        q = (hi << (64 - s)) | (lo >> s);
+        half = (lo >> (s - 1)) & 1;
+        rest = lo & ((1 << (s - 1)) - 1);
+    }
+    if (half == 0) { return q; }
+    if (rest != 0) { return q + 1; }
+    # A tie goes to the even last digit: q's, or with no decimals (scale 1, the only odd one) whole's.
+    return q + ((q | (whole & scale)) & 1);
+}
+
+# Format f64 to buffer as "integer.fraction" with given decimal places: val's exact value rounded
+# half to even, the digits of C's `%.*f` and Rust's `{:.N}`. The fraction was scaled in binary64
+# through 6.7.22, which printed 0.15 at 1 decimal as 0.2 and 0.45 as 0.4. CHANGELOG [6.7.23]
 # Returns number of bytes written. Touches at most max(43, decimals + 24) bytes at buf:
 # sign + 20 integer chars + '.' + the fraction field (at most 18 computed digits and the
 # NUL; past 18 decimals, '0' padding). |val| >= 1e20 prints in the shorter exponent form
 # `d.ddd…e+N` instead (see _fmt_float_big).
+#
+# The LAYOUT is not Rust's `{:.N}` (lib/float_text.cyr's fmt_float_fixed_buf). The four differences:
+#   - there is always a point and a digit after it: 2.5 at 0 decimals (or fewer) is `2.0`, not `2`;
+#   - |val| >= 1e20 is `1.0e+20`, not every integer digit;
+#   - digits past the 18th decimal are '0': 0.1 at 20 is `0.10000000000000000600`;
+#   - a NaN prints its sign bit, `nan` or `-nan` (x86's 0.0 / 0.0 has it set), not `NaN`.
 fn fmt_float_buf(val, buf, decimals): i64 {
     var neg = 0;
     # Check sign bit
@@ -448,7 +493,7 @@ fn fmt_float_buf(val, buf, decimals): i64 {
     # |val| >= 2^63: f64_to below would saturate (and the carry wrap negative).
     if (((val >> 52) & 0x7FF) >= 1086) { return _fmt_float_big(val, buf, decimals, neg); }
     var whole = f64_to(f64_floor(val));
-    # Fractional part: multiply by 10^decimals, round, format as int.
+    # Fractional part: times 10^decimals, rounded, formatted as an int.
     #
     # ⛔ v6.5.30 — THE CARRY. This is computed BEFORE the integer part is emitted, and that
     # ordering is the fix, not a tidy-up. When the rounded fraction reaches a full unit
@@ -464,26 +509,16 @@ fn fmt_float_buf(val, buf, decimals): i64 {
     # is exactly where near-integers cluster (an identity matrix, a residual, a unit vector).
     # At most 18 fraction digits are COMPUTED: 10^19 overflows i64, so a wider `decimals` used
     # to print wrong digits (`3.5` at 20 decimals) and, once 10^decimals wrapped to 0 (64
-    # decimals), divided by zero below — SIGFPE. An f64 carries ~17 significant digits, so
-    # every digit past the 18th is '0', written as padding at the end. CHANGELOG [6.6.18]
+    # decimals), divided by zero below — SIGFPE. Every digit past the 18th is '0', written as
+    # padding at the end. CHANGELOG [6.6.18]
     var fd = decimals;
     if (fd > 18) { fd = 18; }
-    var scale = f64_from(1);
     var scale_i = 1;
     var di = 0;
-    while (di < fd) {
-        scale = f64_mul(scale, f64_from(10));
-        scale_i = scale_i * 10;
-        di = di + 1;
-    }
-    var frac = f64_to(f64_round(f64_mul(f64_sub(val, f64_from(whole)), scale)));
-    if (frac < 0) { frac = 0 - frac; }
-    # Apply the carry. `>=` rather than `==`: f64_round on a value a hair above the unit can
-    # land beyond it, and a fraction field can never legitimately reach 10^decimals.
-    if (frac >= scale_i) {
-        whole = whole + (frac / scale_i);
-        frac = frac - ((frac / scale_i) * scale_i);
-    }
+    while (di < fd) { scale_i = scale_i * 10; di = di + 1; }
+    var frac = _fmt_frac_exact(val, whole, scale_i);
+    # Apply the carry: a fraction below 1 rounds to at most the full unit.
+    if (frac == scale_i) { whole = whole + 1; frac = 0; }
     var pos = 0;
     if (neg == 1) { store8(buf, 45); pos = 1; }
     pos = pos + fmt_int_buf(whole, buf + pos);

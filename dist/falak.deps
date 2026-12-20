@@ -3,9 +3,10 @@
 ganita
 bayan
 math
-string
 alloc
 freelist
+string
+float_text
 fmt
 str
 fnptr
