@@ -1,0 +1,135 @@
+# bridge.cyr — 1.1.0's conversions between falak's quantities and those of the other AGNOS science libraries. They take
+# and give plain f64s, and depend on none of them.
+# spec: bridge.rs
+
+# ── stars ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# The gravitational parameter GM (m³/s²) of a mass (kg).
+#must_use
+#pure
+fn falak_stellar_mass_to_mu(mass_kg: f64): f64 {
+    return FALAK_G * mass_kg;
+}
+
+# About how far from a star of this luminosity (W) its habitable zone is, in au: √(L/L☉). It is 0 for a luminosity that
+# is not positive.
+#must_use
+fn falak_luminosity_to_habitable_zone_au(luminosity_w: f64): f64 {
+    if (luminosity_w <= 0.0) { return 0.0; }
+    return f64_sqrt(luminosity_w / _FALAK_L_SUN);
+}
+
+# The luminosity (W) of a star of this radius (m) and effective temperature (K): 4πR²σT⁴. It is 0 when either is not
+# positive.
+#must_use
+fn falak_stellar_luminosity(radius_m: f64, temperature_k: f64): f64 {
+    if (radius_m <= 0.0 || temperature_k <= 0.0) { return 0.0; }
+    var t4: f64 = _falak_powi(temperature_k, 4);
+    return 4.0 * _FALAK_PI * radius_m * radius_m * _FALAK_STEFAN_BOLTZMANN * t4;
+}
+
+# About the mass (kg) of a main-sequence star of this effective temperature (K): M☉(T/T☉)^1.6. It is 0 for a temperature
+# that is not positive.
+#must_use
+fn falak_temperature_to_mass_kg(temperature_k: f64): f64 {
+    if (temperature_k <= 0.0) { return 0.0; }
+    var ratio: f64 = _falak_powf(temperature_k / _FALAK_T_SUN, 1.6);
+    return _FALAK_M_SUN * ratio;
+}
+
+# ── forces and energies ─────────────────────────────────────────────────────────────────────────────────────────────
+
+# The gravitational force (N) between a mass at the centre and one at `position` (m): GMm/r². It is 0 at the centre.
+#must_use
+fn falak_orbital_to_gravity_force(position: *FalakVec3, central_mass_kg: f64, body_mass_kg: f64): f64 {
+    var x: f64 = position.x;
+    var y: f64 = position.y;
+    var z: f64 = position.z;
+    var r2: f64 = x * x + y * y + z * z;
+    if (r2 < 0.00000000000000000001) { return 0.0; }
+    return FALAK_G * central_mass_kg * body_mass_kg / r2;
+}
+
+# Puts that force at `out`, which may be the position, as a vector towards the centre.
+fn falak_orbital_to_gravity_force_vector(out: *FalakVec3, position: *FalakVec3, central_mass_kg: f64,
+  body_mass_kg: f64): i64 {
+    var x: f64 = position.x;
+    var y: f64 = position.y;
+    var z: f64 = position.z;
+    var r2: f64 = x * x + y * y + z * z;
+    if (r2 < 0.00000000000000000001) { return _falak_vec3_set(out, 0.0, 0.0, 0.0); }
+    var r: f64 = f64_sqrt(r2);
+    var factor: f64 = -FALAK_G * central_mass_kg * body_mass_kg / (r2 * r);
+    return _falak_vec3_set(out, factor * x, factor * y, factor * z);
+}
+
+# How much energy (J/kg) a body at this speed (m/s) and radius (m) lacks to escape: positive when it is bound. It is 0
+# for a radius that is not positive.
+#must_use
+fn falak_escape_energy_deficit(velocity_ms: f64, mu: f64, radius_m: f64): f64 {
+    if (radius_m <= 0.0) { return 0.0; }
+    var v_escape: f64 = f64_sqrt(2.0 * mu / radius_m);
+    return 0.5 * (v_escape * v_escape - velocity_ms * velocity_ms);
+}
+
+# The specific orbital energy (J/kg), v²/2 − μ/r: negative when the body is bound. It is 0 for a radius that is not
+# positive.
+#must_use
+fn falak_specific_orbital_energy(velocity_ms: f64, mu: f64, radius_m: f64): f64 {
+    if (radius_m <= 0.0) { return 0.0; }
+    return 0.5 * velocity_ms * velocity_ms - mu / radius_m;
+}
+
+# ── climate ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# The sunlight at this distance (au) against the mean at 1 au, for an axial tilt in degrees and a season as an angle in
+# radians from the summer solstice: (1 + ½ sin(tilt) cos(season))/d². It is 0 for a distance that is not positive.
+#must_use
+fn falak_solar_distance_to_insolation(distance_au: f64, axial_tilt_deg: f64, season_angle_rad: f64): f64 {
+    if (distance_au <= 0.0) { return 0.0; }
+    var base: f64 = 1.0 / (distance_au * distance_au);
+    var tilt: f64 = _falak_sin(_falak_to_radians(axial_tilt_deg));
+    var season: f64 = _falak_cos(season_angle_rad);
+    return base * (1.0 + 0.5 * (tilt * season));
+}
+
+# The sunlight at perihelion over that at aphelion, ((1 + e)/(1 − e))², for an eccentricity taken into [0, 0.99].
+#must_use
+fn falak_eccentricity_to_climate_variation(eccentricity: f64): f64 {
+    var e: f64 = _falak_clamp(eccentricity, 0.0, 0.99);
+    var peri: f64 = (1.0 + e) * (1.0 + e);
+    var aph: f64 = (1.0 - e) * (1.0 - e);
+    return peri / aph;
+}
+
+# The perihelion and the aphelion, in the semi-major axis's unit. From an eccentricity of 1 on, the aphelion is infinite
+# and the perihelion |a|(e − 1); for a negative one or a NaN both are NaN.
+#must_use
+fn falak_orbital_distance_extremes_au(semi_major_axis_au: f64, eccentricity: f64): (f64, f64) {
+    if (!(eccentricity >= 0.0)) { return (F64_NAN, F64_NAN); }
+    if (eccentricity >= 1.0) {
+        var size: f64 = f64_abs(semi_major_axis_au);
+        return (size * (eccentricity - 1.0), F64_INFINITY);
+    }
+    var perihelion: f64 = semi_major_axis_au * (1.0 - eccentricity);
+    var aphelion: f64 = semi_major_axis_au * (1.0 + eccentricity);
+    return (perihelion, aphelion);
+}
+
+# How strong the seasons of this axial tilt (degrees) are against those of the Earth's, 23.44°: the ratio of the sines.
+# It is 0 for a tilt that is not positive.
+#must_use
+fn falak_obliquity_forcing(axial_tilt_deg: f64): f64 {
+    if (axial_tilt_deg <= 0.0) { return 0.0; }
+    var tilt: f64 = _falak_sin(_falak_to_radians(axial_tilt_deg));
+    var earth: f64 = _falak_sin(_falak_to_radians(_FALAK_EARTH_TILT));
+    return tilt / earth;
+}
+
+# The period (years) of the climatic precession, which is of the perihelion against the equinox: the two turn opposite
+# ways, so their rates add. The Earth's, of 112,000 and 25,770 years, is about 20,950. It is 0 unless both are positive.
+#must_use
+fn falak_precession_period_years(apsidal_period_yr: f64, axial_period_yr: f64): f64 {
+    if (!(apsidal_period_yr > 0.0 && axial_period_yr > 0.0)) { return 0.0; }
+    return 1.0 / (1.0 / apsidal_period_yr + 1.0 / axial_period_yr);
+}

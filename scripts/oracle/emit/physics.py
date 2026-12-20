@@ -1,7 +1,7 @@
 """The golden modules of the numeric functions, one a Rust file, and the dispatcher that replays them (tests/parity_fns.cyr).
 
 A function is one line of `FNS`: its Rust name, the port's, what it takes and gives, its class (port plan §6.1) and its model. `ins`
-has a letter an argument: f an f64, i an integer; and for a record passed by pointer, E the six elements, S a state vector, V a vector, G a place, and P and L a planet's and the Moon's position. `outs` has a
+has a letter an argument: f an f64, i an integer; and for a record passed by pointer, E the six elements, S a state vector, V a vector, G a place, P and L a planet's and the Moon's position, A an atmosphere's parameters, and Y a state in the synodic frame. `outs` has a
 letter a value of the result, f, i, o an Option<f64> or s an EclipseState, after how it is given: nothing for a returned number, `=` for a returned pair or triple, `>` for an
 out-pointer, and `!` for an out-pointer of a function that can fail, which returns a code; a refusal's row holds the error's variant and
 its Display text.
@@ -16,7 +16,7 @@ from typing import Callable, NamedTuple
 
 import golden as G
 from emit import error
-from model import ephemeris, frame, kepler, orbit
+from model import bridge, cr3bp, ephemeris, frame, kepler, orbit, perturbation
 from model.num import FalakError, asin, atan2, sqrt
 from truth import cases as T
 
@@ -93,9 +93,36 @@ FNS = [
     Fn("ephemeris::eclipse_cylindrical", "falak_eclipse_cylindrical", "VVf", ">sf", "B", ephemeris.eclipse_cylindrical),
     Fn("ephemeris::eclipse_conical", "falak_eclipse_conical", "VVff", ">sf", "C", ephemeris.eclipse_conical),
     Fn("ephemeris::overlap_fraction", "_falak_overlap_fraction", "fff", "f", "C", ephemeris.overlap_fraction),
+    Fn("perturbation::j2_acceleration", "falak_j2_acceleration", "Vfff", ">fff", "B", perturbation.j2_acceleration),
+    Fn("perturbation::j2_secular_rates", "falak_j2_secular_rates", "ffffff", "!ff", "C", perturbation.j2_secular_rates),
+    Fn("perturbation::j3_acceleration", "falak_j3_acceleration", "Vfff", ">fff", "B", perturbation.j3_acceleration),
+    Fn("perturbation::drag_acceleration", "falak_drag_acceleration", "VVA", ">fff", "C", perturbation.drag_acceleration),
+    Fn("perturbation::atmosphere_relative_velocity", "falak_atmosphere_relative_velocity", "VVf", ">fff", "B", perturbation.atmosphere_relative_velocity),
+    Fn("perturbation::srp_acceleration", "falak_srp_acceleration", "VVff", ">fff", "B", perturbation.srp_acceleration),
+    Fn("perturbation::third_body_acceleration", "falak_third_body_acceleration", "VVf", ">fff", "B", perturbation.third_body_acceleration),
+    Fn("cr3bp::lagrange_points", "falak_cr3bp_lagrange_points", "f", "!" + "f" * 15, "D", cr3bp.lagrange_points),
+    Fn("cr3bp::jacobi_constant", "falak_cr3bp_jacobi_constant", "Yf", "f", "B", cr3bp.jacobi_constant),
+    Fn("cr3bp::pseudo_potential", "falak_cr3bp_pseudo_potential", "ffff", "f", "B", cr3bp.pseudo_potential),
+    Fn("cr3bp::zero_velocity_value", "falak_cr3bp_zero_velocity_value", "ffff", "f", "B", cr3bp.zero_velocity_value),
+    Fn("cr3bp::equations_of_motion", "falak_cr3bp_equations_of_motion", "Yf", ">ffffff", "B", cr3bp.equations_of_motion),
+    Fn("cr3bp::collinear_force", "_falak_collinear_force", "ff", "f", "B", cr3bp.collinear_force),
+    Fn("cr3bp::collinear_force_derivative", "_falak_collinear_force_derivative", "ff", "f", "B", cr3bp.collinear_force_derivative),
+    Fn("bridge::stellar_mass_to_mu", "falak_stellar_mass_to_mu", "f", "f", "B", bridge.stellar_mass_to_mu),
+    Fn("bridge::luminosity_to_habitable_zone_au", "falak_luminosity_to_habitable_zone_au", "f", "f", "B", bridge.luminosity_to_habitable_zone_au),
+    Fn("bridge::orbital_to_gravity_force", "falak_orbital_to_gravity_force", "Vff", "f", "B", bridge.orbital_to_gravity_force),
+    Fn("bridge::escape_energy_deficit", "falak_escape_energy_deficit", "fff", "f", "B", bridge.escape_energy_deficit),
+    Fn("bridge::solar_distance_to_insolation", "falak_solar_distance_to_insolation", "fff", "f", "C", bridge.solar_distance_to_insolation),
+    Fn("bridge::eccentricity_to_climate_variation", "falak_eccentricity_to_climate_variation", "f", "f", "B", bridge.eccentricity_to_climate_variation),
+    Fn("bridge::stellar_luminosity", "falak_stellar_luminosity", "ff", "f", "C", bridge.stellar_luminosity),
+    Fn("bridge::temperature_to_mass_kg", "falak_temperature_to_mass_kg", "f", "f", "C", bridge.temperature_to_mass_kg),
+    Fn("bridge::orbital_to_gravity_force_vector", "falak_orbital_to_gravity_force_vector", "Vff", ">fff", "B", bridge.orbital_to_gravity_force_vector),
+    Fn("bridge::specific_orbital_energy", "falak_specific_orbital_energy", "fff", "f", "B", bridge.specific_orbital_energy),
+    Fn("bridge::orbital_distance_extremes_au", "falak_orbital_distance_extremes_au", "ff", "=ff", "B", bridge.orbital_distance_extremes_au),
+    Fn("bridge::obliquity_forcing", "falak_obliquity_forcing", "f", "f", "C", bridge.obliquity_forcing),
+    Fn("bridge::precession_period_years", "falak_precession_period_years", "ff", "f", "B", bridge.precession_period_years),
 ]
 RECORDS = {"E": (6, orbit.OrbitalElements), "S": (6, lambda *c: T.SV(c)), "V": (3, lambda *c: c), "G": (3, frame.Geodetic),
-           "P": (3, ephemeris.PlanetaryPosition), "L": (3, ephemeris.LunarPosition)}          # a record argument: its cells, and the model's type
+           "P": (3, ephemeris.PlanetaryPosition), "L": (3, ephemeris.LunarPosition), "A": (6, perturbation.AtmosphereParams), "Y": (6, lambda *c: c)}          # a record argument: its cells, and the model's type
 
 
 # ── arguments ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -240,7 +267,80 @@ EDGES |= {
     "ephemeris::overlap_fraction": [(d, a, b) for a, b in ((1.0, 0.5), (0.5, 1.0), (1.0, 1.0), (0.00465, 0.00465), (1.1, 0.0046), (0.004, 0.0046))
                                     for d in (0.0, *about(abs(a - b)), a, b, (a + b) / 2, *about(a + b), a + b + 1.0, NAN)],
 }
+
+
+def root_of(power, bound):
+    """The f64s about the length whose `power` is the bound: a threshold on a product of lengths, on both sides."""
+    x = bound ** (1.0 / power)
+    return [x * (1.0 + k * 2.0 ** -52) for k in (-4, -2, -1, 0, 1, 2, 4)]
+
+
+def lands_on(power, bound):
+    """[a place (x, y, 0) whose length to this power is the bound to the last bit, by the threshold's own products], or [] where no r² is: the fifth power of
+    J2 steps over 1e-30."""
+    of = {2: lambda q: q, 5: lambda q: q * q * math.sqrt(q), 7: lambda q: q * q * q * math.sqrt(q)}[power]
+    near = bound ** (2.0 / power)
+    for q in (near + n * math.ulp(near) for n in range(-50, 51)):
+        if of(q) != bound:
+            continue
+        for k in range(1, 4000):
+            y = math.sqrt(q) * k / 8000.0
+            x = math.sqrt(q - y * y)
+            for x in (x + n * math.ulp(x) for n in range(-8, 9)):
+                if x * x + y * y == q:
+                    return [(x, y, 0.0)]
+    return []
+
+
+def each_wild(args, wild=(NAN, INF, -INF)):
+    """The arguments with each one in turn replaced by what no formula makes."""
+    return [tuple(x if j == k else v for j, v in enumerate(args)) for k in range(len(args)) for x in wild]
+
+
+ON_AXES = [(0.0, 0.0, 0.0), (-0.0, 0.0, -0.0), (7e6, 0.0, 0.0), (0.0, 7e6, 0.0), (0.0, 0.0, 7e6), (0.0, 0.0, -7e6), (-7e6, -0.0, 0.0), (4e6, 3e6, 4.5e6), (1e-200, 0.0, 0.0), (1e200, 1.0, 1.0)]
+AIR = (2.2, 0.01, 1.225, 0.0, 8500.0, EARTH_R)
+EM, MOON_AT = 0.012150585, (384400e3, 0.0, 0.0)
+ZONAL = lambda power, j: ([(*p, 3.986004418e14, j, EARTH_R) for p in ON_AXES] + [(x, 0.0, 0.0, 3.986004418e14, j, EARTH_R) for x in root_of(power, 1e-30)]
+                          + [(0.0, 0.0, x, 3.986004418e14, j, EARTH_R) for x in root_of(power, 1e-30)] + each_wild((7e6, 1e5, 2e6, 3.986004418e14, j, EARTH_R)) + [(*p, 3.986004418e14, j, EARTH_R) for p in lands_on(power, 1e-30)])
+MU_EDGES = [5e-324, 1e-300, 1e-100, 1e-60, 1e-46, 1e-45, 1e-44, 3e-43, 1e-42, 1e-39, 1e-36, 1e-30, 1e-24, 1e-20, 1e-16, 1e-15, 1e-12, 1e-10, 3.003467e-6, EM, 0.1, *about(0.5)]
+SYNODIC = [(x, y, 0.0) for x in (0.5, 0.0, -EM, 1.0 - EM, *about(1.0 - EM), -1.005, 0.4878) for y in (0.0, -0.0, 0.3, -0.3, 0.8660254037844386)] + [(0.5, 0.2, 0.1), (1e200, 0.0, 0.0)]
+EDGES |= {
+    "perturbation::j2_acceleration": ZONAL(5, 1.08263e-3),
+    "perturbation::j3_acceleration": ZONAL(7, -2.5327e-6),
+    "perturbation::j2_secular_rates": [(a, e, i, m, 1.08263e-3, EARTH_R) for a, e, m in ((7e6, 0.01, 4e14), *((7e6, x, 4e14) for x in ECC), *((x, 0.1, 4e14) for x in (*about(0.0), -1.0, 1e-200, 1e200)),
+                                                                                          *((7e6, 0.1, x) for x in (*about(0.0), -1.0)), (5e-324, math.nextafter(1.0, 0.0), 4e14))
+                                       for i in (0.0, 1.1065, PI / 2, PI)] + each_wild((7e6, 0.1, 0.9, 4e14, 1e-3, EARTH_R)) + [(-7e6, 1.5, 0.9, -1.0, 1e-3, EARTH_R), (-7e6, 0.5, 0.9, -1.0, 1e-3, EARTH_R)],
+    "perturbation::drag_acceleration": [(*p, *v, *air) for p in (*ON_AXES, *((x, 0.0, 0.0) for x in about(EARTH_R)), (6778137.0, 0.0, 0.0)) for v in ((0.0, 7700.0, 0.0), (0.0, 0.0, 0.0), (-5000.0, 3000.0, 1.0))
+                                        for air in (AIR, (2.2, 0.01, 1e-11, 4e5, 6e4, EARTH_R))]
+                                       + [(6778137.0, 0.0, 0.0, 0.0, 7700.0, 0.0, 2.2, 0.01, 1.0, 0.0, h, EARTH_R) for h in (0.0, -0.0, -1.0, 5e-324, 1.0, 1e300)]
+                                       + [(6778137.0, 0.0, 0.0, 0.0, x, 0.0, *AIR) for x in (*about(1e-30), 1e-170, 1e200)] + [(EARTH_R, 0.0, 0.0, 0.0, 7700.0, 0.0, 2.2, 0.01, 1.0, 1e9, 1e3, EARTH_R)]
+                                       + each_wild((6778137.0, 1.0, 2.0, 3.0, 7700.0, 4.0, *AIR)),
+    "perturbation::atmosphere_relative_velocity": [(*p, *v, w) for p in ON_AXES for v in ((0.0, 7700.0, 0.0), (-0.0, 0.0, -0.0)) for w in (7.292115855306587e-5, 0.0, -1.0)] + each_wild((7e6, 1.0, 2.0, 3.0, 7700.0, 4.0, 1e-4)),
+    "perturbation::srp_acceleration": [(*p, *s, 1.5, 0.01) for p in (*ON_AXES, SUN) for s in (SUN, (0.0, 0.0, 0.0), (2.0 * AU, 0.0, 0.0))] + [(0.0, 0.0, 0.0, x, 0.0, 0.0, 1.5, 0.01) for x in about(1e-10)]
+                                      + each_wild((7e6, 1.0, 2.0, *SUN, 1.5, 0.01)),
+    "perturbation::third_body_acceleration": [(*p, *s, 4.9028e12) for p in (*ON_AXES, MOON_AT, (384400001.0, 2.0, 3.0)) for s in (MOON_AT, SUN, (0.0, 0.0, 0.0), (1e-11, 0.0, 0.0), (7e6, 0.0, 0.0))]
+                                             + [(1.0, 0.0, 0.0, 1.0, x, 0.0, 4.9028e12) for x in about(1e-10)] + [(1.0, 0.0, 0.0, 0.0, x, 0.0, 4.9028e12) for x in about(1e-10)]
+                                             + [(1048575.9999999994, 0.0, 0.0, 1048575.9999999999, 0.0, 0.0, 4.9e12), (268435455.99999994, 1.0, 0.0, 268435455.99999997, 1.0, 0.0, 4.9e12)]
+                                             + each_wild((7e6, 1.0, 2.0, *MOON_AT, 4.9028e12)),
+    "cr3bp::lagrange_points": [(m,) for m in (*MU_EDGES, 0.0, -0.0, -0.1, 0.6, 1.0, *WILD)],
+    **{f"cr3bp::{n}": [(*p, m) for p in SYNODIC for m in (EM, 0.0, 0.5, 1.0)] + each_wild((0.5, 0.1, 0.2, EM)) for n in ("pseudo_potential", "zero_velocity_value")},
+    **{f"cr3bp::{n}": [(*p, *v, EM) for p in SYNODIC for v in ((0.0, 0.0, 0.0), (0.0, 0.3, -0.0), (-1.0, 2.0, 3.0))] + each_wild((0.5, 0.1, 0.2, 0.3, 0.4, 0.5, EM)) for n in ("jacobi_constant", "equations_of_motion")},
+    **{f"cr3bp::{n}": [(x, m) for m in (EM, 1e-12, 0.5) for c in (-m, 1.0 - m) for x in (c, *about(c), *(c + s * k * 1e-16 for s in (1, -1) for k in (5, 8, 9, 10, 11, 12, 15, 20)))]
+       + [(0.5, EM), (-1.005, EM), (0.0, 0.5), (NAN, EM), (INF, EM), (0.5, NAN)] for n in ("collinear_force", "collinear_force_derivative")},
+    **{f"bridge::{n}": [(x,) for x in (0.0, -0.0, -1.0, 1.0, *WILD, *more)] for n, more in (
+        ("stellar_mass_to_mu", (1.989e30, 5.972e24)), ("luminosity_to_habitable_zone_au", (3.828e26, 1e20)), ("temperature_to_mass_kg", (5772.0, 5778.0, 1e5)),
+        ("eccentricity_to_climate_variation", (*about(0.99), 0.5, 0.0167, 2.0)), ("obliquity_forcing", (23.44, 90.0, 180.0, 360.0, 23.5)))},
+    "bridge::orbital_to_gravity_force": [(*p, 5.972e24, 1.0) for p in ON_AXES] + [(x, 0.0, 0.0, 5.972e24, 1.0) for x in root_of(2, 1e-20)] + [(*p, 5.972e24, 1.0) for p in lands_on(2, 1e-20)] + each_wild((7e6, 1.0, 2.0, 5.972e24, 1.0)),
+    "bridge::orbital_to_gravity_force_vector": [(*p, 5.972e24, 1.0) for p in ON_AXES] + [(x, 0.0, 0.0, 5.972e24, 1.0) for x in root_of(2, 1e-20)] + [(*p, 5.972e24, 1.0) for p in lands_on(2, 1e-20)] + each_wild((7e6, 1.0, 2.0, 5.972e24, 1.0)),
+    **{f"bridge::{n}": [(7700.0, 3.986e14, r) for r in (6.671e6, *about(0.0), -1.0, 1e300)] + [(0.0, 3.986e14, 7e6), (11000.0, 3.986e14, 6.671e6), (1.0, -1.0, 7e6), (1.4e154, 3.986e14, 7e6)] + each_wild((7700.0, 3.986e14, 7e6))
+       for n in ("escape_energy_deficit", "specific_orbital_energy")},
+    "bridge::solar_distance_to_insolation": [(d, t, s) for d in (1.0, 0.387, *about(0.0), -1.0, 1e-170, 1e170) for t in (23.44, 0.0, 90.0, -23.44) for s in (0.0, PI / 2, PI)] + each_wild((1.0, 23.44, 1.0)),
+    "bridge::stellar_luminosity": [(r, t) for r in (6.957e8, *about(0.0), -1.0) for t in (5772.0, *about(0.0), -1.0, 1e90)] + each_wild((6.957e8, 5772.0)),
+    "bridge::orbital_distance_extremes_au": [(a, e) for a in (1.0, -1.0, 0.0, -0.0, 5.2) for e in (*ECC, 0.0167, 1.5)] + each_wild((1.0, 0.1)),
+    "bridge::precession_period_years": [(a, b) for a in (112000.0, *about(0.0), -1.0, 1e300) for b in (25770.0, *about(0.0), -1.0)] + each_wild((112000.0, 25770.0)),
+}
 SAMPLES = {c.name: c.sample for c in T.CASES}
+SAMPLES["cr3bp.collinear_force_derivative"] = SAMPLES["cr3bp.collinear_force"]
 SAMPLES |= {f"ephemeris.{n}": lambda r: (T.jd(r),) for n in ("jd_to_mjd", "jd_to_unix", "julian_centuries_since_j2000")}
 SAMPLES |= {"ephemeris.mjd_to_jd": lambda r: (r.uniform(-1e5, 1e5),), "ephemeris.unix_to_jd": lambda r: (r.uniform(-1e11, 1e11),),
             "ephemeris.day_of_year": lambda r: (r.randrange(-3000, 3000), r.randrange(1, 13), r.randrange(1, 32)),

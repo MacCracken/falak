@@ -1,0 +1,107 @@
+# bridge.tcyr — 1.1.0's tests of bridge.rs: the Sun and the Earth through each conversion. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/bridge.cyr"
+
+const M_EARTH = 5972000000000000000000000.0;
+const L_SUN = 382800000000000000000000000.0;
+const M_SUN = 1989000000000000000000000000000.0;
+
+# Asserts that `got` is within `tol` of `want`.
+fn near(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(got - want) < tol, what);
+}
+
+# rust src/bridge.rs: sun_mu, habitable_zone_sun, habitable_zone_zero, stellar_luminosity_sun, temperature_to_mass_sun
+fn stars() {
+    test_group("stars");
+    near(falak_stellar_mass_to_mu(M_SUN) / 132712440041279460000.0, 1.0, 0.001, "the Sun's GM from its mass");
+    assert(falak_luminosity_to_habitable_zone_au(L_SUN) == 1.0, "its habitable zone is at 1 au");
+    assert(falak_luminosity_to_habitable_zone_au(0.0) == 0.0, "a star that does not shine has none");
+    assert(falak_luminosity_to_habitable_zone_au(-1.0) == 0.0, "... nor one below 0");
+    near(falak_stellar_luminosity(695700000.0, 5772.0) / L_SUN, 1.0, 0.0001, "its luminosity");
+    assert(falak_stellar_luminosity(0.0, 5772.0) == 0.0, "... of no radius");
+    assert(falak_stellar_luminosity(695700000.0, -1.0) == 0.0, "... and of a temperature below 0");
+    near(falak_temperature_to_mass_kg(5772.0) / M_SUN, 1.0, 0.001, "its mass from its temperature");
+    assert(falak_temperature_to_mass_kg(0.0) == 0.0, "... and at 0 K");
+    return 0;
+}
+
+# rust src/bridge.rs: gravity_force_earth_surface, gravity_force_vector_direction, escape_energy_bound
+# rust src/bridge.rs: specific_energy_bound
+fn forces() {
+    test_group("forces and energies");
+    var at: FalakVec3;
+    var f: FalakVec3;
+    _falak_vec3_set(&at, 6371000.0, 0.0, 0.0);
+    near(falak_orbital_to_gravity_force(&at, M_EARTH, 1.0), 9.82, 0.01, "a kilogram on the ground");
+    _falak_vec3_set(&at, 7000000.0, 0.0, 0.0);
+    var size: f64 = falak_orbital_to_gravity_force(&at, M_EARTH, 1.0);
+    falak_orbital_to_gravity_force_vector(&f, &at, M_EARTH, 1.0);
+    assert(f.y == 0.0 && f.z == 0.0, "the force is along the radius");
+    near(f.x, -size, 0.000000000000001 * size * 4.0, "... inwards, and as large");
+    falak_orbital_to_gravity_force_vector(&at, &at, M_EARTH, 1.0);
+    assert(at.x == f.x, "the result can go over the position");
+    _falak_vec3_set(&at, 0.0, 0.0, 0.0);
+    falak_orbital_to_gravity_force_vector(&f, &at, M_EARTH, 1.0);
+    assert(f.x == 0.0 && falak_orbital_to_gravity_force(&at, M_EARTH, 1.0) == 0.0, "at the centre it is 0");
+    var lack: f64 = falak_escape_energy_deficit(7700.0, 398600000000000.0, 6671000.0);
+    assert(lack > 0.0, "a low orbit lacks energy to escape");
+    var energy: f64 = falak_specific_orbital_energy(7700.0, 398600000000000.0, 6671000.0);
+    near(energy / lack, -1.0, 0.00000000000001, "... by its own, which is negative");
+    assert(falak_escape_energy_deficit(7700.0, 398600000000000.0, 0.0) == 0.0, "at no radius both are 0");
+    assert(falak_specific_orbital_energy(7700.0, 398600000000000.0, 0.0) == 0.0, "...");
+    return 0;
+}
+
+# rust src/bridge.rs: insolation_earth, climate_variation_circular, climate_variation_eccentric, obliquity_forcing_earth
+# rust src/bridge.rs: orbital_distance_extremes, orbital_distance_extremes_open_orbits, precession_period_earth
+fn climate() {
+    test_group("climate");
+    near(falak_solar_distance_to_insolation(1.0, 23.44, 0.0), 1.199, 0.001, "the Earth at its summer solstice");
+    near(falak_solar_distance_to_insolation(2.0, 0.0, 0.0), 0.25, 0.000000000000001, "upright at 2 au a quarter");
+    assert(falak_solar_distance_to_insolation(0.0, 23.44, 0.0) == 0.0, "at no distance 0");
+    assert(falak_eccentricity_to_climate_variation(0.0) == 1.0, "a circle has no variation");
+    near(falak_eccentricity_to_climate_variation(0.5), 9.0, 0.00000000000001, "an eccentricity of a half, ninefold");
+    assert(falak_eccentricity_to_climate_variation(-1.0) == 1.0, "a negative one counts as 0");
+    var most: f64 = falak_eccentricity_to_climate_variation(0.99);
+    assert(falak_eccentricity_to_climate_variation(5.0) == most, "... and one past 0.99 as that");
+    assert(falak_obliquity_forcing(23.44) == 1.0, "the Earth's tilt is the measure");
+    assert(falak_obliquity_forcing(0.0) == 0.0, "no tilt, no seasons");
+    var peri, aph = falak_orbital_distance_extremes_au(1.0, 0.0167);
+    near(peri, 0.9833, 0.0000000001, "the Earth's perihelion");
+    near(aph, 1.0167, 0.0000000001, "... and aphelion");
+    peri, aph = falak_orbital_distance_extremes_au(-1.0, 1.5);
+    near(peri, 0.5, 0.000000000001, "a hyperbola's perihelion");
+    assert(aph == F64_INFINITY, "... and no aphelion");
+    peri, aph = falak_orbital_distance_extremes_au(1.0, -0.1);
+    assert_eq(f64_is_nan(peri) + f64_is_nan(aph), 2, "a negative eccentricity has neither");
+    # The perihelion advances 11.57″ a year and the equinox goes back 50.29″: 61.86″ between them.
+    var period: f64 = falak_precession_period_years(112000.0, 25770.0);
+    near(period, 1296000.0 / (1296000.0 / 112000.0 + 1296000.0 / 25770.0), 0.000001, "the climatic precession");
+    near(period, 20950.0, 10.0, "... about 20,950 years");
+    assert(falak_precession_period_years(0.0, 25770.0) == 0.0, "and 0 of a period that is none");
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    stars();
+    forces();
+    climate();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

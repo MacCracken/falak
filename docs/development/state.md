@@ -26,12 +26,29 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M2 part 1: the orbital elements, period and speed, Kepler's equation, the anomalies and the radius | done 2026-12-19 (3772e92); A27 and A28 accepted |
 | M2 part 2: elements to state and back, and the milestone's close | done 2026-12-19 (a44be6b). **M2 is complete** |
 | M3 part 1: the reference frames, precession and nutation | done 2026-12-19 (b96670f) |
-| M3 part 2: dates, sidereal time, the planets and the Moon, rise and set, eclipses; the milestone's close | done 2026-12-19, to be committed. **M3 is complete** |
-| M4: perturbations, the circular restricted three-body problem, maneuvers, 1.1.0's bridge conversions | next |
+| M3 part 2: dates, sidereal time, the planets and the Moon, rise and set, eclipses; the milestone's close | done 2026-12-19 (c26becc). **M3 is complete** |
+| M4 part 1: perturbations, the circular restricted three-body problem, 1.1.0's bridge conversions | done 2026-12-19, to be committed |
+| M4 part 2: maneuvers, and the milestone's close | next |
 | M5–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M4 part 1, 2026-12-19
+
+- **`src/perturbation.cyr`**: J2, J3, the secular rates, drag, sunlight and a third body. **`src/cr3bp.cyr`**: the Lagrange points, the Jacobi constant
+  and the equations of motion. **`src/bridge.cyr`**: the thirteen conversions. Rows A4 to A9 and A19 of
+  [ADR 007](../adr/007-port-api-divergences.md); no new one.
+- **The port's own form of the third body's pull could give a NaN** where 1.1.0 is finite: a hair from the third body, 1 + q rounds below 0 and has no
+  square root. It came of asking where A19's form could fail; random arguments do not find it. It is held at 0, the case is in the truth gate,
+  whose samples now come as near a third body as a centimetre, and the gate's own test ran again: 575 literals, none unexplained.
+- **6,121 golden rows** for the three. The truth gate's worst figure over their 26 cases is 2.6 of K = 16. The Lagrange points were also held to
+  the truth at mass ratios down to 1e-45: 1.1.
+- **Planted faults**: 77. Two were missed at first and have rows now: a length whose square lands on a threshold to the last bit, and a speed whose
+  square overflows. Three change no result; one of them is `<` or `<=` at J2's threshold, which no f64 lands on.
+- **The gate**: all 56 steps pass in 302 s, none skipped; 100 % of the 128 public functions run.
+- **44 of M4's 74 Rust tests and 3 of its 5 benches** are ported. The three are timed
+  ([benchmarks](../benchmarks-rust-v-cyrius.md)): 2 to 28 ns, with no Rust figure to set them against, since the compiler folded those calls away.
 
 ### M3 part 2, 2026-12-19
 
@@ -268,14 +285,15 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: sixteen modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
-  `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated) and `ephemeris`.
+- **Cyrius port**: nineteen modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+  `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated), `ephemeris`, `perturbation`,
+  `cr3bp` and `bridge`.
 
 ## Tests
 
-960 assertions in eleven suites, the same on the three targets: `crmath` 192, `ephemeris` 239, `foundation` 126, `frame` 66, `kepler` 54,
-`logging` 48, `mathx` 16, `numtext` 60, `orbit` 60, `parity` 13, `state` 86. They replay 38,084 golden rows. Two fuzz harnesses. The Rust test ledger
-stands at 144 of 403 (389 unit, 5 integration, 9 doc).
+1,104 assertions in fourteen suites, the same on the three targets: `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 239, `foundation` 126,
+`frame` 66, `kepler` 54, `logging` 48, `mathx` 16, `numtext` 60, `orbit` 60, `parity` 16, `perturbation` 48, `state` 86. They replay 44,343 golden
+rows. Two fuzz harnesses. The Rust test ledger stands at 188 of 403 (389 unit, 5 integration, 9 doc).
 
 ## Dependencies
 
@@ -288,4 +306,5 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M4**: `perturbation`, `cr3bp`, `maneuver` and 1.1.0's `bridge` conversions, with rows R4, R5 and R11 of the plan's §6.2.
+**M4 part 2**: `maneuver`. Burns, a plan that owns them, the rocket equation, escape and capture, and the low-thrust spirals, with rows A20 and A21
+of [ADR 007](../adr/007-port-api-divergences.md): 29 Rust tests, one more that waits for M5's `hohmann`, and 2 benches. Then M4 closes.

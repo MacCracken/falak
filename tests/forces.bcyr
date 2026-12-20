@@ -1,0 +1,68 @@
+# forces.bcyr — the twins of 1.1.0's criterion benches of perturbation.rs and bridge.rs, with their inputs. The Rust
+# column is docs/benchmarks-rust-v-cyrius.md's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/perturbation.cyr"
+include "src/bridge.cyr"
+
+const CALLS = 4096;       # calls a window
+const WINDOWS = 15;       # the least of these is the figure to read on a busy host
+
+var out: f64[3];
+var sink = 0;
+var low: f64[3] = {6778137.0, 0.0, 0.0};
+var ground: f64[3] = {6371000.0, 0.0, 0.0};
+
+# One bench by number; 0 is the loop's floor.
+fn call(which): i64 {
+    if (which == 0) { return 0; }
+    if (which == 1) { return falak_j2_acceleration(&out, &low, 398600000000000.0, FALAK_J2_EARTH, FALAK_R_EARTH); }
+    var x: f64 = 0.0;
+    if (which == 2) {
+        x = falak_stellar_mass_to_mu(1989000000000000000000000000000.0);
+    } else {
+        x = falak_orbital_to_gravity_force(&ground, 5972000000000000000000000.0, 1.0);
+    }
+    return load64(&x);
+}
+
+# Times WINDOWS windows of CALLS calls of bench `which`.
+fn measure(name, which) {
+    var b = bench_new(name);
+    var w = 0;
+    while (w < WINDOWS) {
+        var i = 0;
+        bench_batch_start(b);
+        while (i < CALLS) {
+            sink = sink + call(which) + load64(&out);
+            i = i + 1;
+        }
+        bench_batch_stop(b, CALLS);
+        w = w + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# rust benches/benchmarks.rs: j2_acceleration, stellar_mass_to_mu, orbital_to_gravity_force
+fn main(): i64 {
+    alloc_init();
+    measure("forces_floor", 0);
+    measure("j2_acceleration", 1);
+    measure("stellar_mass_to_mu", 2);
+    measure("orbital_to_gravity_force", 3);
+    if (sink == 1) { println("sink"); }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -1,0 +1,175 @@
+# cr3bp.tcyr — 1.1.0's tests of cr3bp.rs: the Lagrange points as places where nothing moves, the Jacobi constant and the
+# equations of motion. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/cr3bp.cyr"
+
+const MU_EARTH_MOON = 0.012150585;
+const MU_SUN_EARTH = 0.000003003467;
+
+# Asserts that `got` is within `tol` of `want`.
+fn near(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(got - want) < tol, what);
+}
+
+# The point k, 0 to 4, of the five.
+#must_use
+fn point(points: *FalakLagrangePoints, k): *FalakVec3 {
+    var at = points;
+    return _falak_vec3_at(at + 24 * k);
+}
+
+# Makes `state` one at rest at a point.
+fn at_rest(state: *FalakSynodicState, p: *FalakVec3): i64 {
+    memset(state, 0, sizeof(FalakSynodicState));
+    state.x = p.x;
+    state.y = p.y;
+    state.z = p.z;
+    return 0;
+}
+
+# rust src/cr3bp.rs: lagrange_points_earth_moon, lagrange_points_sun_earth, lagrange_invalid_mu
+# rust src/cr3bp.rs: lagrange_points_reject_nan
+fn points() {
+    test_group("the Lagrange points");
+    var p: FalakLagrangePoints;
+    assert_eq(falak_cr3bp_lagrange_points(&p, MU_EARTH_MOON, 0), FALAK_ERR_NONE, "the Earth and the Moon");
+    near(p.l1.x, 0.8369, 0.0001, "L1");
+    near(p.l2.x, 1.1557, 0.0001, "L2");
+    near(p.l3.x, -1.0051, 0.0001, "L3");
+    assert(p.l1.y == 0.0 && p.l2.y == 0.0 && p.l3.y == 0.0, "... all on the axis");
+    var height: f64 = 0.8660254037844386;
+    near(p.l4.x, 0.5 - MU_EARTH_MOON, 0.0000000001, "L4");
+    near(p.l4.y, height, 0.000000000000001, "... ahead");
+    near(p.l5.x, 0.5 - MU_EARTH_MOON, 0.0000000001, "L5");
+    near(p.l5.y, -height, 0.000000000000001, "... behind");
+    assert_eq(falak_cr3bp_lagrange_points(&p, MU_SUN_EARTH, 0), FALAK_ERR_NONE, "the Sun and the Earth");
+    near(p.l1.x, 0.98999, 0.0001, "L1, 1.5 million km towards the Sun");
+    near(p.l2.x, 1.01007, 0.0001, "L2, as far behind the Earth");
+    p.l1.x = 7.0;
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    assert_eq(falak_cr3bp_lagrange_points(&p, 0.0, 0), bad, "a ratio of 0");
+    assert_eq(falak_cr3bp_lagrange_points(&p, -0.1, 0), bad, "a negative one");
+    assert_eq(falak_cr3bp_lagrange_points(&p, 0.6, 0), bad, "one of the larger body");
+    assert_eq(falak_cr3bp_lagrange_points(&p, F64_NAN, 0), bad, "a NaN");
+    assert(p.l1.x == 7.0, "... each with the output as it was");
+    assert_eq(falak_cr3bp_lagrange_points(&p, 0.5, 0), FALAK_ERR_NONE, "two equal bodies");
+    near(p.l1.x, 0.0, 0.000000000000001, "... L1 in the middle");
+    return 0;
+}
+
+# The collinear points of a mass ratio are where the force along the axis is 0.
+fn balanced(mu: f64, what: cstring): i64 {
+    var p: FalakLagrangePoints;
+    falak_cr3bp_lagrange_points(&p, mu, 0);
+    var f1: f64 = _falak_collinear_force(p.l1.x, mu);
+    var f2: f64 = _falak_collinear_force(p.l2.x, mu);
+    var f3: f64 = _falak_collinear_force(p.l3.x, mu);
+    var worst: f64 = _falak_max(_falak_max(f64_abs(f1), f64_abs(f2)), f64_abs(f3));
+    assert(worst < 0.000000000001, what);
+    return assert(p.l3.x < -mu, "... and L3 is beyond the larger body");
+}
+
+# rust src/cr3bp.rs: lagrange_points_are_equilibria, collinear_points_are_equilibria, jacobi_constant_conserved
+# rust src/cr3bp.rs: jacobi_ordering
+fn equilibria() {
+    test_group("nothing moves at them");
+    var p: FalakLagrangePoints;
+    var s: FalakSynodicState;
+    var d: FalakSynodicState;
+    var c: f64[5];
+    falak_cr3bp_lagrange_points(&p, MU_EARTH_MOON, 0);
+    var k = 0;
+    while (k < 5) {
+        at_rest(&s, point(&p, k));
+        falak_cr3bp_equations_of_motion(&d, &s, MU_EARTH_MOON);
+        assert(d.x == 0.0 && d.y == 0.0 && d.z == 0.0, "at rest");
+        var size: f64 = f64_sqrt(d.vx * d.vx + d.vy * d.vy + d.vz * d.vz);
+        assert(size < 0.0000000000001, "... and stays so");
+        c[k] = falak_cr3bp_jacobi_constant(&s, MU_EARTH_MOON);
+        var still: f64 = falak_cr3bp_zero_velocity_value(s.x, s.y, s.z, MU_EARTH_MOON);
+        assert(c[k] == still, "its Jacobi constant is the zero-velocity value");
+        k = k + 1;
+    }
+    assert(c[0] > c[1] && c[1] > c[2] && c[2] > c[3], "the constant falls from L1 to L4");
+    near(c[3], c[4], 0.0000000001, "... and is the same at L5");
+    balanced(0.0000000001, "a ratio of 1e-10");
+    balanced(0.000003, "3e-6");
+    balanced(MU_EARTH_MOON, "the Moon's");
+    balanced(0.1, "a tenth");
+    balanced(0.5, "a half");
+    return 0;
+}
+
+# rust src/cr3bp.rs: equations_of_motion_symmetry, pseudo_potential_at_primaries
+fn motion() {
+    test_group("motion and potential");
+    var s: FalakSynodicState;
+    var d: FalakSynodicState;
+    var e: FalakSynodicState;
+    memset(&s, 0, sizeof(FalakSynodicState));
+    s.x = 0.5;
+    s.vy = 0.3;
+    falak_cr3bp_equations_of_motion(&d, &s, MU_EARTH_MOON);
+    assert(d.vy == 0.0, "on the axis, moving across it, nothing pulls sideways");
+    assert(d.y == 0.3, "... and the velocity is the rate of the place");
+    s.vy = 0.0;
+    s.y = 0.3;
+    falak_cr3bp_equations_of_motion(&d, &s, MU_EARTH_MOON);
+    s.y = -0.3;
+    falak_cr3bp_equations_of_motion(&e, &s, MU_EARTH_MOON);
+    assert(d.vx == e.vx, "mirrored in the axis: the same along it");
+    assert(d.vy == -e.vy, "... and opposite across it");
+    falak_cr3bp_equations_of_motion(&s, &s, MU_EARTH_MOON);
+    assert_eq(_falak_same_f64s(&s, &e, 6), 1, "the result can go over the state");
+    var near_it: f64 = falak_cr3bp_pseudo_potential(1.0 - MU_EARTH_MOON + 0.001, 0.0, 0.0, MU_EARTH_MOON);
+    var nearer: f64 = falak_cr3bp_pseudo_potential(1.0 - MU_EARTH_MOON + 0.0001, 0.0, 0.0, MU_EARTH_MOON);
+    assert(near_it > 10.0, "the potential is large beside the Moon");
+    assert(nearer > near_it, "... and larger closer by");
+    return 0;
+}
+
+# The five points as a record: equality and JSON.
+fn record() {
+    test_group("LagrangePoints");
+    var a: FalakLagrangePoints;
+    var b: FalakLagrangePoints;
+    var out: FalakBuf;
+    falak_buf_init(&out, 0);
+    memset(&a, 0, sizeof(FalakLagrangePoints));
+    a.l1.x = 0.5;
+    a.l5.z = -1.5;
+    assert_eq(falak_lagrange_points_to_json(&a, &out), FALAK_ERR_NONE, "its JSON");
+    var want = "{\"l1\":[0.5,0.0,0.0],\"l2\":[0.0,0.0,0.0],\"l3\":[0.0,0.0,0.0],\"l4\":[0.0,0.0,0.0],"
+        + "\"l5\":[0.0,0.0,-1.5]}";
+    assert(out.len == strlen(want) && memeq(out.ptr, want, out.len) == 1, "... by name");
+    assert_eq(falak_lagrange_points_from_json(&b, out.ptr, out.len, 0), FALAK_ERR_NONE, "... which reads back");
+    assert_eq(falak_lagrange_points_eq(&a, &b), 1, "... the same");
+    b.l5.z = 1.5;
+    assert_eq(falak_lagrange_points_eq(&a, &b), 0, "... and not with another L5");
+    falak_buf_drop(&out);
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    points();
+    equilibria();
+    motion();
+    record();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

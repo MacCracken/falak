@@ -3,7 +3,7 @@ from typing import NamedTuple
 
 import constants as K
 
-from .num import cos, div, exp, invalid, powi, require_all_finite, shown, sin, sqrt
+from .num import cos, div, exp, invalid, max_, powi, require_all_finite, shown, sin, sqrt
 
 J2_EARTH, J3_EARTH, R_EARTH, MU_SUN = (K.value(n) for n in ("J2_EARTH", "J3_EARTH", "R_EARTH", "MU_SUN"))
 SOLAR_PRESSURE_1AU, AU_METRES = K.value("SOLAR_PRESSURE_1AU"), K.value("AU_METRES")
@@ -100,7 +100,7 @@ def srp_acceleration(position, sun_position, cr, area_mass_ratio):
 
 def third_body_acceleration(position, third_body_position, mu_third):
     """Battin's form of μ(d/d³ − s/s³): −μ/d³ · (r + f(q)·s), q = r·(r − 2s)/s², f(q) = (1 + q)^(3/2) − 1. The two attractions
-    nearly cancel when the third body is far, and here they never meet."""
+    nearly cancel when the third body is far, and here they never meet. 1 + q is (d/s)², which can round below 0 beside the third body."""
     r, s = position, third_body_position
     d = (s[0] - r[0], s[1] - r[1], s[2] - r[2])
     d_mag = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
@@ -108,6 +108,6 @@ def third_body_acceleration(position, third_body_position, mu_third):
     if d_mag < 1e-10 or sqrt(s_sq) < 1e-10:
         return ZERO
     q = (r[0] * (r[0] - 2.0 * s[0]) + r[1] * (r[1] - 2.0 * s[1]) + r[2] * (r[2] - 2.0 * s[2])) / s_sq
-    fq = q * (3.0 + 3.0 * q + q * q) / (1.0 + powi(sqrt(1.0 + q), 3))
+    fq = q * (3.0 + 3.0 * q + q * q) / (1.0 + powi(sqrt(max_(1.0 + q, 0.0)), 3))
     factor = -mu_third / (d_mag * d_mag * d_mag)
     return (factor * (r[0] + fq * s[0]), factor * (r[1] + fq * s[1]), factor * (r[2] + fq * s[2]))

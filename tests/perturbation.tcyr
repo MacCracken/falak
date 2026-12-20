@@ -1,0 +1,217 @@
+# perturbation.tcyr — 1.1.0's tests of perturbation.rs: the oblateness terms and their secular rates, drag, sunlight and
+# a third body. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/perturbation.cyr"
+
+const MU_EARTH = 398600441800000.0;
+const LOW = 6778137.0;                      # 400 km up
+
+# Asserts that `got` is within `tol` of `want`.
+fn near(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(got - want) < tol, what);
+}
+
+# The length of a vector.
+#must_use
+fn length(v: *FalakVec3): f64 {
+    return f64_sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+}
+
+# Asserts that `v` is (x, y, z) exactly.
+fn is(v: *FalakVec3, x: f64, y: f64, z: f64, what: cstring): i64 {
+    return assert(v.x == x && v.y == y && v.z == z, what);
+}
+
+# rust src/perturbation.rs: j2_equatorial_symmetry, j2_polar_different, j2_magnitude_order, j2_zero_position
+# rust src/perturbation.rs: j3_much_smaller_than_j2
+fn oblateness() {
+    test_group("J2 and J3");
+    var v: FalakVec3;
+    var a: FalakVec3;
+    var b: FalakVec3;
+    _falak_vec3_set(&v, 7000000.0, 0.0, 0.0);
+    falak_j2_acceleration(&a, &v, MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH);
+    assert(a.z == 0.0 && a.y == 0.0, "on the equator J2 pulls along the radius");
+    assert(a.x < 0.0, "... inwards");
+    _falak_vec3_set(&v, 0.0, 0.0, 7000000.0);
+    falak_j2_acceleration(&b, &v, MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH);
+    # 1 − 5·0 against 3 − 5·1: over a pole it pushes outwards, twice as hard.
+    near(length(&b) / length(&a), 2.0, 0.000000000000001, "over a pole it is twice as large");
+    assert(b.z > 0.0, "... and outwards");
+    _falak_vec3_set(&v, LOW, 0.0, 0.0);
+    falak_j2_acceleration(&a, &v, MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH);
+    assert(length(&a) > 0.001 && length(&a) < 0.1, "400 km up it is about 1 cm/s²");
+    _falak_vec3_set(&v, 0.0, 0.0, 0.0);
+    falak_j2_acceleration(&a, &v, MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH);
+    is(&a, 0.0, 0.0, 0.0, "at the centre it is 0");
+    falak_j3_acceleration(&a, &v, MU_EARTH, FALAK_J3_EARTH, FALAK_R_EARTH);
+    is(&a, 0.0, 0.0, 0.0, "... and so is J3");
+    _falak_vec3_set(&v, LOW, 0.0, LOW);
+    falak_j2_acceleration(&a, &v, MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH);
+    falak_j3_acceleration(&b, &v, MU_EARTH, FALAK_J3_EARTH, FALAK_R_EARTH);
+    assert(length(&b) < length(&a) * 0.01, "J3 is under a hundredth of J2");
+    assert(length(&b) > 0.0, "... and not nothing");
+    falak_j3_acceleration(&v, &v, MU_EARTH, FALAK_J3_EARTH, FALAK_R_EARTH);
+    is(&v, b.x, b.y, b.z, "the result can go over the position");
+    return 0;
+}
+
+# The secular rates of an orbit about the Earth that has them.
+fn rates(out, a: f64, e: f64, i: f64): i64 {
+    var code = falak_j2_secular_rates(out, a, e, i, MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH, 0);
+    return assert_eq(code, FALAK_ERR_NONE, "an orbit");
+}
+
+# Asserts that an orbit is refused with this code, the output as it was.
+fn no_rates(a: f64, e: f64, mu: f64, code, what: cstring): i64 {
+    var out: f64[2];
+    out[0] = 7.0;
+    out[1] = 7.0;
+    assert_eq(falak_j2_secular_rates(&out, a, e, 0.9, mu, FALAK_J2_EARTH, FALAK_R_EARTH, 0), code, what);
+    return assert(out[0] == 7.0 && out[1] == 7.0, "... with the output as it was");
+}
+
+# rust src/perturbation.rs: j2_secular_sun_sync, j2_secular_equatorial, j2_secular_critical_inclination
+# rust src/perturbation.rs: j2_secular_invalid, j2_secular_rates_validate_eccentricity
+fn secular() {
+    test_group("the secular rates of J2");
+    var out: f64[2];
+    rates(&out, FALAK_R_EARTH + 786000.0, 0.0, _falak_to_radians(98.6));
+    var node: f64 = out[0];
+    near(_falak_to_degrees(node) * 86400.0, 0.9856, 0.1, "a Sun-synchronous orbit's node turns once a year");
+    rates(&out, 7000000.0, 0.0, 0.0);
+    assert(out[0] < 0.0, "over the equator the node goes back");
+    assert(out[1] > 0.0, "... and the periapsis forward");
+    rates(&out, 26560000.0, 0.7, _falak_to_radians(63.4));
+    var still: f64 = out[1];
+    near(still, 0.0, 0.0000000001, "near the critical inclination the periapsis stays");
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    no_rates(-1.0, 0.0, MU_EARTH, bad, "a negative axis");
+    no_rates(7000000.0, 0.0, -1.0, bad, "a negative mu");
+    no_rates(7000000.0, -0.1, MU_EARTH, bad, "a negative eccentricity");
+    no_rates(7000000.0, 1.0, MU_EARTH, bad, "a parabola");
+    no_rates(7000000.0, F64_NAN, MU_EARTH, FALAK_ERR_NON_FINITE, "a NaN");
+    no_rates(F64_INFINITY, 0.1, MU_EARTH, FALAK_ERR_NON_FINITE, "an infinity");
+    return 0;
+}
+
+# rust src/perturbation.rs: drag_opposes_velocity, drag_decreases_with_altitude, drag_below_surface
+# rust src/perturbation.rs: atmosphere_relative_velocity_equatorial_leo
+fn drag() {
+    test_group("drag");
+    var air: FalakAtmosphereParams;
+    var at: FalakVec3;
+    var v: FalakVec3;
+    var a: FalakVec3;
+    var b: FalakVec3;
+    falak_atmosphere_params_new(&air, 2.2, 0.01, 1.225, 0.0, 8500.0, FALAK_R_EARTH);
+    _falak_vec3_set(&at, LOW, 0.0, 0.0);
+    _falak_vec3_set(&v, 0.0, 7700.0, 0.0);
+    falak_drag_acceleration(&a, &at, &v, &air);
+    assert(a.y < 0.0 && a.x == 0.0 && a.z == 0.0, "it is against the velocity");
+    _falak_vec3_set(&at, FALAK_R_EARTH + 200000.0, 0.0, 0.0);
+    falak_drag_acceleration(&a, &at, &v, &air);
+    _falak_vec3_set(&at, FALAK_R_EARTH + 800000.0, 0.0, 0.0);
+    falak_drag_acceleration(&b, &at, &v, &air);
+    assert(length(&a) > length(&b) * 10.0, "it falls with altitude");
+    _falak_vec3_set(&at, FALAK_R_EARTH - 1.0, 0.0, 0.0);
+    falak_drag_acceleration(&a, &at, &v, &air);
+    is(&a, 0.0, 0.0, 0.0, "under the surface it is 0");
+
+    # The atmosphere turns with the Earth, which takes ω·r off the speed of an eastward orbit: about 14 % off its drag.
+    var speed: f64 = f64_sqrt(MU_EARTH / LOW);
+    var spin: f64 = FALAK_EARTH_ROTATION_RATE * LOW;
+    _falak_vec3_set(&at, LOW, 0.0, 0.0);
+    _falak_vec3_set(&v, 0.0, speed, 0.0);
+    var rel: FalakVec3;
+    falak_atmosphere_relative_velocity(&rel, &at, &v, FALAK_EARTH_ROTATION_RATE);
+    is(&rel, 0.0, speed - spin, 0.0, "the velocity in the atmosphere");
+    falak_atmosphere_params_new(&air, 2.2, 0.01, 0.00000000001, 400000.0, 60000.0, FALAK_R_EARTH);
+    falak_drag_acceleration(&a, &at, &v, &air);
+    falak_drag_acceleration(&b, &at, &rel, &air);
+    var ratio: f64 = speed / (speed - spin);
+    near(a.y / b.y, ratio * ratio, 0.000000000001, "the inertial velocity overstates drag by its square");
+    near(a.y / b.y, 1.14, 0.01, "... 14 %");
+    _falak_vec3_set(&at, 0.0, 0.0, LOW);
+    falak_atmosphere_relative_velocity(&rel, &at, &v, FALAK_EARTH_ROTATION_RATE);
+    is(&rel, v.x, v.y, v.z, "on the axis nothing is taken off");
+    return 0;
+}
+
+# rust src/perturbation.rs: srp_direction, srp_decreases_with_distance, third_body_tidal, third_body_zero
+fn sun_and_moon() {
+    test_group("sunlight and a third body");
+    var at: FalakVec3;
+    var sun: FalakVec3;
+    var a: FalakVec3;
+    var b: FalakVec3;
+    _falak_vec3_set(&at, 0.0, 0.0, 0.0);
+    _falak_vec3_set(&sun, FALAK_AU_METRES, 0.0, 0.0);
+    falak_srp_acceleration(&a, &at, &sun, 1.5, 0.01);
+    assert(a.x < 0.0 && a.y == 0.0 && a.z == 0.0, "sunlight pushes away from the Sun");
+    near(a.x / (FALAK_SOLAR_PRESSURE_1AU * 1.5 * 0.01), -1.0, 0.000000000000001, "... with its pressure at 1 au");
+    _falak_vec3_set(&sun, 2.0 * FALAK_AU_METRES, 0.0, 0.0);
+    falak_srp_acceleration(&b, &at, &sun, 1.5, 0.01);
+    near(a.x / b.x, 4.0, 0.000000000000001, "at twice the distance a quarter");
+
+    _falak_vec3_set(&at, LOW, 0.0, 0.0);
+    _falak_vec3_set(&sun, 384400000.0, 0.0, 0.0);
+    falak_third_body_acceleration(&a, &at, &sun, 4902800000000.0);
+    # 2μr/d³ to the first order in r/d.
+    assert(length(&a) > 0.0000001 && length(&a) < 0.00001, "the Moon on a low orbit: about 1e-6 m/s²");
+    assert(a.x > 0.0, "... towards it");
+    _falak_vec3_set(&sun, 0.0, 0.0, 0.0);
+    falak_third_body_acceleration(&a, &at, &sun, 10000000000.0);
+    is(&a, 0.0, 0.0, 0.0, "a third body at the centre gives nothing");
+    # A hair from the third body (d/s)² rounds below 0.
+    _falak_vec3_set(&at, 1048575.9999999994, 0.0, 0.0);
+    _falak_vec3_set(&sun, 1048575.9999999999, 0.0, 0.0);
+    falak_third_body_acceleration(&a, &at, &sun, 4902800000000.0);
+    assert(_falak_is_finite(a.x) == 1 && a.x > 0.0, "beside the third body it is finite, and towards it");
+    return 0;
+}
+
+# The parameters: equality field by field and their JSON.
+fn record() {
+    test_group("AtmosphereParams");
+    var a: FalakAtmosphereParams;
+    var b: FalakAtmosphereParams;
+    var out: FalakBuf;
+    falak_buf_init(&out, 0);
+    falak_atmosphere_params_new(&a, 2.2, 0.01, 1.225, 0.0, 8500.0, 6378137.0);
+    assert_eq(falak_atmosphere_params_to_json(&a, &out), FALAK_ERR_NONE, "its JSON");
+    var want = "{\"cd\":2.2,\"area_mass_ratio\":0.01,\"rho0\":1.225,\"h0\":0.0,\"h_scale\":8500.0,"
+        + "\"r_body\":6378137.0}";
+    assert(out.len == strlen(want) && memeq(out.ptr, want, out.len) == 1, "... by name");
+    assert_eq(falak_atmosphere_params_from_json(&b, out.ptr, out.len, 0), FALAK_ERR_NONE, "... which reads back");
+    assert_eq(falak_atmosphere_params_eq(&a, &b), 1, "... the same");
+    b.r_body = 0.0;
+    assert_eq(falak_atmosphere_params_eq(&a, &b), 0, "... and not with another radius");
+    falak_buf_drop(&out);
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    oblateness();
+    secular();
+    drag();
+    sun_and_moon();
+    record();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

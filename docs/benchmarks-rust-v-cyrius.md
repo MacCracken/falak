@@ -8,8 +8,8 @@ plan §9). Speed is measured, never gated; a claim of a speedup carries its numb
 "folded" and a twin has nothing to be compared with.
 
 **Method for the twins**: the least of five runs on one pinned core, less a floor (the same loop with no call). A run counts only if
-other processes used under 3 % of the host while it ran. M2's nine and M3's nine were taken on 2026-12-19 at cyrius 6.7.22; their minima spread by 0.4 to 5 %
-from run to run. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
+other processes used under 3 % of the host while it ran. M2's nine, M3's nine and M4's first three were taken on 2026-12-19 at cyrius 6.7.22; their minima spread by
+0.4 to 5 % from run to run, and the shortest, `stellar_mass_to_mu`, by 10 %. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
 
 Figures are ns per call. "—" is a twin not yet landed.
 
@@ -32,13 +32,13 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `gmst` | folded | 30 |
 | `propagate::kepler(1_period)` | 56.2 | — |
 | `propagate::cowell(100s;dt=10)` | 436 | — |
-| `j2_acceleration` | folded | — |
+| `j2_acceleration` | folded | 28 |
 | `propellant_mass_fraction` | 7.4 | — |
 | `escape_delta_v` | 8.0 | — |
 | `nbody_leapfrog_step(2)` | 53.1 | — |
 | `nbody_rk4_step(2)` | 149 | — |
-| `stellar_mass_to_mu` | folded | — |
-| `orbital_to_gravity_force` | folded | — |
+| `stellar_mass_to_mu` | folded | 2 |
+| `orbital_to_gravity_force` | folded | 8 |
 | `solve_kepler_elliptic(e=0.999;M=0.03)` | 147 | 1,463 (10.0×) |
 | `solve_kepler_hyperbolic(e=2;M=100)` | 106 | 1,305 (12.3×) |
 | `lambert(300d;heliocentric)` | 400 | — |

@@ -354,6 +354,13 @@ def place(r):
     return d * math.sin(c) * math.cos(t), d * math.sin(c) * math.sin(t), d * math.cos(c)
 
 
+def third_body(r):
+    """A satellite low over its body, one time in four beside the third body instead, as near as a centimetre."""
+    third = r.choice((vec(r, 3.6e8, 4.1e8), vec(r, 1.4e11, 1.6e11), vec(r, 1e8, 1e13)))
+    at = leo(r) if r.random() < 0.75 else tuple(a + b for a, b in zip(third, vec(r, 1e-2, 1e9)))
+    return (*at, *third, r.choice((SUN, MOON)))
+
+
 def date(r):
     return r.randrange(-4712, 10000), r.randrange(1, 13), r.choice((float(r.randrange(1, 29)), r.uniform(1.0, 29.0)))
 
@@ -436,9 +443,8 @@ CASES = [
          lambda *v: perturbation.atmosphere_relative_velocity(v[:3], v[3:6], v[6]), F.atmosphere_relative_velocity, "vvv"),
     Case("perturbation.srp_acceleration", lambda r: (*leo(r), *vec(r, 1e10, 1e12), r.uniform(1.0, 2.0), lg(r, 1e-3, 1.0)),
          lambda *v: perturbation.srp_acceleration(v[:3], v[3:6], *v[6:]), F.srp, "vvv"),
-    Case("perturbation.third_body_acceleration", lambda r: (*leo(r), *r.choice((vec(r, 3.6e8, 4.1e8), vec(r, 1.4e11, 1.6e11),
-                                                                                 vec(r, 1e8, 1e13))), r.choice((SUN, MOON))),
-         lambda *v: perturbation.third_body_acceleration(v[:3], v[3:6], v[6]), F.third_body, "vvv"),
+    Case("perturbation.third_body_acceleration", third_body, lambda *v: perturbation.third_body_acceleration(v[:3], v[3:6], v[6]), F.third_body, "vvv",
+         edges=((1048575.9999999994, 0.0, 0.0, 1048575.9999999999, 0.0, 0.0, MOON),)),
     # cr3bp
     Case("cr3bp.lagrange_points", lambda r: (r.choice((lg(r, 1e-12, 0.5), r.uniform(1e-3, 0.5), 0.5, 3.003e-6, 0.01215)),),
          lambda mu: (lambda p: (p.l1[0], p.l2[0], p.l3[0], *p.l4[:2], *p.l5[:2]))(cr3bp.lagrange_points(mu)), F.lagrange, "rrrrrrr", 4),

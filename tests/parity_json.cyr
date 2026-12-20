@@ -8,7 +8,6 @@
 #must_use
 fn _par_shape(ty, n): i64 {
     if (_par_eq(ty, n, "ImpulsiveBurn") == 1) { return "3delta_v\01magnitude\0"; }
-    if (_par_eq(ty, n, "LagrangePoints") == 1) { return "3l1\03l2\03l3\03l4\03l5\0"; }
     if (_par_eq(ty, n, "CombinedManeuver") == 1) {
         return "1delta_v\01separate_delta_v\01savings\01v_initial\01v_final\0"
             + "ddelta_v1\0ddelta_v2\0dinclination_change_1\0dinclination_change_2\0";
@@ -158,6 +157,18 @@ fn _par_codec(ty, n, p, len, err: *FalakError, out: *FalakBuf): (i64, i64) {
         var info: FalakEclipseInfo;
         e = falak_eclipse_info_from_json(&info, p, len, err);
         if (e == FALAK_ERR_NONE) { e = falak_eclipse_info_to_json(&info, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "AtmosphereParams") == 1) {
+        var air: FalakAtmosphereParams;
+        e = falak_atmosphere_params_from_json(&air, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_atmosphere_params_to_json(&air, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "LagrangePoints") == 1) {
+        var points: FalakLagrangePoints;
+        e = falak_lagrange_points_from_json(&points, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_lagrange_points_to_json(&points, out); }
         return (1, e);
     }
     var r: FalakJson;

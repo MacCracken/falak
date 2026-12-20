@@ -8,7 +8,7 @@ Keplerian orbits, transfer maneuvers, perturbation models, N-body simulation, ep
 
 ## Status
 
-**Falak is being ported from Rust to Cyrius, and the port is at its beginning**: so far its bundle holds the orbital elements, Kepler's equation, state vectors, the reference frames, dates, the planets, the Moon and eclipses, and what they stand on. It ships as 2.0.0. Progress is in [`state.md`](docs/development/state.md), and the [port plan](docs/development/falak-port-plan.md) says what comes when.
+**Falak is being ported from Rust to Cyrius, and the port is at its beginning**: so far its bundle holds the orbital elements, Kepler's equation, state vectors, the reference frames, dates, the planets, the Moon and eclipses, perturbations, the restricted three-body problem and the bridge conversions, and what they stand on. It ships as 2.0.0. Progress is in [`state.md`](docs/development/state.md), and the [port plan](docs/development/falak-port-plan.md) says what comes when.
 
 Until then, use the Rust crate. 1.1.0 is the final Rust release; it stays on crates.io and receives no new features. Its examples are in [its README](rust-old/README.md).
 

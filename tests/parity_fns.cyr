@@ -5,10 +5,10 @@
 # Calls the function that the `n` bytes at `p` name on the row's inputs and records what it gives: 1, or 0 for no such
 # function. One that can fail starts with 7.0 in each cell of its output, which a refusal has to leave.
 fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
-    var out: f64[6];
+    var out: f64[15];
     var in_at = &_par_in_val;
     var k = 0;
-    while (k < 6) {
+    while (k < 15) {
         out[k] = 7.0;
         k = k + 1;
     }
@@ -225,6 +225,98 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
     }
     if (_par_eq(p, n, "ephemeris::overlap_fraction") == 1) {
         return 1 + _par_got_f(_falak_overlap_fraction(x0, x1, x2));
+    }
+    if (_par_eq(p, n, "perturbation::j2_acceleration") == 1) {
+        falak_j2_acceleration(&out, in_at + 0, x3, x4, x5);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "perturbation::j2_secular_rates") == 1) {
+        var code = falak_j2_secular_rates(&out, x0, x1, x2, x3, x4, x5, err);
+        return 1 + _par_got_code(code, &out, "ff", err, text);
+    }
+    if (_par_eq(p, n, "perturbation::j3_acceleration") == 1) {
+        falak_j3_acceleration(&out, in_at + 0, x3, x4, x5);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "perturbation::drag_acceleration") == 1) {
+        falak_drag_acceleration(&out, in_at + 0, in_at + 24, in_at + 48);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "perturbation::atmosphere_relative_velocity") == 1) {
+        falak_atmosphere_relative_velocity(&out, in_at + 0, in_at + 24, x6);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "perturbation::srp_acceleration") == 1) {
+        falak_srp_acceleration(&out, in_at + 0, in_at + 24, x6, x7);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "perturbation::third_body_acceleration") == 1) {
+        falak_third_body_acceleration(&out, in_at + 0, in_at + 24, x6);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "cr3bp::lagrange_points") == 1) {
+        var code = falak_cr3bp_lagrange_points(&out, x0, err);
+        return 1 + _par_got_code(code, &out, "fffffffffffffff", err, text);
+    }
+    if (_par_eq(p, n, "cr3bp::jacobi_constant") == 1) {
+        return 1 + _par_got_f(falak_cr3bp_jacobi_constant(in_at + 0, x6));
+    }
+    if (_par_eq(p, n, "cr3bp::pseudo_potential") == 1) {
+        return 1 + _par_got_f(falak_cr3bp_pseudo_potential(x0, x1, x2, x3));
+    }
+    if (_par_eq(p, n, "cr3bp::zero_velocity_value") == 1) {
+        return 1 + _par_got_f(falak_cr3bp_zero_velocity_value(x0, x1, x2, x3));
+    }
+    if (_par_eq(p, n, "cr3bp::equations_of_motion") == 1) {
+        falak_cr3bp_equations_of_motion(&out, in_at + 0, x6);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffffff", err, text);
+    }
+    if (_par_eq(p, n, "cr3bp::collinear_force") == 1) {
+        return 1 + _par_got_f(_falak_collinear_force(x0, x1));
+    }
+    if (_par_eq(p, n, "cr3bp::collinear_force_derivative") == 1) {
+        return 1 + _par_got_f(_falak_collinear_force_derivative(x0, x1));
+    }
+    if (_par_eq(p, n, "bridge::stellar_mass_to_mu") == 1) {
+        return 1 + _par_got_f(falak_stellar_mass_to_mu(x0));
+    }
+    if (_par_eq(p, n, "bridge::luminosity_to_habitable_zone_au") == 1) {
+        return 1 + _par_got_f(falak_luminosity_to_habitable_zone_au(x0));
+    }
+    if (_par_eq(p, n, "bridge::orbital_to_gravity_force") == 1) {
+        return 1 + _par_got_f(falak_orbital_to_gravity_force(in_at + 0, x3, x4));
+    }
+    if (_par_eq(p, n, "bridge::escape_energy_deficit") == 1) {
+        return 1 + _par_got_f(falak_escape_energy_deficit(x0, x1, x2));
+    }
+    if (_par_eq(p, n, "bridge::solar_distance_to_insolation") == 1) {
+        return 1 + _par_got_f(falak_solar_distance_to_insolation(x0, x1, x2));
+    }
+    if (_par_eq(p, n, "bridge::eccentricity_to_climate_variation") == 1) {
+        return 1 + _par_got_f(falak_eccentricity_to_climate_variation(x0));
+    }
+    if (_par_eq(p, n, "bridge::stellar_luminosity") == 1) {
+        return 1 + _par_got_f(falak_stellar_luminosity(x0, x1));
+    }
+    if (_par_eq(p, n, "bridge::temperature_to_mass_kg") == 1) {
+        return 1 + _par_got_f(falak_temperature_to_mass_kg(x0));
+    }
+    if (_par_eq(p, n, "bridge::orbital_to_gravity_force_vector") == 1) {
+        falak_orbital_to_gravity_force_vector(&out, in_at + 0, x3, x4);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "bridge::specific_orbital_energy") == 1) {
+        return 1 + _par_got_f(falak_specific_orbital_energy(x0, x1, x2));
+    }
+    if (_par_eq(p, n, "bridge::orbital_distance_extremes_au") == 1) {
+        var y0, y1 = falak_orbital_distance_extremes_au(x0, x1);
+        return 1 + _par_got_f(y0) + _par_got_f(y1);
+    }
+    if (_par_eq(p, n, "bridge::obliquity_forcing") == 1) {
+        return 1 + _par_got_f(falak_obliquity_forcing(x0));
+    }
+    if (_par_eq(p, n, "bridge::precession_period_years") == 1) {
+        return 1 + _par_got_f(falak_precession_period_years(x0, x1));
     }
     return 0;
 }

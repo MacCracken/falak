@@ -45,6 +45,9 @@ modules = [
     "src/frame.cyr",
     "src/ephemeris_data.cyr",
     "src/ephemeris.cyr",
+    "src/perturbation.cyr",
+    "src/cr3bp.cyr",
+    "src/bridge.cyr",
 ]
 
 # [features]: none. A Cyrius feature must select an optional dependency, so `physics` (impetus) stays a reserved name until

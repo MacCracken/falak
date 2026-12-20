@@ -5,14 +5,14 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**144 of 403 tests, 18 of 42 benches, 0 of 5 examples accounted for**.
+**188 of 403 tests, 21 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
 | M1 | 10 of 10 |  |  |
 | M2 | 52 of 52 | 9 of 9 |  |
 | M3 | 82 of 82 | 9 of 9 |  |
-| M4 | 0 of 73 | 0 of 5 |  |
+| M4 | 44 of 73 | 3 of 5 |  |
 | M5 | 0 of 52 | 0 of 7 |  |
 | M6 | 0 of 48 | 0 of 5 |  |
 | M7 | 0 of 59 | 0 of 7 |  |
@@ -21,32 +21,32 @@
 
 | File | Name | Milestone | Ported by |
 |---|---|---|---|
-| `src/bridge.rs` | `sun_mu` | M4 | — |
-| `src/bridge.rs` | `habitable_zone_sun` | M4 | — |
-| `src/bridge.rs` | `habitable_zone_zero` | M4 | — |
-| `src/bridge.rs` | `gravity_force_earth_surface` | M4 | — |
-| `src/bridge.rs` | `escape_energy_bound` | M4 | — |
-| `src/bridge.rs` | `insolation_earth` | M4 | — |
-| `src/bridge.rs` | `climate_variation_circular` | M4 | — |
-| `src/bridge.rs` | `climate_variation_eccentric` | M4 | — |
-| `src/bridge.rs` | `stellar_luminosity_sun` | M4 | — |
-| `src/bridge.rs` | `temperature_to_mass_sun` | M4 | — |
-| `src/bridge.rs` | `gravity_force_vector_direction` | M4 | — |
-| `src/bridge.rs` | `specific_energy_bound` | M4 | — |
-| `src/bridge.rs` | `orbital_distance_extremes` | M4 | — |
-| `src/bridge.rs` | `obliquity_forcing_earth` | M4 | — |
-| `src/bridge.rs` | `precession_period_earth` | M4 | — |
-| `src/bridge.rs` | `orbital_distance_extremes_open_orbits` | M4 | — |
-| `src/cr3bp.rs` | `lagrange_points_earth_moon` | M4 | — |
-| `src/cr3bp.rs` | `lagrange_points_sun_earth` | M4 | — |
-| `src/cr3bp.rs` | `lagrange_points_are_equilibria` | M4 | — |
-| `src/cr3bp.rs` | `jacobi_constant_conserved` | M4 | — |
-| `src/cr3bp.rs` | `jacobi_ordering` | M4 | — |
-| `src/cr3bp.rs` | `equations_of_motion_symmetry` | M4 | — |
-| `src/cr3bp.rs` | `pseudo_potential_at_primaries` | M4 | — |
-| `src/cr3bp.rs` | `lagrange_invalid_mu` | M4 | — |
-| `src/cr3bp.rs` | `lagrange_points_reject_nan` | M4 | — |
-| `src/cr3bp.rs` | `collinear_points_are_equilibria` | M4 | — |
+| `src/bridge.rs` | `sun_mu` | M4 | `tests/bridge.tcyr:24` |
+| `src/bridge.rs` | `habitable_zone_sun` | M4 | `tests/bridge.tcyr:24` |
+| `src/bridge.rs` | `habitable_zone_zero` | M4 | `tests/bridge.tcyr:24` |
+| `src/bridge.rs` | `gravity_force_earth_surface` | M4 | `tests/bridge.tcyr:39` |
+| `src/bridge.rs` | `escape_energy_bound` | M4 | `tests/bridge.tcyr:39` |
+| `src/bridge.rs` | `insolation_earth` | M4 | `tests/bridge.tcyr:66` |
+| `src/bridge.rs` | `climate_variation_circular` | M4 | `tests/bridge.tcyr:66` |
+| `src/bridge.rs` | `climate_variation_eccentric` | M4 | `tests/bridge.tcyr:66` |
+| `src/bridge.rs` | `stellar_luminosity_sun` | M4 | `tests/bridge.tcyr:24` |
+| `src/bridge.rs` | `temperature_to_mass_sun` | M4 | `tests/bridge.tcyr:24` |
+| `src/bridge.rs` | `gravity_force_vector_direction` | M4 | `tests/bridge.tcyr:39` |
+| `src/bridge.rs` | `specific_energy_bound` | M4 | `tests/bridge.tcyr:40` |
+| `src/bridge.rs` | `orbital_distance_extremes` | M4 | `tests/bridge.tcyr:67` |
+| `src/bridge.rs` | `obliquity_forcing_earth` | M4 | `tests/bridge.tcyr:66` |
+| `src/bridge.rs` | `precession_period_earth` | M4 | `tests/bridge.tcyr:67` |
+| `src/bridge.rs` | `orbital_distance_extremes_open_orbits` | M4 | `tests/bridge.tcyr:67` |
+| `src/cr3bp.rs` | `lagrange_points_earth_moon` | M4 | `tests/cr3bp.tcyr:40` |
+| `src/cr3bp.rs` | `lagrange_points_sun_earth` | M4 | `tests/cr3bp.tcyr:40` |
+| `src/cr3bp.rs` | `lagrange_points_are_equilibria` | M4 | `tests/cr3bp.tcyr:82` |
+| `src/cr3bp.rs` | `jacobi_constant_conserved` | M4 | `tests/cr3bp.tcyr:82` |
+| `src/cr3bp.rs` | `jacobi_ordering` | M4 | `tests/cr3bp.tcyr:83` |
+| `src/cr3bp.rs` | `equations_of_motion_symmetry` | M4 | `tests/cr3bp.tcyr:113` |
+| `src/cr3bp.rs` | `pseudo_potential_at_primaries` | M4 | `tests/cr3bp.tcyr:113` |
+| `src/cr3bp.rs` | `lagrange_invalid_mu` | M4 | `tests/cr3bp.tcyr:40` |
+| `src/cr3bp.rs` | `lagrange_points_reject_nan` | M4 | `tests/cr3bp.tcyr:41` |
+| `src/cr3bp.rs` | `collinear_points_are_equilibria` | M4 | `tests/cr3bp.tcyr:82` |
 | `src/ephemeris.rs` | `j2000_epoch` | M3 | `tests/ephemeris.tcyr:55` |
 | `src/ephemeris.rs` | `known_date_sputnik` | M3 | `tests/ephemeris.tcyr:55` |
 | `src/ephemeris.rs` | `calendar_roundtrip` | M3 | `tests/ephemeris.tcyr:55` |
@@ -282,24 +282,24 @@
 | `src/orbit.rs` | `parabolic_semi_latus_rectum` | M2 | `tests/orbit.tcyr:86` |
 | `src/orbit.rs` | `orbit_classes_are_exclusive` | M2 | `tests/orbit.tcyr:31` |
 | `src/orbit.rs` | `serde_validates` | M2 | `tests/orbit.tcyr:143` |
-| `src/perturbation.rs` | `j2_equatorial_symmetry` | M4 | — |
-| `src/perturbation.rs` | `j2_polar_different` | M4 | — |
-| `src/perturbation.rs` | `j2_magnitude_order` | M4 | — |
-| `src/perturbation.rs` | `j2_zero_position` | M4 | — |
-| `src/perturbation.rs` | `j2_secular_sun_sync` | M4 | — |
-| `src/perturbation.rs` | `j2_secular_equatorial` | M4 | — |
-| `src/perturbation.rs` | `j2_secular_critical_inclination` | M4 | — |
-| `src/perturbation.rs` | `j2_secular_invalid` | M4 | — |
-| `src/perturbation.rs` | `j3_much_smaller_than_j2` | M4 | — |
-| `src/perturbation.rs` | `drag_opposes_velocity` | M4 | — |
-| `src/perturbation.rs` | `drag_decreases_with_altitude` | M4 | — |
-| `src/perturbation.rs` | `drag_below_surface` | M4 | — |
-| `src/perturbation.rs` | `srp_direction` | M4 | — |
-| `src/perturbation.rs` | `srp_decreases_with_distance` | M4 | — |
-| `src/perturbation.rs` | `third_body_tidal` | M4 | — |
-| `src/perturbation.rs` | `third_body_zero` | M4 | — |
-| `src/perturbation.rs` | `j2_secular_rates_validate_eccentricity` | M4 | — |
-| `src/perturbation.rs` | `atmosphere_relative_velocity_equatorial_leo` | M4 | — |
+| `src/perturbation.rs` | `j2_equatorial_symmetry` | M4 | `tests/perturbation.tcyr:35` |
+| `src/perturbation.rs` | `j2_polar_different` | M4 | `tests/perturbation.tcyr:35` |
+| `src/perturbation.rs` | `j2_magnitude_order` | M4 | `tests/perturbation.tcyr:35` |
+| `src/perturbation.rs` | `j2_zero_position` | M4 | `tests/perturbation.tcyr:35` |
+| `src/perturbation.rs` | `j2_secular_sun_sync` | M4 | `tests/perturbation.tcyr:84` |
+| `src/perturbation.rs` | `j2_secular_equatorial` | M4 | `tests/perturbation.tcyr:84` |
+| `src/perturbation.rs` | `j2_secular_critical_inclination` | M4 | `tests/perturbation.tcyr:84` |
+| `src/perturbation.rs` | `j2_secular_invalid` | M4 | `tests/perturbation.tcyr:85` |
+| `src/perturbation.rs` | `j3_much_smaller_than_j2` | M4 | `tests/perturbation.tcyr:36` |
+| `src/perturbation.rs` | `drag_opposes_velocity` | M4 | `tests/perturbation.tcyr:108` |
+| `src/perturbation.rs` | `drag_decreases_with_altitude` | M4 | `tests/perturbation.tcyr:108` |
+| `src/perturbation.rs` | `drag_below_surface` | M4 | `tests/perturbation.tcyr:108` |
+| `src/perturbation.rs` | `srp_direction` | M4 | `tests/perturbation.tcyr:151` |
+| `src/perturbation.rs` | `srp_decreases_with_distance` | M4 | `tests/perturbation.tcyr:151` |
+| `src/perturbation.rs` | `third_body_tidal` | M4 | `tests/perturbation.tcyr:151` |
+| `src/perturbation.rs` | `third_body_zero` | M4 | `tests/perturbation.tcyr:151` |
+| `src/perturbation.rs` | `j2_secular_rates_validate_eccentricity` | M4 | `tests/perturbation.tcyr:85` |
+| `src/perturbation.rs` | `atmosphere_relative_velocity_equatorial_leo` | M4 | `tests/perturbation.tcyr:109` |
 | `src/propagate.rs` | `kepler_full_period` | M7 | — |
 | `src/propagate.rs` | `kepler_half_period` | M7 | — |
 | `src/propagate.rs` | `kepler_backward` | M7 | — |
@@ -441,13 +441,13 @@
 | `benches/benchmarks.rs` | `gmst` | M3 | `tests/ephemeris.bcyr:57` |
 | `benches/benchmarks.rs` | `propagate::kepler(1_period)` | M7 | — |
 | `benches/benchmarks.rs` | `propagate::cowell(100s;dt=10)` | M7 | — |
-| `benches/benchmarks.rs` | `j2_acceleration` | M4 | — |
+| `benches/benchmarks.rs` | `j2_acceleration` | M4 | `tests/forces.bcyr:56` |
 | `benches/benchmarks.rs` | `propellant_mass_fraction` | M4 | — |
 | `benches/benchmarks.rs` | `escape_delta_v` | M4 | — |
 | `benches/benchmarks.rs` | `nbody_leapfrog_step(2)` | M6 | — |
 | `benches/benchmarks.rs` | `nbody_rk4_step(2)` | M6 | — |
-| `benches/benchmarks.rs` | `stellar_mass_to_mu` | M4 | — |
-| `benches/benchmarks.rs` | `orbital_to_gravity_force` | M4 | — |
+| `benches/benchmarks.rs` | `stellar_mass_to_mu` | M4 | `tests/forces.bcyr:56` |
+| `benches/benchmarks.rs` | `orbital_to_gravity_force` | M4 | `tests/forces.bcyr:56` |
 | `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.999;M=0.03)` | M2 | `tests/kepler.bcyr:64` |
 | `benches/benchmarks.rs` | `solve_kepler_hyperbolic(e=2;M=100)` | M2 | `tests/kepler.bcyr:64` |
 | `benches/benchmarks.rs` | `lambert(300d;heliocentric)` | M5 | — |
