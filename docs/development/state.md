@@ -24,12 +24,27 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M1 part 2: owned arrays, the errors with Rust's text, the JSON parts | done 2026-12-19 (e50d52f) |
 | M1 part 3: logging, and the milestone's close | done 2026-12-19 (e1f3d10). **M1 is complete** |
 | M2 part 1: the orbital elements, period and speed, Kepler's equation, the anomalies and the radius | done 2026-12-19 (3772e92); A27 and A28 accepted |
-| M2 part 2: elements to state and back, and the milestone's close | done 2026-12-19, to be committed. **M2 is complete** |
-| M3 Time and frames | next |
+| M2 part 2: elements to state and back, and the milestone's close | done 2026-12-19 (a44be6b). **M2 is complete** |
+| M3 part 1: the reference frames, precession and nutation | done 2026-12-19, to be committed |
+| M3 part 2: dates, sidereal time, the planets and the Moon, rise and set, eclipses | next |
 | M4–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M3 part 1, 2026-12-19
+
+- **`src/frame.cyr`**: perifocal, ECI, ECEF, geodetic and rotating frames; the IAU 2006 precession and obliquity; the IAU 1980 nutation by 9
+  terms and by 106. Rows A3, A10, A14 and A23 of [ADR 007](../adr/007-port-api-divergences.md).
+- **`src/nutation_data.cyr`**, generated: 1,083 coefficients, each held to its published source by `constants.py` and read back from the compiled
+  table by the replay.
+- **3,233 golden rows** for `frame`. The truth gate's worst figure over its 16 functions is 2.3 of K = 16. Altitudes from the pole to the equator
+  come back to 1e-8 m, where 1.1.0 is up to 4.5 m off beside a pole.
+- **The published examples hold**: Meeus 21.b and 22.a, and ERFA's own test of `nut80`.
+- **Planted faults**: 40. Two were missed, and neither changes a bit: each groups the factors of a constant another way and gives the same f64.
+- **The gate**: all 56 steps pass in 329 s, none skipped; 100 % of the 62 public functions run.
+- **31 Rust tests and 5 benches** of M3's 82 and 9 are ported. **The five benches are not timed yet**: another session kept the host at 61 % idle, and
+  a figure counts only from a quiet one. They are to be taken with M3 part 2's.
 
 ### M2 part 2, 2026-12-19
 
@@ -233,14 +248,14 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: twelve modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
-  `owned`, `error`, `logging`, `json`, `orbit` and `kepler`.
+- **Cyrius port**: fourteen modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+  `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated) and `frame`.
 
 ## Tests
 
-653 assertions in nine suites, the same on the three targets: `crmath` 192, `foundation` 126, `kepler` 54, `logging` 48, `mathx` 16, `numtext` 60,
-`orbit` 60, `parity` 11, `state` 86. They replay 28,119 golden rows. Two fuzz harnesses. The Rust test ledger stands at 62 of 403 (389 unit, 5 integration,
-9 doc).
+720 assertions in ten suites, the same on the three targets: `crmath` 192, `foundation` 126, `frame` 66, `kepler` 54, `logging` 48, `mathx` 16,
+`numtext` 60, `orbit` 60, `parity` 12, `state` 86. They replay 32,435 golden rows. Two fuzz harnesses. The Rust test ledger stands at 93 of 403 (389 unit,
+5 integration, 9 doc).
 
 ## Dependencies
 
@@ -253,6 +268,5 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M3 Time and frames** (plan §7): Julian dates, sidereal time, the planets, the Moon, rise and set and the eclipses; ECI, ECEF and geodetic;
-precession and nutation, with its generated table. R1, R8, R9 and R10, rows A1 to A3, A10 to A12, A14, A23 and A24 of
-[ADR 007](../adr/007-port-api-divergences.md), 82 Rust tests and 9 benches, compared with ERFA.
+**M3 part 2**: `ephemeris`. Julian and calendar dates, sidereal time, JPL's planets and Meeus's Moon, rise and set, and the two eclipse models,
+with rows A1, A2, A11, A12 and A24 of [ADR 007](../adr/007-port-api-divergences.md): 51 Rust tests and 4 benches. Then M3 closes, compared with ERFA.

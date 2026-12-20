@@ -1,0 +1,289 @@
+# frame.tcyr — 1.1.0's tests of frame.rs: the frames there and back, and the published examples of precession and
+# nutation. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/nutation_data.cyr"
+include "src/frame.cyr"
+
+const J2000 = 2451545.0;
+const MM = 0.0001;                          # a tenth of a millimetre: the rotations' own tolerance in 1.1.0's tests
+
+# Asserts that `got` is within `tol` of `want`.
+fn near(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(got - want) < tol, what);
+}
+
+# Asserts that each component of `v` is within `tol` of (x, y, z).
+fn at(v: *FalakVec3, x: f64, y: f64, z: f64, tol: f64, what: cstring): i64 {
+    var far: f64 = _falak_max(f64_abs(v.x - x), f64_abs(v.y - y));
+    far = _falak_max(far, f64_abs(v.z - z));
+    return assert(far < tol, what);
+}
+
+# The length of a vector.
+#must_use
+fn length(v: *FalakVec3): f64 {
+    return f64_sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+}
+
+# An angle in arcseconds.
+#must_use
+fn arcseconds(x: f64): f64 {
+    var deg: f64 = _falak_to_degrees(x);
+    return deg * 3600.0;
+}
+
+# rust src/frame.rs: perifocal_eci_identity, perifocal_eci_roundtrip, perifocal_eci_roundtrip_nonzero_w
+# rust src/frame.rs: perifocal_eci_preserves_magnitude, perifocal_eci_polar, eci_to_perifocal_out_of_plane
+fn perifocal() {
+    test_group("perifocal and ECI");
+    var v: FalakVec3;
+    var w: FalakVec3;
+    _falak_vec3_set(&v, 7000000.0, 0.0, 0.0);
+    falak_perifocal_to_eci(&w, &v, 0.0, 0.0, 0.0);
+    at(&w, 7000000.0, 0.0, 0.0, 0.000001, "with no angles the frames are one");
+    _falak_vec3_set(&v, 7000000.0, 3000000.0, 0.0);
+    falak_perifocal_to_eci(&w, &v, 1.2, 0.8, 0.5);
+    falak_eci_to_perifocal(&w, &w, 1.2, 0.8, 0.5);
+    at(&w, 7000000.0, 3000000.0, 0.0, MM, "there and back, the second over its own input");
+    _falak_vec3_set(&v, 5000000.0, 3000000.0, 1000000.0);
+    falak_perifocal_to_eci(&w, &v, 1.2, 0.8, 0.5);
+    falak_eci_to_perifocal(&w, &w, 1.2, 0.8, 0.5);
+    at(&w, 5000000.0, 3000000.0, 1000000.0, MM, "... and for a place out of the plane");
+    _falak_vec3_set(&v, 5000000.0, 3000000.0, 2000000.0);
+    falak_perifocal_to_eci(&w, &v, 2.1, 1.3, 0.7);
+    near(length(&w), length(&v), MM, "a rotation keeps the length");
+    _falak_vec3_set(&v, 7000000.0, 0.0, 0.0);
+    falak_perifocal_to_eci(&w, &v, 0.0, _FALAK_FRAC_PI_2, 0.0);
+    at(&w, 7000000.0, 0.0, 0.0, MM, "a polar orbit's P is x");
+    _falak_vec3_set(&v, 0.0, 7000000.0, 0.0);
+    falak_perifocal_to_eci(&w, &v, 0.0, _FALAK_FRAC_PI_2, 0.0);
+    at(&w, 0.0, 0.0, 7000000.0, MM, "... and its Q is z");
+    _falak_vec3_set(&v, 0.0, 0.0, 7000000.0);
+    falak_eci_to_perifocal(&w, &v, 0.0, _FALAK_FRAC_PI_2, 0.0);
+    at(&w, 0.0, 7000000.0, 0.0, MM, "... and the other way");
+    return 0;
+}
+
+# rust src/frame.rs: eci_ecef_zero_gmst, eci_ecef_roundtrip, eci_ecef_quarter_turn
+# rust src/frame.rs: rotating_roundtrip, rotating_full_revolution, rotating_quarter_turn
+fn turning() {
+    test_group("frames that turn about z");
+    var v: FalakVec3;
+    var w: FalakVec3;
+    _falak_vec3_set(&v, 7000000.0, 0.0, 0.0);
+    falak_eci_to_ecef(&w, &v, 0.0);
+    at(&w, 7000000.0, 0.0, 0.0, 0.000001, "at sidereal time 0 the Earth's frame is ECI");
+    falak_eci_to_ecef(&w, &v, _FALAK_FRAC_PI_2);
+    at(&w, 0.0, -7000000.0, 0.0, MM, "a quarter turn on, x is behind it");
+    _falak_vec3_set(&v, 7000000.0, 3000000.0, 1000000.0);
+    falak_eci_to_ecef(&w, &v, 1.5);
+    falak_ecef_to_eci(&w, &w, 1.5);
+    at(&w, 7000000.0, 3000000.0, 1000000.0, MM, "there and back");
+    _falak_vec3_set(&v, 5.0, 3.0, 1.0);
+    falak_inertial_to_rotating(&v, &v, 1.2);
+    falak_rotating_to_inertial(&v, &v, 1.2);
+    at(&v, 5.0, 3.0, 1.0, 0.000000000001, "the rotating frame there and back, each over its own input");
+    _falak_vec3_set(&v, 7000000.0, 0.0, 0.0);
+    falak_inertial_to_rotating(&w, &v, _FALAK_TAU);
+    at(&w, 7000000.0, 0.0, 0.0, MM, "a whole turn");
+    _falak_vec3_set(&v, 1.0, 0.0, 0.0);
+    falak_inertial_to_rotating(&w, &v, _FALAK_FRAC_PI_2);
+    at(&w, 0.0, -1.0, 0.0, 0.000000000000001, "... and a quarter");
+    return 0;
+}
+
+# The place (lat, lon, alt) goes to ECEF and comes back, to `angle` in its angles and a metre in its altitude.
+fn there_and_back(lat: f64, lon: f64, alt: f64, angle: f64, what: cstring): i64 {
+    var place: FalakGeodetic;
+    var back: FalakGeodetic;
+    var v: FalakVec3;
+    place.latitude = lat;
+    place.longitude = lon;
+    place.altitude = alt;
+    falak_geodetic_to_ecef(&v, &place);
+    assert_eq(falak_ecef_to_geodetic(&back, &v, 0), FALAK_ERR_NONE, what);
+    near(back.latitude, lat, angle, "... latitude");
+    near(back.longitude, lon, angle, "... longitude");
+    return near(back.altitude, alt, 1.0, "... altitude");
+}
+
+# rust src/frame.rs: geodetic_roundtrip_equator, geodetic_roundtrip_pole, geodetic_roundtrip_arbitrary
+# rust src/frame.rs: geodetic_origin_error, geodetic_rejects_non_finite
+fn geodetic() {
+    test_group("geodetic");
+    var v: FalakVec3;
+    var place: FalakGeodetic;
+    there_and_back(0.0, 0.0, 0.0, 0.0000000001, "the equator");
+    there_and_back(_FALAK_FRAC_PI_2, 0.0, 0.0, 0.0000000001, "the pole");
+    there_and_back(0.7, -1.3, 35786000.0, 0.00000001, "40° north, at geostationary height");
+    place.latitude = 0.0;
+    place.longitude = 0.0;
+    place.altitude = 0.0;
+    falak_geodetic_to_ecef(&v, &place);
+    at(&v, FALAK_WGS84_A, 0.0, 0.0, 0.000001, "the equator is a from the centre");
+    place.altitude = 7.0;
+    _falak_vec3_set(&v, 0.0, 0.0, 0.0);
+    assert_eq(falak_ecef_to_geodetic(&place, &v, 0), FALAK_ERR_INVALID_PARAMETER, "the centre has no place");
+    _falak_vec3_set(&v, F64_NAN, 0.0, 0.0);
+    assert_eq(falak_ecef_to_geodetic(&place, &v, 0), FALAK_ERR_NON_FINITE, "nor has a NaN");
+    assert(place.altitude == 7.0, "... and the output is as it was");
+    # From the pole to the equator and beside both, to a nanometre or so: 1.1.0 is metres off beside a pole.
+    var worst: f64 = 0.0;
+    var k = 0;
+    while (k < 400) {
+        var gap: f64 = ganita_f64_pow_cr(10.0, f64_from(k % 40) * -0.3);
+        var lat: f64 = _FALAK_FRAC_PI_2 - gap;
+        if (k >= 200) { lat = -gap; }
+        place.latitude = lat;
+        place.longitude = f64_from(k) * 0.015;
+        place.altitude = f64_from(k % 7) * 100000.0;
+        var want: f64 = place.altitude;
+        falak_geodetic_to_ecef(&v, &place);
+        falak_ecef_to_geodetic(&place, &v, 0);
+        worst = _falak_max(worst, f64_abs(place.altitude - want));
+        k = k + 1;
+    }
+    assert(worst < 0.00000001, "400 altitudes beside the poles and the equator, to 1e-8 m");
+    return 0;
+}
+
+# rust src/frame.rs: precession_at_j2000_is_zero, precession_grows_with_time, precession_roundtrip
+# rust src/frame.rs: precession_magnitude_50_years, precession_meeus_21b_direction
+fn precession() {
+    test_group("precession");
+    var zeta, theta, z = falak_precession_angles(J2000);
+    near(zeta, 0.0, 0.0001, "at J2000.0 there is none");
+    near(theta, 0.0, 0.000001, "... in θ");
+    near(z, 0.0, 0.0001, "... nor in z");
+    var z50, t50, zz50 = falak_precession_angles(J2000 + 365.25 * 50.0);
+    var z100, t100, zz100 = falak_precession_angles(J2000 + 365.25 * 100.0);
+    assert(f64_abs(t100) > f64_abs(t50), "it grows with time");
+    near(_falak_to_degrees(t50), 0.3, 0.1, "θ after 50 years");
+    near(_falak_to_degrees(z50), 0.35, 0.15, "ζ after 50 years");
+    near(_falak_to_degrees(zz50), 0.35, 0.15, "z after 50 years");
+    var v: FalakVec3;
+    var w: FalakVec3;
+    _falak_vec3_set(&v, 10000000.0, 2000000.0, 3000000.0);
+    falak_precess_j2000_to_date(&w, &v, J2000 + 365.25 * 50.0);
+    falak_precess_date_to_j2000(&w, &w, J2000 + 365.25 * 50.0);
+    at(&w, 10000000.0, 2000000.0, 3000000.0, 0.01, "there and back");
+
+    # Meeus, Astronomical Algorithms, example 21.b: θ Persei from J2000.0 to JD 2462088.69.
+    var ra: f64 = (2.0 + 44.0 / 60.0 + 12.975 / 3600.0) * 15.0;
+    var dec: f64 = 49.0 + 13.0 / 60.0 + 39.9 / 3600.0;
+    var sin_a, cos_a = _falak_sin_cos(_falak_to_radians(ra));
+    var sin_d, cos_d = _falak_sin_cos(_falak_to_radians(dec));
+    _falak_vec3_set(&v, cos_d * cos_a, cos_d * sin_a, sin_d);
+    falak_precess_j2000_to_date(&w, &v, 2462088.69);
+    ra = _falak_to_degrees(_falak_atan2(w.y, w.x));
+    dec = _falak_to_degrees(_falak_asin(w.z));
+    var ra_want: f64 = (2.0 + 46.0 / 60.0 + 11.331 / 3600.0) * 15.0;
+    var dec_want: f64 = 49.0 + 20.0 / 60.0 + 54.54 / 3600.0;
+    var shrink: f64 = _falak_cos(_falak_to_radians(dec_want));
+    near((ra - ra_want) * 3600.0 * shrink, 0.0, 0.3, "Meeus 21.b's right ascension, to 0.3″");
+    near((dec - dec_want) * 3600.0, 0.0, 0.3, "... and declination");
+    falak_precess_date_to_j2000(&w, &w, 2462088.69);
+    at(&w, v.x, v.y, v.z, 0.00000000000001, "... and back");
+    return 0;
+}
+
+# rust src/frame.rs: nutation_meeus_22a, nutation_iau1980_matches_erfa, nutation_iau1980_meeus_22a
+# rust src/frame.rs: nutation_truncation_error_within_documented_bound, nutation_magnitude, nutation_varies
+fn nutation() {
+    test_group("nutation");
+    var dpsi, deps = falak_nutation(2446895.5);
+    near(arcseconds(dpsi), -3.788, 0.05, "Meeus 22.a's Δψ by nine terms");
+    near(arcseconds(deps), 9.443, 0.05, "... and Δε");
+    dpsi, deps = falak_nutation_iau1980(2446895.5);
+    near(arcseconds(dpsi), -3.788, 0.002, "... by all 106");
+    near(arcseconds(deps), 9.443, 0.002, "... and Δε");
+    dpsi, deps = falak_nutation_iau1980(2400000.5 + 53736.0);
+    near(dpsi, -0.000009643658353226564, 0.0000000000001, "ERFA's own test of nut80");
+    near(deps, 0.00004060051006879713, 0.0000000000001, "... and Δε");
+    var most_psi: f64 = 0.0;
+    var most_eps: f64 = 0.0;
+    var jd: f64 = J2000 - 50.0 * 365.25;
+    while (jd < J2000 + 50.0 * 365.25) {
+        var p9, e9 = falak_nutation(jd);
+        var pf, ef = falak_nutation_iau1980(jd);
+        most_psi = _falak_max(most_psi, f64_abs(arcseconds(p9 - pf)));
+        most_eps = _falak_max(most_eps, f64_abs(arcseconds(e9 - ef)));
+        jd = jd + 3.7;
+    }
+    assert(most_psi < 0.2, "nine terms are within 0.2″ of all in Δψ, 1950 to 2050");
+    assert(most_eps < 0.1, "... and 0.1″ in Δε");
+    dpsi, deps = falak_nutation(J2000);
+    near(arcseconds(dpsi), 0.0, 20.0, "the nutation in longitude is under 20″");
+    near(arcseconds(deps), 0.0, 12.0, "... and in obliquity under 12″");
+    var later, unused = falak_nutation(J2000 + 365.25 * 9.3);
+    assert(f64_abs(dpsi - later) > 0.000001, "it varies over half the node's turn");
+    return 0;
+}
+
+# rust src/frame.rs: mean_obliquity_j2000, true_obliquity_differs_from_mean, equation_of_equinoxes_magnitude
+fn obliquity() {
+    test_group("obliquity and the equation of the equinoxes");
+    var mean: f64 = falak_mean_obliquity(J2000);
+    near(_falak_to_degrees(mean), 23.439, 0.01, "the mean obliquity at J2000.0");
+    var gap: f64 = falak_true_obliquity(J2000);
+    gap = gap - mean;
+    near(arcseconds(gap), 0.0, 12.0, "the true one is under 12″ away");
+    assert(gap != 0.0, "... and not the same");
+    near(arcseconds(falak_equation_of_equinoxes(J2000)), 0.0, 20.0, "the equation of the equinoxes is under 20″");
+    return 0;
+}
+
+# The geodetic record: equal field by field, and its JSON.
+fn record() {
+    test_group("a place's record");
+    var a: FalakGeodetic;
+    var b: FalakGeodetic;
+    a.latitude = 0.5;
+    a.longitude = -1.5;
+    a.altitude = 100.0;
+    var k = 0;
+    while (k < 3) {
+        memcpy(&b, &a, sizeof(FalakGeodetic));
+        assert_eq(falak_geodetic_eq(&a, &b), 1, "a copy is equal");
+        var x: f64 = 9.0;
+        store64(&b + 8 * k, load64(&x));
+        assert_eq(falak_geodetic_eq(&a, &b), 0, "... and not with one field changed");
+        k = k + 1;
+    }
+    var out: FalakBuf;
+    falak_buf_init(&out, 0);
+    assert_eq(falak_geodetic_to_json(&a, &out), FALAK_ERR_NONE, "its JSON");
+    var want = "{\"latitude\":0.5,\"longitude\":-1.5,\"altitude\":100.0}";
+    assert(out.len == strlen(want) && memeq(out.ptr, want, out.len) == 1, "... by name");
+    assert_eq(falak_geodetic_from_json(&b, out.ptr, out.len, 0), FALAK_ERR_NONE, "... which reads back");
+    assert_eq(falak_geodetic_eq(&a, &b), 1, "... the same");
+    falak_buf_drop(&out);
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    perifocal();
+    turning();
+    geodetic();
+    precession();
+    nutation();
+    obliquity();
+    record();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

@@ -10,6 +10,7 @@ Generated and committed:
 - src/constants.cyr, every scalar constant of 1.1.0. One with a published source is that source's exact value rounded once
   (constants.py, probe P3); a threshold or a cap has none and keeps 1.1.0's number;
 - src/crmath_data.cyr, the series tables of src/crmath_ext.cyr;
+- src/nutation_data.cyr, the coefficients of precession, obliquity and nutation;
 - tests/parity_const.cyr and tests/parity_fns.cyr, which read each constant back and call each function for the replay.
 No Rust is run.
 
@@ -20,7 +21,7 @@ The golden modules, one tests/golden/<name>.tsv each, replayed by tests/parity.t
 - `text`: Rust's `{}`, `{:.4}` and `{:.3e}` of an f64, from the exact value;
 - `error`: FalakError's text, the checks of error.rs, and a message's placeholders (emit/error.py);
 - `json`: what serde_json writes and reads (emit/json.py);
-- `orbit`, `kepler`: the functions of those files on the truth gate's arguments and every branch point (emit/physics.py);
+- `orbit`, `kepler`, `frame`: the functions of those files on the truth gate's arguments and every branch point (emit/physics.py);
 - `logging`: the level that FALAK_LOG and a default give (emit/logging.py). tests/logging.tcyr replays it.
 """
 import hashlib
@@ -192,22 +193,52 @@ def constants_file():
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
+def tables():
+    """[(spec file, its name, the port's, cells a line, numbers, description)] of src/nutation_data.cyr, from the sources by constants.py."""
+    p, d = K.port_numbers("precession_angles"), "the IAU 2006 precession (P03), in arcseconds by power of the century"
+    out = [("precession_angles.zeta", "PRECESSION_ZETA", 6, p[:6], f"ζ of {d}."), ("precession_angles.theta", "PRECESSION_THETA", 5, p[6:11], f"θ of {d}, less one power."),
+           ("precession_angles.z", "PRECESSION_Z", 6, p[11:], f"z of {d}."),
+           ("mean_obliquity", "OBLIQUITY", 6, K.port_numbers("mean_obliquity"), "The IAU 2006 mean obliquity, in arcseconds by power of the century."),
+           ("iau1980_fundamental_arguments", "DELAUNAY", 5, K.port_numbers("iau1980_fundamental_arguments"),
+            "The IAU 1980 theory's arguments l, l′, F, D and Ω: a cubic in arcseconds, and whole turns a century."),
+           ("nutation.TERMS", "NUTATION_TERMS", 9, K.port_numbers("nutation.TERMS"),
+            "The nine largest terms in Δψ: the multipliers of the five arguments, then Δψ's sine and its rate, Δε's cosine and its rate, in 0.0001″."),
+           ("IAU1980_NUTATION_TERMS", "IAU1980_NUTATION_TERMS", 9, K.port_numbers("IAU1980_NUTATION_TERMS"), "All 106 terms, in ERFA's order. Columns as above.")]
+    assert [len(x[3]) for x in out] == [6, 5, 6, 6, 25, 81, 954]
+    return [("frame.rs", name, f"_FALAK_{cn}", per, numbers, doc) for name, cn, per, numbers, doc in out]
+
+
+def nutation_data():
+    lines = [MARK, "#", "# The Earth's precession, obliquity and nutation: the published coefficients, each held to its source by",
+             "# scripts/oracle/constants.py (IAU 2006 and IAU 1980, as ERFA and USNO Circular 179 have them).", ""]
+    for _, _, cn, per, numbers, doc in tables():
+        lines += [*(f"# {x}" for x in textwrap.wrap(doc, 116)), f"var {cn}: f64[{len(numbers)}] = {{"]
+        lines += ["    " + ", ".join(positional(repr(x)) for x in numbers[k:k + per]) + "," for k in range(0, len(numbers), per)]
+        lines += ["};", ""]
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
 def constant_rows():
     m = G.Module("constants")
     for file, name, _, value, _ in scalars():
         m.row(f"{file}::{name}", "A", ["n:"], [G.f(value) if isinstance(value, float) else G.i(value)])
+    for file, name, _, _, numbers, _ in tables():
+        for k, x in enumerate(numbers):
+            m.row(f"{file}::{name}", "A", [G.i(k)], [G.f(x)])
     return m
 
 
 def parity_const():
     lines = [MARK, "#", "# Each generated constant by its Rust name, for tests/parity.tcyr.", "",
-             "# (1, the raw 64 bits) of the constant that the `n` bytes at `p` name; (0, 0) if none does.", "#must_use",
-             "fn _par_const(p, n): (i64, i64) {", "    var x: f64 = 0.0;"]
+             "# (1, the raw 64 bits) of the constant that the `n` bytes at `p` name, or of cell k of the table; (0, 0) if none is.", "#must_use",
+             "fn _par_const(p, n, k): (i64, i64) {", "    var x: f64 = 0.0;"]
     for file, name, cn, value, _ in scalars():
         if isinstance(value, float):
             lines += [f'    if (_par_eq(p, n, "{file}::{name}") == 1) {{', f"        x = {cn};", "        return (1, load64(&x));", "    }"]
         else:
             lines += [f'    if (_par_eq(p, n, "{file}::{name}") == 1) {{ return (1, {cn}); }}']
+    for file, name, cn, _, numbers, _ in tables():
+        lines += [f'    if (_par_eq(p, n, "{file}::{name}") == 1 && k >= 0 && k < {len(numbers)}) {{', f"        return (1, load64(&{cn} + 8 * k));", "    }"]
     return "\n".join(lines + ["    return (0, 0);", "}"]) + "\n"
 
 
@@ -325,7 +356,7 @@ def text_rows():
 # ── files ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 # Every committed generated file: path → its text's maker. literals.py reads this table.
-COMMITTED = {"src/constants.cyr": constants_file, "src/crmath_data.cyr": crmath_data, "tests/parity_const.cyr": parity_const,
+COMMITTED = {"src/constants.cyr": constants_file, "src/crmath_data.cyr": crmath_data, "src/nutation_data.cyr": nutation_data, "tests/parity_const.cyr": parity_const,
              "tests/parity_fns.cyr": lambda: physics.parity_fns(MARK)}
 MODULES = (constant_rows, math_rows, text_rows, error.emit, json.emit, logging.emit, *physics.MODULES)
 

@@ -103,5 +103,66 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
         var code = falak_state_to_elements(&out, in_at + 0, x6, err);
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
     }
+    if (_par_eq(p, n, "frame::perifocal_to_eci") == 1) {
+        falak_perifocal_to_eci(&out, in_at + 0, x3, x4, x5);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "frame::eci_to_perifocal") == 1) {
+        falak_eci_to_perifocal(&out, in_at + 0, x3, x4, x5);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "frame::eci_to_ecef") == 1) {
+        falak_eci_to_ecef(&out, in_at + 0, x3);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "frame::ecef_to_eci") == 1) {
+        falak_ecef_to_eci(&out, in_at + 0, x3);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "frame::inertial_to_rotating") == 1) {
+        falak_inertial_to_rotating(&out, in_at + 0, x3);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "frame::rotating_to_inertial") == 1) {
+        falak_rotating_to_inertial(&out, in_at + 0, x3);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "frame::ecef_to_geodetic") == 1) {
+        var code = falak_ecef_to_geodetic(&out, in_at + 0, err);
+        return 1 + _par_got_code(code, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "frame::geodetic_to_ecef") == 1) {
+        falak_geodetic_to_ecef(&out, in_at + 0);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "frame::precession_angles") == 1) {
+        var y0, y1, y2 = falak_precession_angles(x0);
+        return 1 + _par_got_f(y0) + _par_got_f(y1) + _par_got_f(y2);
+    }
+    if (_par_eq(p, n, "frame::precess_j2000_to_date") == 1) {
+        falak_precess_j2000_to_date(&out, in_at + 0, x3);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "frame::precess_date_to_j2000") == 1) {
+        falak_precess_date_to_j2000(&out, in_at + 0, x3);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "frame::nutation") == 1) {
+        var y0, y1 = falak_nutation(x0);
+        return 1 + _par_got_f(y0) + _par_got_f(y1);
+    }
+    if (_par_eq(p, n, "frame::nutation_iau1980") == 1) {
+        var y0, y1 = falak_nutation_iau1980(x0);
+        return 1 + _par_got_f(y0) + _par_got_f(y1);
+    }
+    if (_par_eq(p, n, "frame::mean_obliquity") == 1) {
+        return 1 + _par_got_f(falak_mean_obliquity(x0));
+    }
+    if (_par_eq(p, n, "frame::true_obliquity") == 1) {
+        return 1 + _par_got_f(falak_true_obliquity(x0));
+    }
+    if (_par_eq(p, n, "frame::equation_of_equinoxes") == 1) {
+        return 1 + _par_got_f(falak_equation_of_equinoxes(x0));
+    }
     return 0;
 }

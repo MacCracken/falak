@@ -2,9 +2,9 @@
 #
 # Each generated constant by its Rust name, for tests/parity.tcyr.
 
-# (1, the raw 64 bits) of the constant that the `n` bytes at `p` name; (0, 0) if none does.
+# (1, the raw 64 bits) of the constant that the `n` bytes at `p` name, or of cell k of the table; (0, 0) if none is.
 #must_use
-fn _par_const(p, n): (i64, i64) {
+fn _par_const(p, n, k): (i64, i64) {
     var x: f64 = 0.0;
     if (_par_eq(p, n, "std::f64::PI") == 1) {
         x = _FALAK_PI;
@@ -196,6 +196,27 @@ fn _par_const(p, n): (i64, i64) {
     if (_par_eq(p, n, "kepler.rs::KEPLER_MIN_SLOPE") == 1) {
         x = _FALAK_KEPLER_MIN_SLOPE;
         return (1, load64(&x));
+    }
+    if (_par_eq(p, n, "frame.rs::precession_angles.zeta") == 1 && k >= 0 && k < 6) {
+        return (1, load64(&_FALAK_PRECESSION_ZETA + 8 * k));
+    }
+    if (_par_eq(p, n, "frame.rs::precession_angles.theta") == 1 && k >= 0 && k < 5) {
+        return (1, load64(&_FALAK_PRECESSION_THETA + 8 * k));
+    }
+    if (_par_eq(p, n, "frame.rs::precession_angles.z") == 1 && k >= 0 && k < 6) {
+        return (1, load64(&_FALAK_PRECESSION_Z + 8 * k));
+    }
+    if (_par_eq(p, n, "frame.rs::mean_obliquity") == 1 && k >= 0 && k < 6) {
+        return (1, load64(&_FALAK_OBLIQUITY + 8 * k));
+    }
+    if (_par_eq(p, n, "frame.rs::iau1980_fundamental_arguments") == 1 && k >= 0 && k < 25) {
+        return (1, load64(&_FALAK_DELAUNAY + 8 * k));
+    }
+    if (_par_eq(p, n, "frame.rs::nutation.TERMS") == 1 && k >= 0 && k < 81) {
+        return (1, load64(&_FALAK_NUTATION_TERMS + 8 * k));
+    }
+    if (_par_eq(p, n, "frame.rs::IAU1980_NUTATION_TERMS") == 1 && k >= 0 && k < 954) {
+        return (1, load64(&_FALAK_IAU1980_NUTATION_TERMS + 8 * k));
     }
     return (0, 0);
 }

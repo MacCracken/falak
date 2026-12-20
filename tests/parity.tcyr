@@ -17,6 +17,8 @@ include "src/error.cyr"
 include "src/json.cyr"
 include "src/orbit.cyr"
 include "src/kepler.cyr"
+include "src/nutation_data.cyr"
+include "src/frame.cyr"
 include "tests/parity_const.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_fns.cyr"
@@ -34,9 +36,9 @@ fn _par_got_buf(b: *FalakBuf): i64 {
     return _par_got_bytes(115, p, b.len);
 }
 
-# constants: `<file>::<NAME>`.
+# constants: `<file>::<NAME>`, with a table's cell as its input.
 fn _par_constants(fp, n): i64 {
-    var ok, v = _par_const(fp, n);
+    var ok, v = _par_const(fp, n, load64(&_par_in_val));
     if (ok == 0) { return 0; }
     return 1 + _par_got(load64(&_par_want_kind), v);
 }

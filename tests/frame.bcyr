@@ -1,0 +1,71 @@
+# frame.bcyr — the twins of 1.1.0's criterion benches of frame.rs, with their inputs. The Rust column is
+# docs/benchmarks-rust-v-cyrius.md's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/nutation_data.cyr"
+include "src/frame.cyr"
+
+const CALLS = 4096;       # calls a window
+const WINDOWS = 15;       # the least of these is the figure to read on a busy host
+
+var out: f64[3];
+var sink = 0;
+var pqw: f64[3] = {7000000.0, 3000000.0, 0.0};
+var ecef: f64[3] = {4000000.0, 3000000.0, 4500000.0};
+var star: f64[3] = {0.5, 0.6, 0.62};
+
+# One bench by number; 0 is the loop's floor.
+fn call(which): i64 {
+    if (which == 0) { return 0; }
+    if (which == 1) { return falak_perifocal_to_eci(&out, &pqw, 1.2, 0.8, 0.5); }
+    if (which == 2) { return falak_ecef_to_geodetic(&out, &ecef, 0); }
+    if (which == 3) { return falak_precess_j2000_to_date(&out, &star, 2462088.69); }
+    var dpsi: f64 = 0.0;
+    var deps: f64 = 0.0;
+    if (which == 4) { dpsi, deps = falak_nutation(2446895.5); } else { dpsi, deps = falak_nutation_iau1980(2446895.5); }
+    return load64(&dpsi) + load64(&deps);
+}
+
+# Times WINDOWS windows of CALLS calls of bench `which`.
+fn measure(name, which) {
+    var b = bench_new(name);
+    var w = 0;
+    while (w < WINDOWS) {
+        var i = 0;
+        bench_batch_start(b);
+        while (i < CALLS) {
+            sink = sink + call(which) + load64(&out);
+            i = i + 1;
+        }
+        bench_batch_stop(b, CALLS);
+        w = w + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# rust benches/benchmarks.rs: perifocal_to_eci, ecef_to_geodetic, precess_j2000_to_date, nutation
+# rust benches/benchmarks.rs: nutation_iau1980(106_terms)
+fn main(): i64 {
+    alloc_init();
+    measure("frame_floor", 0);
+    measure("perifocal_to_eci", 1);
+    measure("ecef_to_geodetic", 2);
+    measure("precess_j2000_to_date", 3);
+    measure("nutation", 4);
+    measure("nutation_iau1980(106_terms)", 5);
+    if (sink == 1) { println("sink"); }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

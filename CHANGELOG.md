@@ -25,6 +25,7 @@ The port to Cyrius, which ships as 2.0.0 ([port plan](docs/development/falak-por
   - **orbit** — `FalakOrbitalElements`: validation, periapsis, apoapsis, semi-latus rectum, the kinds of orbit, equality and JSON.
   - **kepler** — period, mean motion, vis-viva, both solvers of Kepler's equation, the six anomaly conversions and the radius. The solvers now come to rest at mean anomalies of any size ([ADR 007](docs/adr/007-port-api-divergences.md), A27 and A28).
 - **M2 part 2, state vectors** — `FalakStateVector`, `falak_elements_to_state` and `falak_state_to_elements`. Inclination, node, periapsis and anomaly keep their digits near 0 and π, where 1.1.0 was up to 2.1e-8 rad off ([ADR 007](docs/adr/007-port-api-divergences.md), A13).
+- **M3 part 1, the reference frames** — perifocal, ECI, ECEF, geodetic and rotating frames, IAU 2006 precession and obliquity, and IAU 1980 nutation by 9 or 106 terms, its coefficients generated from their sources. A geodetic altitude is right beside the poles, where 1.1.0 was up to 4.5 m off ([ADR 007](docs/adr/007-port-api-divergences.md), A14), and the true obliquity uses the whole series (A23).
 - **crmath_ext** — correctly rounded `sinh`, `cosh`, `asinh` and `atanh`, which ganita does not have yet ([ADR 009](docs/adr/009-correct-rounding-and-rust-float-semantics.md)).
 - **numtext** — Rust's text of an f64 in 1.1.0's messages: `{}`, `{:.N}` and `{:.Ne}`.
 - ADRs 006–011: the port and its decisions, the divergence register, the two accuracy gates, correct rounding, JSON compatibility, and the perturbation callback's shape.

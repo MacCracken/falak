@@ -1,9 +1,10 @@
 """The golden modules of the numeric functions, one a Rust file, and the dispatcher that replays them (tests/parity_fns.cyr).
 
 A function is one line of `FNS`: its Rust name, the port's, what it takes and gives, its class (port plan §6.1) and its model. `ins`
-has a letter an argument: f an f64, i an integer; and for a record passed by pointer, E the six elements and S a state vector. `outs` has a letter a cell of
-the result: f or i. A name in `outs` after a `!` marks a function that can fail: it gives a code and fills an out-pointer, and a
-refusal's row holds the error's variant and its Display text.
+has a letter an argument: f an f64, i an integer; and for a record passed by pointer, E the six elements, S a state vector, V a vector and G a place. `outs` has a
+letter a cell of the result, f or i, after how it is given: nothing for a returned number, `=` for a returned pair or triple, `>` for an
+out-pointer, and `!` for an out-pointer of a function that can fail, which returns a code; a refusal's row holds the error's variant and
+its Display text.
 
 The arguments are the truth gate's own samples (truth/cases.py), so the formula that a row holds the port to has been held to the
 exact value on arguments like it; and `EDGES`, the branch points of port plan §6.1 on both sides, with what no formula makes.
@@ -15,7 +16,7 @@ from typing import Callable, NamedTuple
 
 import golden as G
 from emit import error
-from model import kepler, orbit
+from model import frame, kepler, orbit
 from model.num import FalakError
 from truth import cases as T
 
@@ -59,8 +60,24 @@ FNS = [
     Fn("kepler::radius_at_true_anomaly", "falak_radius_at_true_anomaly", "fff", "f", "C", kepler.radius_at_true_anomaly),
     Fn("kepler::elements_to_state", "falak_elements_to_state", "Ef", "!ffffff", "C", kepler.elements_to_state),
     Fn("kepler::state_to_elements", "falak_state_to_elements", "Sf", "!ffffff", "C", kepler.state_to_elements),
+    Fn("frame::perifocal_to_eci", "falak_perifocal_to_eci", "Vfff", ">fff", "C", frame.perifocal_to_eci),
+    Fn("frame::eci_to_perifocal", "falak_eci_to_perifocal", "Vfff", ">fff", "C", frame.eci_to_perifocal),
+    Fn("frame::eci_to_ecef", "falak_eci_to_ecef", "Vf", ">fff", "C", frame.eci_to_ecef),
+    Fn("frame::ecef_to_eci", "falak_ecef_to_eci", "Vf", ">fff", "C", frame.ecef_to_eci),
+    Fn("frame::inertial_to_rotating", "falak_inertial_to_rotating", "Vf", ">fff", "C", frame.inertial_to_rotating),
+    Fn("frame::rotating_to_inertial", "falak_rotating_to_inertial", "Vf", ">fff", "C", frame.rotating_to_inertial),
+    Fn("frame::ecef_to_geodetic", "falak_ecef_to_geodetic", "V", "!fff", "D", frame.ecef_to_geodetic),
+    Fn("frame::geodetic_to_ecef", "falak_geodetic_to_ecef", "G", ">fff", "C", frame.geodetic_to_ecef),
+    Fn("frame::precession_angles", "falak_precession_angles", "f", "=fff", "B", frame.precession_angles),
+    Fn("frame::precess_j2000_to_date", "falak_precess_j2000_to_date", "Vf", ">fff", "C", frame.precess_j2000_to_date),
+    Fn("frame::precess_date_to_j2000", "falak_precess_date_to_j2000", "Vf", ">fff", "C", frame.precess_date_to_j2000),
+    Fn("frame::nutation", "falak_nutation", "f", "=ff", "C", frame.nutation),
+    Fn("frame::nutation_iau1980", "falak_nutation_iau1980", "f", "=ff", "C", frame.nutation_iau1980),
+    Fn("frame::mean_obliquity", "falak_mean_obliquity", "f", "f", "B", frame.mean_obliquity),
+    Fn("frame::true_obliquity", "falak_true_obliquity", "f", "f", "C", frame.true_obliquity),
+    Fn("frame::equation_of_equinoxes", "falak_equation_of_equinoxes", "f", "f", "C", frame.equation_of_equinoxes),
 ]
-RECORDS = {"E": (6, orbit.OrbitalElements), "S": (6, lambda *c: T.SV(c))}          # a record argument: its cells, and the model's type
+RECORDS = {"E": (6, orbit.OrbitalElements), "S": (6, lambda *c: T.SV(c)), "V": (3, lambda *c: c), "G": (3, frame.Geodetic)}          # a record argument: its cells, and the model's type
 
 
 # ── arguments ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -137,6 +154,23 @@ EDGES["kepler::mean_to_true_anomaly"] = EDGES["kepler::solve_kepler_elliptic"][:
 EDGES["kepler::sinh_minus_x"] = EDGES["kepler::x_minus_sin"] + [(x,) for x in (*about(710.4758600739439), 5.0)]
 for _n in ("true_to_eccentric", "eccentric_to_mean", "true_to_mean", "hyperbolic_to_true", "true_to_hyperbolic"):
     EDGES[f"kepler::{_n}_anomaly"] = EDGES["kepler::eccentric_to_true_anomaly"][::2]
+VECTORS = [(7e6, 0.0, 0.0), (0.0, 7e6, 0.0), (0.0, 0.0, 7e6), (-7e6, 3e6, 1e6), (0.0, 0.0, 0.0), (-0.0, 0.0, -0.0), (1e300, -1e300, 1.0), (5e-324, 1.0, -5e-324),
+           (NAN, 1.0, 2.0), (1.0, INF, 2.0)]
+DATES = [2451545.0, *about(2451545.0), 0.0, 2400000.5 + 53736.0, 2446895.5, 2415020.0, 2488070.0, 2451545.0 + 36525.0, 1e7, -1e6, 1e15, 1e300, NAN, INF, -INF]
+POLE = 6356752.314245179
+EDGES |= {
+    **{f"frame::{n}": [(*v, a, i, w) for v in VECTORS for a, i, w in ((0.0, 0.0, 0.0), (0.0, PI / 2, 0.0), (1.2, 0.8, 0.5), (-0.0, PI, TAU), (NAN, 0.8, 0.5), (1.2, INF, 0.5))]
+       for n in ("perifocal_to_eci", "eci_to_perifocal")},
+    **{f"frame::{n}": [(*v, a) for v in VECTORS for a in (0.0, -0.0, PI / 2, PI, TAU, 1.5, 1e6, NAN, INF)]
+       for n in ("eci_to_ecef", "ecef_to_eci", "inertial_to_rotating", "rotating_to_inertial")},
+    **{f"frame::{n}": [(d,) for d in DATES] for n in ("precession_angles", "nutation", "nutation_iau1980", "mean_obliquity", "true_obliquity", "equation_of_equinoxes")},
+    **{f"frame::{n}": [(*v, d) for v in VECTORS for d in (2451545.0, 2462088.69, 1e7, NAN)] for n in ("precess_j2000_to_date", "precess_date_to_j2000")},
+    "frame::ecef_to_geodetic": [*VECTORS, (6378137.0, 0.0, 0.0), (-6378137.0, 0.0, 0.0), (-6378137.0, -0.0, 0.0), (0.0, 0.0, POLE), (0.0, 0.0, -POLE), (1e-31, 0.0, 1e-31),
+                                (1e-31, 0.0, 1.1e-30), *((x, 0.0, 0.0) for x in about(1e-30)), *((0.0, 0.0, z) for z in about(-1e-30)), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 1.0, 1.0),
+                                (42000.0, 0.0, 1e-3), (42000.0, 0.0, 100.0), (100.0, 0.0, 42000.0), (1e200, 1.0, 1.0), (1.0, 2.0, NAN), (1.0, 2.0, -INF),
+                                *((10.0 ** k, 0.0, s * POLE) for k in range(-12, 5) for s in (1.0, -1.0)), *((6378137.0, 0.0, 10.0 ** k) for k in range(-12, 5, 2))],
+    "frame::geodetic_to_ecef": [(la, lo, h) for la in (0.0, -0.0, PI / 2, -PI / 2, 0.7, NAN) for lo in (0.0, PI, -1.3, INF) for h in (0.0, 35786e3, -7e6, INF)],
+}
 SAMPLES = {c.name: c.sample for c in T.CASES}
 
 
@@ -176,7 +210,7 @@ def module(name):
     for fn in (f for f in FNS if f.rust.split("::")[0] == name):
         rng = random.Random(fn.rust)
         kinds = "".join("f" * RECORDS[k][0] if k in RECORDS else k for k in fn.ins)
-        outs = fn.outs.lstrip("!")
+        outs = fn.outs.lstrip("!>=")
         edges = EDGES.get(fn.rust) or [a for a in EDGES["orbit::OrbitalElements::new"] if not any(map(math.isnan, a))][:18]
         for flat in [*edges, *(sample(fn, rng) for _ in range(150))]:
             ins = [token(k, x) for k, x in zip(kinds, flat, strict=True)]
@@ -203,7 +237,7 @@ def parity_fns(mark):
         for kind in f.ins:
             k += RECORDS.get(kind, (1,))[0]
             most = max(most, k) if kind == "f" else most
-    cells = max(len(f.outs.lstrip("!")) for f in FNS)
+    cells = max(len(f.outs.lstrip("!>=")) for f in FNS)
     lines = [mark, "#", "# The replay's calls of the numeric functions (scripts/oracle/emit/physics.py), for tests/parity.tcyr.", "",
              "# Calls the function that the `n` bytes at `p` name on the row's inputs and records what it gives: 1, or 0 for no such",
              "# function. One that can fail starts with 7.0 in each cell of its output, which a refusal has to leave.",
@@ -218,6 +252,11 @@ def parity_fns(mark):
         lines.append(f'    if (_par_eq(p, n, "{f.rust}") == 1) {{')
         if f.outs[0] == "!":
             lines += [f"        var code = {f.port}(&out, {', '.join(args)}, err);", f'        return 1 + _par_got_code(code, &out, "{f.outs[1:]}", err, text);']
+        elif f.outs[0] == ">":
+            lines += [f"        {f.port}(&out, {', '.join(args)});", f'        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "{f.outs[1:]}", err, text);']
+        elif f.outs[0] == "=":
+            names = [f"y{j}" for j in range(len(f.outs) - 1)]
+            lines += [f"        var {', '.join(names)} = {f.port}({', '.join(args)});", "        return 1 + " + " + ".join(f"_par_got_f({y})" for y in names) + ";"]
         else:
             lines.append(f"        return 1 + {'_par_got(105, ' if f.outs == 'i' else '_par_got_f('}{f.port}({', '.join(args)}));")
         lines.append("    }")

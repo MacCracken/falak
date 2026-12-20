@@ -5,7 +5,7 @@ rust_test_ledger.py its tests and benches. (tara 2.1.0's script, for falak's mod
 """
 
 # Module files whose part has landed, and "M9" for the integration tests, the doc tests and the examples.
-LANDED = ["error.rs", "logging.rs", "lib.rs", "integration/mod.rs", "orbit.rs", "kepler.rs"]
+LANDED = ["error.rs", "logging.rs", "lib.rs", "integration/mod.rs", "orbit.rs", "kepler.rs", "frame.rs"]
 
 ORDER = ["M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9"]
 FILES = {

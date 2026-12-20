@@ -5,13 +5,13 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**62 of 403 tests, 9 of 42 benches, 0 of 5 examples accounted for**.
+**93 of 403 tests, 14 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
 | M1 | 10 of 10 |  |  |
 | M2 | 52 of 52 | 9 of 9 |  |
-| M3 | 0 of 82 | 0 of 9 |  |
+| M3 | 31 of 82 | 5 of 9 |  |
 | M4 | 0 of 73 | 0 of 5 |  |
 | M5 | 0 of 52 | 0 of 7 |  |
 | M6 | 0 of 48 | 0 of 5 |  |
@@ -107,37 +107,37 @@
 | `src/error.rs` | `ensure_finite_catches_infinity` | M1 | `tests/foundation.tcyr:188` |
 | `src/error.rs` | `require_finite_vec3_ok` | M1 | `tests/foundation.tcyr:188` |
 | `src/error.rs` | `require_finite_vec3_catches_nan` | M1 | `tests/foundation.tcyr:188` |
-| `src/frame.rs` | `perifocal_eci_identity` | M3 | — |
-| `src/frame.rs` | `perifocal_eci_roundtrip` | M3 | — |
-| `src/frame.rs` | `perifocal_eci_roundtrip_nonzero_w` | M3 | — |
-| `src/frame.rs` | `perifocal_eci_preserves_magnitude` | M3 | — |
-| `src/frame.rs` | `perifocal_eci_polar` | M3 | — |
-| `src/frame.rs` | `eci_to_perifocal_out_of_plane` | M3 | — |
-| `src/frame.rs` | `eci_ecef_zero_gmst` | M3 | — |
-| `src/frame.rs` | `eci_ecef_roundtrip` | M3 | — |
-| `src/frame.rs` | `eci_ecef_quarter_turn` | M3 | — |
-| `src/frame.rs` | `geodetic_roundtrip_equator` | M3 | — |
-| `src/frame.rs` | `geodetic_roundtrip_pole` | M3 | — |
-| `src/frame.rs` | `geodetic_roundtrip_arbitrary` | M3 | — |
-| `src/frame.rs` | `geodetic_origin_error` | M3 | — |
-| `src/frame.rs` | `rotating_roundtrip` | M3 | — |
-| `src/frame.rs` | `rotating_full_revolution` | M3 | — |
-| `src/frame.rs` | `rotating_quarter_turn` | M3 | — |
-| `src/frame.rs` | `precession_at_j2000_is_zero` | M3 | — |
-| `src/frame.rs` | `precession_grows_with_time` | M3 | — |
-| `src/frame.rs` | `precession_roundtrip` | M3 | — |
-| `src/frame.rs` | `precession_magnitude_50_years` | M3 | — |
-| `src/frame.rs` | `precession_meeus_21b_direction` | M3 | — |
-| `src/frame.rs` | `nutation_meeus_22a` | M3 | — |
-| `src/frame.rs` | `nutation_iau1980_matches_erfa` | M3 | — |
-| `src/frame.rs` | `nutation_iau1980_meeus_22a` | M3 | — |
-| `src/frame.rs` | `nutation_truncation_error_within_documented_bound` | M3 | — |
-| `src/frame.rs` | `nutation_magnitude` | M3 | — |
-| `src/frame.rs` | `nutation_varies` | M3 | — |
-| `src/frame.rs` | `mean_obliquity_j2000` | M3 | — |
-| `src/frame.rs` | `true_obliquity_differs_from_mean` | M3 | — |
-| `src/frame.rs` | `equation_of_equinoxes_magnitude` | M3 | — |
-| `src/frame.rs` | `geodetic_rejects_non_finite` | M3 | — |
+| `src/frame.rs` | `perifocal_eci_identity` | M3 | `tests/frame.tcyr:45` |
+| `src/frame.rs` | `perifocal_eci_roundtrip` | M3 | `tests/frame.tcyr:45` |
+| `src/frame.rs` | `perifocal_eci_roundtrip_nonzero_w` | M3 | `tests/frame.tcyr:45` |
+| `src/frame.rs` | `perifocal_eci_preserves_magnitude` | M3 | `tests/frame.tcyr:46` |
+| `src/frame.rs` | `perifocal_eci_polar` | M3 | `tests/frame.tcyr:46` |
+| `src/frame.rs` | `eci_to_perifocal_out_of_plane` | M3 | `tests/frame.tcyr:46` |
+| `src/frame.rs` | `eci_ecef_zero_gmst` | M3 | `tests/frame.tcyr:77` |
+| `src/frame.rs` | `eci_ecef_roundtrip` | M3 | `tests/frame.tcyr:77` |
+| `src/frame.rs` | `eci_ecef_quarter_turn` | M3 | `tests/frame.tcyr:77` |
+| `src/frame.rs` | `geodetic_roundtrip_equator` | M3 | `tests/frame.tcyr:120` |
+| `src/frame.rs` | `geodetic_roundtrip_pole` | M3 | `tests/frame.tcyr:120` |
+| `src/frame.rs` | `geodetic_roundtrip_arbitrary` | M3 | `tests/frame.tcyr:120` |
+| `src/frame.rs` | `geodetic_origin_error` | M3 | `tests/frame.tcyr:121` |
+| `src/frame.rs` | `rotating_roundtrip` | M3 | `tests/frame.tcyr:78` |
+| `src/frame.rs` | `rotating_full_revolution` | M3 | `tests/frame.tcyr:78` |
+| `src/frame.rs` | `rotating_quarter_turn` | M3 | `tests/frame.tcyr:78` |
+| `src/frame.rs` | `precession_at_j2000_is_zero` | M3 | `tests/frame.tcyr:160` |
+| `src/frame.rs` | `precession_grows_with_time` | M3 | `tests/frame.tcyr:160` |
+| `src/frame.rs` | `precession_roundtrip` | M3 | `tests/frame.tcyr:160` |
+| `src/frame.rs` | `precession_magnitude_50_years` | M3 | `tests/frame.tcyr:161` |
+| `src/frame.rs` | `precession_meeus_21b_direction` | M3 | `tests/frame.tcyr:161` |
+| `src/frame.rs` | `nutation_meeus_22a` | M3 | `tests/frame.tcyr:200` |
+| `src/frame.rs` | `nutation_iau1980_matches_erfa` | M3 | `tests/frame.tcyr:200` |
+| `src/frame.rs` | `nutation_iau1980_meeus_22a` | M3 | `tests/frame.tcyr:200` |
+| `src/frame.rs` | `nutation_truncation_error_within_documented_bound` | M3 | `tests/frame.tcyr:201` |
+| `src/frame.rs` | `nutation_magnitude` | M3 | `tests/frame.tcyr:201` |
+| `src/frame.rs` | `nutation_varies` | M3 | `tests/frame.tcyr:201` |
+| `src/frame.rs` | `mean_obliquity_j2000` | M3 | `tests/frame.tcyr:233` |
+| `src/frame.rs` | `true_obliquity_differs_from_mean` | M3 | `tests/frame.tcyr:233` |
+| `src/frame.rs` | `equation_of_equinoxes_magnitude` | M3 | `tests/frame.tcyr:233` |
+| `src/frame.rs` | `geodetic_rejects_non_finite` | M3 | `tests/frame.tcyr:121` |
 | `src/integration/soorat.rs` | `orbit_path_circular` | M8 | — |
 | `src/integration/soorat.rs` | `orbit_path_elliptical` | M8 | — |
 | `src/integration/soorat.rs` | `orbit_path_eci_inclined` | M8 | — |
@@ -435,8 +435,8 @@
 | `benches/benchmarks.rs` | `bi_elliptic` | M5 | — |
 | `benches/benchmarks.rs` | `plane_change` | M5 | — |
 | `benches/benchmarks.rs` | `lambert(90°)` | M5 | — |
-| `benches/benchmarks.rs` | `perifocal_to_eci` | M3 | — |
-| `benches/benchmarks.rs` | `ecef_to_geodetic` | M3 | — |
+| `benches/benchmarks.rs` | `perifocal_to_eci` | M3 | `tests/frame.bcyr:56` |
+| `benches/benchmarks.rs` | `ecef_to_geodetic` | M3 | `tests/frame.bcyr:56` |
 | `benches/benchmarks.rs` | `calendar_to_jd` | M3 | — |
 | `benches/benchmarks.rs` | `gmst` | M3 | — |
 | `benches/benchmarks.rs` | `propagate::kepler(1_period)` | M7 | — |
@@ -451,13 +451,13 @@
 | `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.999;M=0.03)` | M2 | `tests/kepler.bcyr:64` |
 | `benches/benchmarks.rs` | `solve_kepler_hyperbolic(e=2;M=100)` | M2 | `tests/kepler.bcyr:64` |
 | `benches/benchmarks.rs` | `lambert(300d;heliocentric)` | M5 | — |
-| `benches/benchmarks.rs` | `precess_j2000_to_date` | M3 | — |
-| `benches/benchmarks.rs` | `nutation` | M3 | — |
+| `benches/benchmarks.rs` | `precess_j2000_to_date` | M3 | `tests/frame.bcyr:56` |
+| `benches/benchmarks.rs` | `nutation` | M3 | `tests/frame.bcyr:56` |
 | `benches/benchmarks.rs` | `rise_transit_set` | M3 | — |
 | `benches/benchmarks.rs` | `osculating_to_mean` | M7 | — |
 | `benches/benchmarks.rs` | `propagate::encke(600s;dt=10;J2)` | M7 | — |
 | `benches/benchmarks.rs` | `barnes_hut(200;theta=0.5)` | M6 | — |
-| `benches/benchmarks.rs` | `nutation_iau1980(106_terms)` | M3 | — |
+| `benches/benchmarks.rs` | `nutation_iau1980(106_terms)` | M3 | `tests/frame.bcyr:57` |
 | `benches/benchmarks.rs` | `osculating_to_mean_brouwer` | M7 | — |
 | `benches/benchmarks.rs` | `mean_to_osculating` | M7 | — |
 | `benches/benchmarks.rs` | `propagate::encke_rectified(1d;dt=60;J2;1e-3)` | M7 | — |
