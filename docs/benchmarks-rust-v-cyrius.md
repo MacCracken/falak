@@ -63,3 +63,19 @@ Figures are ns per call.
 | `planetary_position(Mars)` | 157 | 1,170 (7.5×) |
 | `nbody_step_adaptive_with(2;extrapolated)` | 548 | 2,375 (4.3×) |
 | `barnes_hut_with(200;theta=0.5;Barnes)` | 209,910 | 522,061 (2.5×) |
+
+## The bridges
+
+They are not of 1.1.0, so they have no Rust column. Taken on 2026-12-20 at cyrius 6.7.24 as the twins were: the least of five runs on one pinned core, less a floor of 2 or 3 ns. The five differ by 3 % at most.
+
+| Bench | Cyrius |
+|---|---:|
+| a star's habitable zone | 87 ns |
+| a planet's sunlight | 59 ns |
+| the star's speed | 280 ns |
+| a transit, at 0.05 au with e = 0.2 | 12.5 µs |
+| the ageing star, for the Sun and the Earth | 155 ms, nearly all of it tara's |
+| the tide at a place of the world, with the bulge | 257 ns |
+| the gradient's torque | 247 ns |
+| the orbit's directions | 157 ns |
+| a step of a world of ten bodies, none touching | 44.6 µs, of which impetus's own step is 12.4 |

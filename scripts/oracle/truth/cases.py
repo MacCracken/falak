@@ -8,11 +8,12 @@ gives the truth what must not change with them: a branch, or a start beside the 
 import math
 from typing import Callable, NamedTuple
 
-from model import bridge, cr3bp, ephemeris, frame, kepler, maneuver, nbody, orbit, perturbation, propagate, soorat, stellar, transfer, v110
+from model import bridge, cr3bp, ephemeris, frame, kepler, maneuver, nbody, orbit, perturbation, physics, propagate, soorat, stellar, transfer, v110
 from model.num import FalakError
 
 from . import forces as F
 from . import motion as M
+from . import physics as PH
 from . import real as TR
 from . import sky as S
 from . import stellar as ST
@@ -440,7 +441,61 @@ def star_orbit(a, e, i=0.5, w=0.5, nu=0.5):
     return orbit.OrbitalElements(a, e, i, 0.5, w, nu)
 
 
+def world(r):
+    """An anchor about the Earth or another planet, with the bulge three times in four: its place and velocity, then μ, J2 and the radius."""
+    at = leo(r)
+    mu, body = (EARTH, BODY) if r.random() < 0.6 else (lg(r, 1e9, 1e17), lg(r, 1e3, 6.4e6))
+    v = math.sqrt(mu / math.dist(at, (0, 0, 0))) * r.uniform(0.2, 1.4)
+    return at, tuple(v * c for c in direction(r)), (mu, r.choice((0.0, J2, J2, lg(r, 1e-6, 0.05))), body)
+
+
+def within(r, at):
+    """A place of the world: from a millimetre off, one time in three as far as the planet, along the radius and across it one time in three each."""
+    d = math.dist(at, (0, 0, 0))
+    size = r.choice((lg(r, 1e-3, 1e6), lg(r, 1e-3, 1e6), d * r.uniform(0.02, 0.6)))
+    pick = r.randrange(3)
+    if pick == 0:
+        return tuple(sgn(r) * size * c / d for c in at)
+    way = direction(r)
+    if pick == 1:
+        k = sum(a * b for a, b in zip(way, at)) / d ** 2
+        way = tuple(a - k * b for a, b in zip(way, at))
+    return tuple(size * c for c in way)
+
+
+def quaternion(r):
+    q = [r.gauss(0.0, 1.0) for _ in range(4)]
+    n = math.sqrt(sum(c * c for c in q))
+    return tuple(c / n for c in q)
+
+
+def anchored(c):
+    return physics.Anchor(tuple(c[:3]), tuple(c[3:6]), *c[6:9])
+
+
+def world_step(r):
+    at, v, rest = world(r)
+    return (*at, *v, *within(r, at), *vec(r, 1e-6, 50.0), *rest, r.choice((1 / 60, 0.25, lg(r, 1e-4, 0.49))))
+
+
+def step_of_world(*c):
+    a, p, v = physics.free_step(anchored((*c[:6], *c[12:15])), c[6:9], c[9:12], c[15])
+    return (*p, *v, *a.position, *a.velocity)
+
+
 CASES = [
+    # the bridge to impetus
+    Case("physics.tide", lambda r: (lambda at, _, k: (*at, *within(r, at), *k))(*world(r)), lambda *c: physics.tide(anchored((*c[:3], 0.0, 0.0, 0.0, *c[6:])), c[3:6]), PH.tide,
+         "vvv"),
+    Case("physics.gradient_torque", lambda r: (lambda at, _, k: (*at, *within(r, at), *quaternion(r), *(lg(r, 1.0, 1e5) for _ in range(3)), k[0]))(*world(r)),
+         lambda *c: physics.gradient_torque(anchored((*c[:3], 0.0, 0.0, 0.0, c[13], 0.0, 0.0)), c[3:6], c[6:10], c[10:13]), PH.gradient_torque, "vvv"),
+    Case("physics.orbital_axes", lambda r: (lambda at, v, _: (*at, *v))(*world(r)), lambda *c: (lambda x: (*x.radial, *x.along, *x.normal, x.rate))(
+        physics.orbital_axes(anchored((*c, 1.0, 0.0, 0.0)))), PH.orbital_axes, "vvvvvvvvvr"),
+    Case("physics.to_world", lambda r: (lambda at, v, _: (*at, *v, *(a + b for a, b in zip((*at, *v), (*within(r, at), *vec(r, 1e-6, 50.0))))))(*world(r)),
+         lambda *c: physics.to_world(anchored((*c[:6], 1.0, 0.0, 0.0)), c[6:9], c[9:]), PH.to_world, "vvvvvv"),
+    Case("physics.from_world", lambda r: (lambda at, v, _: (*at, *v, *within(r, at), *vec(r, 1e-6, 50.0)))(*world(r)),
+         lambda *c: physics.from_world(anchored((*c[:6], 1.0, 0.0, 0.0)), c[6:9], c[9:]), PH.from_world, "vvvvvv"),
+    Case("physics.free_step", world_step, step_of_world, PH.free_step, "vvvvvvvvvvvv", 4),
     # the bridge to tara
     Case("stellar.habitable_zone", lambda r: (r.uniform(2600.0, 7200.0), star_light(r)), stellar.habitable_zone, ST.habitable_zone, "rrrr"),
     Case("stellar.insolation", lambda r: (star_light(r), *planet_orbit(r)[:2]), lambda l, a, e: stellar.insolation(l, star_orbit(a, e)), ST.insolation, "r"),

@@ -5,7 +5,7 @@ exponent. One thing is put right: hohmann_transfer.rs gives propellant_mass_frac
 """
 import math
 
-from model import cr3bp, ephemeris, kepler, maneuver, nbody, orbit, perturbation, propagate, stellar, transfer
+from model import cr3bp, ephemeris, kepler, maneuver, nbody, orbit, perturbation, physics, propagate, stellar, transfer
 from model.num import asin, atan2, cos, floor, sin, sqrt, to_degrees, to_radians
 
 MU_EARTH = 3.986004418e14
@@ -112,7 +112,24 @@ def planets():
     return out + ["", f"the Earth about the Sun as a white dwarf: {later.semi_major_axis / au:.2f} au"]
 
 
-NAMES = ("celestial_events", "hohmann_transfer", "lagrange_points", "nbody_simulation", "orbit_propagation", "planets")
+def rendezvous():
+    el = orbit.new(6778000.0, 0.0002, to_radians(51.6), 0.3, 0.5, 0.0)
+    s = kepler.elements_to_state(el, MU_EARTH)
+    station = physics.anchor(s.position, s.velocity, MU_EARTH, perturbation.J2_EARTH, perturbation.R_EARTH)
+    axes = physics.orbital_axes(station)
+    up, p = 1000.0 * axes.rate, tuple(-1000.0 * c for c in axes.along)
+    v = tuple(up * a + -0.06 * b for a, b in zip(axes.radial, axes.along))
+    dot = lambda a, b: a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    out = []
+    for k in range(22201):
+        if k % 2400 == 0 or k == 22200:
+            axes = physics.orbital_axes(station)
+            out.append(f"{0.25 * k / 60.0:5.1f} min {dot(p, axes.along):8.1f} m ahead {dot(p, axes.radial):7.1f} m up")
+        station, p, v = physics.free_step(station, p, v, 0.25)
+    return out
+
+
+NAMES = ("celestial_events", "hohmann_transfer", "lagrange_points", "nbody_simulation", "orbit_propagation", "planets", "rendezvous")
 
 
 def text(name):

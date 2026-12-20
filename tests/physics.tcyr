@@ -1,0 +1,784 @@
+# physics.tcyr — the bridge to impetus (ADR 014), as a program has it: falak's bundle, impetus's, then the bridge. The
+# golden module `physics` is replayed here. Beside it: worlds held to what falak's own orbits say, to what is known of
+# motion near an orbit, and to what a collision and a joint must keep.
+
+include "dist/falak.cyr"
+include "lib/impetus-3d.cyr"
+include "src/physics.cyr"
+include "tests/parity_core.cyr"
+include "tests/parity_code.cyr"
+
+const MU = 398600441800000.0;
+
+# Counts calls that failed and should not have, without a line for each.
+var silent = 0;
+
+# Asserts that `err` holds `want`, and empties it.
+fn says(err: *FalakError, want: cstring, what: cstring): i64 {
+    var text: FalakBuf;
+    falak_buf_init(&text, 0);
+    var e = falak_error_display(err, &text);
+    assert(e == FALAK_ERR_NONE && text.len == strlen(want) && memeq(text.ptr, want, text.len) == 1, what);
+    falak_buf_drop(&text);
+    return falak_error_drop(err);
+}
+
+# A world that can orbit, with this step.
+fn a_world(dt: f64): ImPhysicsWorld {
+    var c: ImWorldConfig = ImWorldConfig_default();
+    c.gravity = ImVec3_zero();
+    c.timestep = dt;
+    return ImPhysicsWorld_new(c);
+}
+
+# Adds a ball of this radius and mass, and returns its handle.
+fn a_ball(world: *ImPhysicsWorld, place: ImVec3, speed: ImVec3, radius: f64, mass: f64): i64 {
+    var d: ImBodyDesc = ImBodyDesc_default();
+    d.position = place;
+    d.linear_velocity = speed;
+    var body = world.add_body(d);
+    var c: ImColliderDesc = ImColliderDesc_new(ImColliderShape_ball(radius));
+    c.has_mass = 1;
+    c.mass = mass;
+    var t, e = world.add_collider(body, c);
+    assert(is_ok(t) == 1, "a ball");
+    return body;
+}
+
+# Makes `out` a body that falak pulls at as a point.
+fn a_point(out: *FalakPhysicsBody, handle): i64 {
+    memset(out, 0, sizeof(FalakPhysicsBody));
+    out.handle = handle;
+    return 0;
+}
+
+# The handle of the k-th body of a list.
+fn handle_of(bodies, k): i64 {
+    return load64(bodies + k * sizeof(FalakPhysicsBody));
+}
+
+# A body's state.
+fn state_of(world: *ImPhysicsWorld, handle): ImBodyState {
+    var s: ImBodyState;
+    var t, e = world.get_body_state(handle, &s);
+    if (is_ok(t) == 0) { silent = silent + 1; }
+    return s;
+}
+
+# The distance between two places.
+fn apart(a: ImVec3, b: ImVec3): f64 {
+    return ImVec3_length(a - b);
+}
+
+# Makes `out` an anchor on an orbit of these elements about the Earth, and `state` its state.
+fn in_orbit(out: *FalakPhysicsAnchor, state: *FalakStateVector, a: f64, e: f64, i: f64, j2: f64): i64 {
+    var el: FalakOrbitalElements;
+    falak_orbital_elements_new(&el, a, e, i, 0.3, 0.5, 0.0, 0);
+    var code = falak_elements_to_state(state, &el, MU, 0) | falak_physics_anchor(out, state, MU, j2, FALAK_R_EARTH, 0);
+    return assert_eq(code, FALAK_ERR_NONE, "an anchor");
+}
+
+# ── the golden rows ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Input k of the row.
+fn arg(k): f64 {
+    return load64(&_par_in_val + 8 * k);
+}
+
+# Three inputs of the row from k on.
+fn arg3(k): ImVec3 {
+    return ImVec3_new(arg(k), arg(k + 1), arg(k + 2));
+}
+
+# Three steps of a world with one ball, from a row: its code, with the ball and the anchor at `out` after them.
+fn stepped(out, anchor: *FalakPhysicsAnchor, err: *FalakError): i64 {
+    var world: ImPhysicsWorld = a_world(arg(15));
+    var body: FalakPhysicsBody;
+    a_point(&body, a_ball(&world, arg3(9), arg3(12), 0.5, 2.0));
+    var code = 0;
+    var k = 0;
+    while (k < 3 && code == 0) {
+        code = falak_physics_step(&world, anchor, &body, 1, err);
+        k = k + 1;
+    }
+    if (code == 0) {
+        var s: ImBodyState = state_of(&world, body.handle);
+        var at = &s;
+        memcpy(out, at + offsetof(ImBodyState, position), 24);
+        memcpy(out + 24, at + offsetof(ImBodyState, linear_velocity), 24);
+        memcpy(out + 48, anchor, 48);
+    }
+    world.free();
+    return code;
+}
+
+# Runs one row's function: 1, or 0 for a function this suite does not know.
+fn _par_dispatch(fp, n): i64 {
+    var out: f64[12];
+    var anchor: FalakPhysicsAnchor;
+    var body: ImBodyState;
+    var err: FalakError;
+    var text: FalakBuf;
+    var at = &_par_in_val;
+    var b = &body;
+    var k = 0;
+    while (k < 12) {
+        out[k] = 7.0;
+        k = k + 1;
+    }
+    falak_error_init(&err, 0);
+    falak_buf_init(&text, 0);
+    memcpy(&anchor, at, 72);
+    memset(&body, 0, sizeof(ImBodyState));
+    memcpy(b + offsetof(ImBodyState, position), at + 72, 24);
+    memcpy(b + offsetof(ImBodyState, linear_velocity), at + 96, 24);
+    var code = 0;
+    var kinds = "fff";
+    var known = 1;
+    if (_par_eq(fp, n, "physics::anchor") == 1) {
+        code = falak_physics_anchor(&out, at, arg(6), arg(7), arg(8), &err);
+        kinds = "fffffffff";
+    } elif (_par_eq(fp, n, "physics::tide") == 1) {
+        code = falak_physics_tide(&out, &anchor, at + 72, &err);
+    } elif (_par_eq(fp, n, "physics::gradient_torque") == 1) {
+        memcpy(b + offsetof(ImBodyState, rotation), at + 96, 32);
+        code = falak_physics_gradient_torque(&out, &anchor, &body, at + 128, &err);
+    } elif (_par_eq(fp, n, "physics::to_world") == 1) {
+        body.position = ImVec3_splat(7.0);
+        body.linear_velocity = ImVec3_splat(7.0);
+        code = falak_physics_to_world(&body, &anchor, at + 72, &err);
+        memcpy(&out, b + offsetof(ImBodyState, position), 24);
+        memcpy(&out + 24, b + offsetof(ImBodyState, linear_velocity), 24);
+        kinds = "ffffff";
+    } elif (_par_eq(fp, n, "physics::from_world") == 1) {
+        code = falak_physics_from_world(&out, &anchor, &body, &err);
+        kinds = "ffffff";
+    } elif (_par_eq(fp, n, "physics::orbital_axes") == 1) {
+        code = falak_physics_orbital_axes(&out, &anchor, &err);
+        kinds = "ffffffffff";
+    } elif (_par_eq(fp, n, "physics::step") == 1) {
+        code = stepped(&out, &anchor, &err);
+        kinds = "ffffffffffff";
+    } else {
+        known = 0;
+    }
+    if (known == 1) { _par_got_code(code, &out, kinds, &err, &text); }
+    falak_buf_drop(&text);
+    falak_error_drop(&err);
+    return known;
+}
+
+# The module's rows, each bit for bit.
+fn rows() {
+    test_group("golden corpus (python3 -I -B scripts/oracle/gen.py --write . writes it)");
+    assert(_par_file("tests/golden/physics.tsv") > 3400, "the module physics");
+    _par_summary();
+    assert_eq(_par_failed, 0, "every golden row is bit-identical");
+    return assert_eq(_par_ok, _par_rows, "every golden row was judged");
+}
+
+# ── a world against falak's own orbits ──────────────────────────────────────────────────────────────────────────────
+
+# J2, as falak_propagate_cowell asks for it.
+fn bulge(ctx, call: *FalakPerturbCall): i64 {
+    var at = call;
+    return falak_j2_acceleration(at + offsetof(FalakPerturbCall, acceleration), at, MU, FALAK_J2_EARTH, FALAK_R_EARTH);
+}
+
+# How far the world is off after a turn of the orbit: a ball beside the anchor against two orbits, each followed alone.
+fn turned_once(e: f64, j2: f64, off: ImVec3, speed: ImVec3, bound: f64): i64 {
+    var anchor: FalakPhysicsAnchor;
+    var first: FalakStateVector;
+    var other: FalakStateVector;
+    var state: ImBodyState;
+    in_orbit(&anchor, &first, 6778000.0, e, 0.9, j2);
+    memset(&state, 0, sizeof(ImBodyState));
+    state.position = off;
+    state.linear_velocity = speed;
+    assert_eq(falak_physics_from_world(&other, &anchor, &state, 0), FALAK_ERR_NONE, "a chaser's own orbit");
+    var world: ImPhysicsWorld = a_world(0.25);
+    var body: FalakPhysicsBody;
+    a_point(&body, a_ball(&world, off, speed, 0.5, 900.0));
+    var worst: f64 = 0.0;
+    var astray: f64 = 0.0;
+    var slept = 0;
+    var k = 0;
+    while (k < 22000) {
+        assert_silent(falak_physics_step(&world, &anchor, &body, 1, 0));
+        k = k + 1;
+        if (k % 2000 == 0) {
+            var a: FalakStateVector;
+            var b: FalakStateVector;
+            var t: f64 = 0.25 * f64_from(k);
+            var cb = 0;
+            if (j2 != 0.0) { cb = &bulge; }
+            var code = falak_propagate_cowell(&a, &first, MU, t, 2.0, cb, 0, 0);
+            code = code | falak_propagate_cowell(&b, &other, MU, t, 2.0, cb, 0, 0);
+            assert_eq(code, FALAK_ERR_NONE, "two orbits followed alone");
+            var there: ImVec3 = ImVec3_new(a.position.x, a.position.y, a.position.z);
+            var want: ImVec3 = ImVec3_new(b.position.x, b.position.y, b.position.z) - there;
+            var s: ImBodyState = state_of(&world, body.handle);
+            worst = _falak_max(worst, apart(s.position, want));
+            slept = slept + s.is_sleeping;
+            var here: ImVec3 = ImVec3_new(anchor.position.x, anchor.position.y, anchor.position.z);
+            astray = _falak_max(astray, apart(here, there));
+        }
+    }
+    world.free();
+    assert_eq(slept, 0, "... never asleep");
+    assert(astray < 0.0001, "... its anchor on the orbit to a tenth of a millimetre");
+    return assert(worst < bound, "... and the chaser beside it where its own orbit has it");
+}
+
+# Notes a step that failed.
+fn assert_silent(code): i64 {
+    if (code != FALAK_ERR_NONE) { silent = silent + 1; }
+    return 0;
+}
+
+# The chaser of ADR 014, then with the bulge, and one that starts a kilometre off.
+fn orbits() {
+    test_group("a world against two orbits followed alone");
+    turned_once(0.001, 0.0, ImVec3_new(100.0, -300.0, 50.0), ImVec3_new(0.05, -0.12, 0.08), 0.001);
+    turned_once(0.001, FALAK_J2_EARTH, ImVec3_new(100.0, -300.0, 50.0), ImVec3_new(0.05, -0.12, 0.08), 0.001);
+    turned_once(0.1, FALAK_J2_EARTH, ImVec3_new(-400.0, 900.0, -200.0), ImVec3_new(0.2, 0.1, -0.3), 0.002);
+    return assert_eq(silent, 0, "every step is taken");
+}
+
+# ── what is known of motion near an orbit ───────────────────────────────────────────────────────────────────────────
+
+# A place read in the orbit's directions.
+fn read_in(axes: *FalakOrbitalAxes, p: ImVec3): ImVec3 {
+    var x: f64 = p.x * axes.radial.x + p.y * axes.radial.y + p.z * axes.radial.z;
+    var y: f64 = p.x * axes.along.x + p.y * axes.along.y + p.z * axes.along.z;
+    var z: f64 = p.x * axes.normal.x + p.y * axes.normal.y + p.z * axes.normal.z;
+    return ImVec3_new(x, y, z);
+}
+
+# The closed ellipse about the anchor, twice as long along the track as it is high (Clohessy & Wiltshire 1960).
+fn ellipse() {
+    test_group("the 2 to 1 ellipse about a round orbit");
+    var anchor: FalakPhysicsAnchor;
+    var state: FalakStateVector;
+    var axes: FalakOrbitalAxes;
+    in_orbit(&anchor, &state, 6778000.0, 0.0, 0.9, 0.0);
+    assert_eq(falak_physics_orbital_axes(&axes, &anchor, 0), FALAK_ERR_NONE, "the orbit's directions");
+    var period: f64 = 0.0;
+    falak_orbital_period(&period, 6778000.0, MU, 0);
+    assert(f64_abs(axes.rate * period / _FALAK_TAU - 1.0) < 0.000000000001, "... which turn once an orbit");
+    var world: ImPhysicsWorld = a_world(period / 24000.0);
+    var body: FalakPhysicsBody;
+    # 50 m up, and slower along the track by the rate times that: at rest in the turning axes but for 2 × that back.
+    var up: ImVec3 = ImVec3_new(50.0 * axes.radial.x, 50.0 * axes.radial.y, 50.0 * axes.radial.z);
+    var back: f64 = -50.0 * axes.rate;
+    var speed: ImVec3 = ImVec3_new(back * axes.along.x, back * axes.along.y, back * axes.along.z);
+    a_point(&body, a_ball(&world, up, speed, 0.5, 900.0));
+    var quarter = 1;
+    while (quarter <= 4) {
+        var k = 0;
+        while (k < 6000) {
+            assert_silent(falak_physics_step(&world, &anchor, &body, 1, 0));
+            k = k + 1;
+        }
+        falak_physics_orbital_axes(&axes, &anchor, 0);
+        var s: ImBodyState = state_of(&world, body.handle);
+        var at: ImVec3 = read_in(&axes, s.position);
+        var want: ImVec3 = ImVec3_new(0.0, -100.0, 0.0);
+        if (quarter == 2) { want = ImVec3_new(-50.0, 0.0, 0.0); }
+        if (quarter == 3) { want = ImVec3_new(0.0, 100.0, 0.0); }
+        if (quarter == 4) { want = ImVec3_new(50.0, 0.0, 0.0); }
+        # The equations leave out what goes as the square of the distance over the orbit's size, a few millimetres.
+        assert(apart(at, want) < 0.01, "... a quarter turn on");
+        quarter = quarter + 1;
+    }
+    world.free();
+    return assert_eq(silent, 0, "every step is taken");
+}
+
+# A long body in a round orbit swings about the vertical, slowly, with a period that its shape gives: 1/√3 of the
+# orbit's for a thin one (Hughes, Spacecraft Attitude Dynamics).
+fn swing() {
+    test_group("a long body swings about the vertical");
+    var anchor: FalakPhysicsAnchor;
+    var state: FalakStateVector;
+    var axes: FalakOrbitalAxes;
+    in_orbit(&anchor, &state, 6778000.0, 0.0, 0.0, 0.0);
+    falak_physics_orbital_axes(&axes, &anchor, 0);
+    var world: ImPhysicsWorld = a_world(0.25);
+    var d: ImBodyDesc = ImBodyDesc_default();
+    var handle = world.add_body(d);
+    var c: ImColliderDesc = ImColliderDesc_new(ImColliderShape_box(0.5, 1.0, 10.0));
+    c.has_mass = 1;
+    c.mass = 1200.0;
+    var t, e = world.add_collider(handle, c);
+    # Its long axis, z, upwards, then tipped forwards by 0.02; and turning as the orbit does.
+    var s: ImBodyState = state_of(&world, handle);
+    var heading: f64 = _falak_atan2(axes.radial.y, axes.radial.x);
+    s.rotation = ImQuat_mul_quat(ImQuat_from_rotation_z(heading + 0.02), ImQuat_from_rotation_y(_FALAK_FRAC_PI_2));
+    s.angular_velocity = ImVec3_new(0.0, 0.0, axes.rate);
+    var t2, e2 = world.set_body_state(handle, s);
+    assert(is_ok(t) + is_ok(t2) == 2, "a long body");
+    var body: FalakPhysicsBody;
+    body.handle = handle;
+    # By the sides 1, 2 and 20: sums of squares, a twelfth of the mass left out. Only how they compare counts.
+    _falak_vec3_set(&body + 8, 404.0, 401.0, 5.0);
+    # In this pose its y lies in the orbit's plane, across it, and x points down the normal.
+    var rate: f64 = axes.rate * f64_sqrt(3.0 * (401.0 - 5.0) / 404.0);
+    var first: f64 = 0.0;
+    var last: f64 = 0.0;
+    var turns = 0;
+    var most: f64 = 0.0;
+    var before: f64 = 0.02;
+    var k = 0;
+    while (k < 40000) {
+        assert_silent(falak_physics_step(&world, &anchor, &body, 1, 0));
+        k = k + 1;
+        s = state_of(&world, handle);
+        var long: ImVec3 = ImQuat_mul_vec3(s.rotation, ImVec3_new(0.0, 0.0, 1.0));
+        falak_physics_orbital_axes(&axes, &anchor, 0);
+        var seen: ImVec3 = read_in(&axes, long);
+        var lean: f64 = _falak_atan2(seen.y, seen.x);
+        most = _falak_max(most, f64_abs(lean));
+        if (before < 0.0 && lean >= 0.0) {
+            last = 0.25 * (f64_from(k) - lean / (lean - before));
+            if (turns == 0) { first = last; }
+            turns = turns + 1;
+        }
+        before = lean;
+    }
+    world.free();
+    assert(turns >= 3 && most < 0.0201, "... and no farther than it began");
+    var period: f64 = (last - first) / f64_from(turns - 1);
+    assert(f64_abs(period * rate / _FALAK_TAU - 1.0) < 0.0002, "... with the period that its shape gives");
+    return assert_eq(silent, 0, "every step is taken");
+}
+
+# ── contacts and joints ─────────────────────────────────────────────────────────────────────────────────────────────
+
+# The place between two bodies that their masses give.
+fn middle(a: ImVec3, ma: f64, b: ImVec3, mb: f64): ImVec3 {
+    return ImVec3_div_scalar(ImVec3_scale(a, ma) + ImVec3_scale(b, mb), ma + mb);
+}
+
+# Two balls meet at 6 mm/s, which impetus alone would take for rest: they meet, part, and their middle goes on as one
+# body's would.
+fn meeting() {
+    test_group("two craft meet, slower than impetus lets a body move");
+    var anchor: FalakPhysicsAnchor;
+    var state: FalakStateVector;
+    in_orbit(&anchor, &state, 6778000.0, 0.001, 0.9, FALAK_J2_EARTH);
+    var world: ImPhysicsWorld = a_world(1.0 / 60.0);
+    var bodies: FalakPhysicsBody[3];
+    var pa: ImVec3 = ImVec3_new(-1.0, 0.1, 0.0);
+    var pb: ImVec3 = ImVec3_new(1.0, 0.0, 0.05);
+    var va: ImVec3 = ImVec3_new(0.004, 0.0, 0.0);
+    var vb: ImVec3 = ImVec3_new(-0.002, 0.0, 0.0);
+    a_point(&bodies, a_ball(&world, pa, va, 0.5, 300.0));
+    a_point(&bodies + 32, a_ball(&world, pb, vb, 0.5, 100.0));
+    # A third, far off and alone, goes the middle's way.
+    var alone: ImPhysicsWorld = a_world(1.0 / 60.0);
+    a_point(&bodies + 64, a_ball(&alone, middle(pa, 300.0, pb, 100.0), middle(va, 300.0, vb, 100.0), 0.1, 1.0));
+    var twin: FalakPhysicsAnchor;
+    memcpy(&twin, &anchor, sizeof(FalakPhysicsAnchor));
+    var met = 0;
+    var slept = 0;
+    var off: f64 = 0.0;
+    var closest: f64 = 2.0;
+    var a: ImBodyState;
+    var b: ImBodyState;
+    var k = 0;
+    while (k < 24000) {
+        assert_silent(falak_physics_step(&world, &anchor, &bodies, 2, 0));
+        assert_silent(falak_physics_step(&alone, &twin, &bodies + 64, 1, 0));
+        a = state_of(&world, handle_of(&bodies, 0));
+        b = state_of(&world, handle_of(&bodies, 1));
+        var c: ImBodyState = state_of(&alone, handle_of(&bodies, 2));
+        slept = slept + a.is_sleeping + b.is_sleeping;
+        closest = _falak_min(closest, apart(a.position, b.position));
+        off = _falak_max(off, apart(middle(a.position, 300.0, b.position, 100.0), c.position));
+        k = k + 1;
+    }
+    assert(closest < 1.01 && closest > 0.98, "... they touch, and do not pass through");
+    assert(apart(a.position, b.position) > closest, "... and part");
+    assert_eq(slept, 0, "... and never sleep");
+    assert(off < 0.000001, "... their middle goes on as if they had not met");
+    assert_eq(falak_physics_anchor_eq(&anchor, &twin), 1, "... and the anchor does not feel them");
+    world.free();
+    alone.free();
+    return assert_eq(silent, 0, "every step is taken");
+}
+
+# Two craft held together by a joint go as one.
+fn docked() {
+    test_group("two craft docked");
+    var anchor: FalakPhysicsAnchor;
+    var state: FalakStateVector;
+    in_orbit(&anchor, &state, 6778000.0, 0.01, 0.9, FALAK_J2_EARTH);
+    var twin: FalakPhysicsAnchor;
+    memcpy(&twin, &anchor, sizeof(FalakPhysicsAnchor));
+    var world: ImPhysicsWorld = a_world(1.0 / 60.0);
+    var alone: ImPhysicsWorld = a_world(1.0 / 60.0);
+    var bodies: FalakPhysicsBody[3];
+    var pa: ImVec3 = ImVec3_new(20.0, 0.0, 0.0);
+    var pb: ImVec3 = ImVec3_new(22.0, 0.0, 0.0);
+    var v: ImVec3 = ImVec3_new(0.01, 0.02, -0.005);
+    a_point(&bodies, a_ball(&world, pa, v, 0.5, 300.0));
+    a_point(&bodies + 32, a_ball(&world, pb, v, 0.5, 100.0));
+    a_point(&bodies + 64, a_ball(&alone, middle(pa, 300.0, pb, 100.0), v, 0.1, 1.0));
+    var kind: ImJointType = ImJointType_fixed();
+    var here: ImVec2 = ImVec2_new(1.0, 0.0);
+    var there: ImVec2 = ImVec2_new(-1.0, 0.0);
+    var held: ImJointDesc = ImJointDesc_new(handle_of(&bodies, 0), handle_of(&bodies, 1), kind, here, there);
+    var t, joint = world.add_joint(held);
+    assert(is_ok(t) == 1, "a joint");
+    var off: f64 = 0.0;
+    var slack: f64 = 0.0;
+    var k = 0;
+    while (k < 12000) {
+        assert_silent(falak_physics_step(&world, &anchor, &bodies, 2, 0));
+        assert_silent(falak_physics_step(&alone, &twin, &bodies + 64, 1, 0));
+        var a: ImBodyState = state_of(&world, handle_of(&bodies, 0));
+        var b: ImBodyState = state_of(&world, handle_of(&bodies, 1));
+        var c: ImBodyState = state_of(&alone, handle_of(&bodies, 2));
+        slack = _falak_max(slack, f64_abs(apart(a.position, b.position) - 2.0));
+        off = _falak_max(off, apart(middle(a.position, 300.0, b.position, 100.0), c.position));
+        k = k + 1;
+    }
+    assert(slack < 0.0001, "... stay together");
+    assert(off < 0.000001, "... and go where one body at their middle goes");
+    world.free();
+    alone.free();
+    return assert_eq(silent, 0, "every step is taken");
+}
+
+# ── what is refused, and the rest ───────────────────────────────────────────────────────────────────────────────────
+
+# Whether two states of bodies are the same, bit for bit.
+fn same_state(a: *ImBodyState, b: *ImBodyState): i64 {
+    return memeq(a, b, sizeof(ImBodyState));
+}
+
+# Steps that are refused, with the reason, and the world and the anchor left as they were.
+fn refusals() {
+    test_group("refusals");
+    var anchor: FalakPhysicsAnchor;
+    var kept: FalakPhysicsAnchor;
+    var state: FalakStateVector;
+    var err: FalakError;
+    var bodies: FalakPhysicsBody[2];
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    falak_error_init(&err, 0);
+    in_orbit(&anchor, &state, 6778000.0, 0.001, 0.9, FALAK_J2_EARTH);
+    memcpy(&kept, &anchor, sizeof(FalakPhysicsAnchor));
+    var world: ImPhysicsWorld = a_world(0.1);
+    var config: *ImWorldConfig = world.config();
+    a_point(&bodies, a_ball(&world, ImVec3_new(5.0, 0.0, 0.0), ImVec3_new(0.1, 0.0, 0.0), 0.5, 1.0));
+    a_point(&bodies + 32, 99);
+    var before: ImBodyState = state_of(&world, handle_of(&bodies, 0));
+    assert_eq(falak_physics_step(&world, &anchor, &bodies, 2, &err), bad, "a body that is not there");
+    says(&err, "invalid parameter: body 1 of the list is not in the world", "... says which");
+    config.gravity = ImVec3_new(0.0, 0.0, -9.81);
+    assert_eq(falak_physics_step(&world, &anchor, &bodies, 1, &err), bad, "a world with a gravity of its own");
+    says(&err, "invalid parameter: the world must have no gravity of its own: it falls with its anchor", "... says so");
+    config.gravity = ImVec3_zero();
+    config.timestep = 0.5;
+    assert_eq(falak_physics_step(&world, &anchor, &bodies, 1, &err), bad, "a step in which a body could fall asleep");
+    var why = "invalid parameter: a step of the world must be shorter than half a second, "
+        + "in which impetus puts a slow body to sleep, got 0.5";
+    says(&err, why, "... says so");
+    config.timestep = 0.1;
+    _falak_vec3_set(&bodies + 8, 1.0, 0.0, 2.0);
+    assert_eq(falak_physics_step(&world, &anchor, &bodies, 1, &err), bad, "moments of inertia of which one is 0");
+    says(&err, "invalid parameter: a moment of inertia must be positive, got 0", "... says so");
+    _falak_vec3_set(&bodies + 8, 0.0, 1.0, 2.0);
+    assert_eq(falak_physics_step(&world, &anchor, &bodies, 1, 0), bad, "... whichever of them");
+    _falak_vec3_set(&bodies + 8, 0.0, 0.0, 2.0);
+    assert_eq(falak_physics_step(&world, &anchor, &bodies, 1, 0), bad, "... or two");
+    var tiny = 1;
+    _falak_vec3_set(&bodies + 8, load64(&tiny), 1.0, 2.0);
+    var past = falak_physics_step(&world, &anchor, &bodies, 1, 0);
+    assert_eq(past, FALAK_ERR_MATH, "... or so small that the spin is none");
+    _falak_vec3_set(&bodies + 8, 1.0, F64_NAN, 2.0);
+    assert_eq(falak_physics_step(&world, &anchor, &bodies, 1, 0), FALAK_ERR_NON_FINITE, "... or a NaN");
+    var after: ImBodyState = state_of(&world, handle_of(&bodies, 0));
+    assert(same_state(&before, &after) == 1 && world.current_step() == 0, "... and each leaves the world");
+    assert_eq(falak_physics_anchor_eq(&anchor, &kept), 1, "... and the anchor");
+    anchor.mu = -1.0;
+    assert_eq(falak_physics_step(&world, &anchor, &bodies, 0, &err), bad, "an anchor that is none");
+    says(&err, "invalid parameter: the anchor's mu must be positive, got -1", "... says so");
+    world.free();
+    return assert_eq(falak_physics_anchor_eq(&anchor, &kept), 0, "... and is told from one that is");
+}
+
+# A step that sends bodies where gravity has no value: the first one's reason is given, and the rest go on.
+fn astray() {
+    test_group("bodies that a step sends astray");
+    var anchor: FalakPhysicsAnchor;
+    var state: FalakStateVector;
+    var err: FalakError;
+    var bodies: FalakPhysicsBody[3];
+    falak_error_init(&err, 0);
+    # A planet of next to no weight, a hundred metres off, so that a body can be sent to its very centre.
+    memset(&state, 0, sizeof(FalakStateVector));
+    state.position.x = 100.0;
+    var made = falak_physics_anchor(&anchor, &state, 0.000000000000000000000000000001, 0.0, 0.0, 0);
+    assert_eq(made, FALAK_ERR_NONE, "a planet of next to no weight");
+    var world: ImPhysicsWorld = a_world(0.25);
+    var config: *ImWorldConfig = world.config();
+    var no_cap = 0x7FF0000000000000;
+    config.max_velocity = load64(&no_cap);
+    config.broadphase = IM_BROADPHASE_AABB_TREE;
+    var huge: f64 = 1.0;
+    var k = 0;
+    while (k < 200) {
+        huge = huge * 10.0;
+        k = k + 1;
+    }
+    a_point(&bodies, a_ball(&world, ImVec3_new(0.0, 50.0, 0.0), ImVec3_new(0.0, huge, 0.0), 0.5, 1.0));
+    a_point(&bodies + 32, a_ball(&world, ImVec3_new(-101.0, 0.0, 0.0), ImVec3_new(4.0, 0.0, 0.0), 0.5, 1.0));
+    a_point(&bodies + 64, a_ball(&world, ImVec3_new(0.0, 0.0, 70.0), ImVec3_new(0.0, 0.0, 2.0), 0.5, 1.0));
+    var first: ImBodyState = state_of(&world, handle_of(&bodies, 1));
+    assert(first.position.x == -101.0, "a body on its way to the centre");
+    assert_eq(falak_physics_step(&world, &anchor, &bodies, 3, &err), FALAK_ERR_MATH, "one is sent past all numbers");
+    says(&err, "math error: physics::tide: result is NaN", "... and its reason is the one given");
+    var second: ImBodyState = state_of(&world, handle_of(&bodies, 1));
+    var third: ImBodyState = state_of(&world, handle_of(&bodies, 2));
+    assert(world.current_step() == 1 && second.position.x == -100.0, "... the second is at the centre");
+    assert(third.position.z == 70.5, "... and the third goes on");
+    assert_eq(falak_physics_step(&world, &anchor, &bodies + 32, 1, &err), FALAK_ERR_INVALID_PARAMETER, "from there");
+    says(&err, "invalid parameter: the body is at the planet's centre", "... no step is taken");
+    assert_eq(world.current_step(), 1, "... nor any part of one");
+    world.free();
+    return assert_eq(silent, 0, "every state is there");
+}
+
+# A ball at a millimetre a second, for which impetus alone has one answer, and the bridge another at its longest step,
+# however many parts impetus cuts that into.
+fn awake() {
+    test_group("no body falls asleep");
+    var anchor: FalakPhysicsAnchor;
+    var state: FalakStateVector;
+    var body: FalakPhysicsBody;
+    var crawl: ImVec3 = ImVec3_new(0.001, 0.0, 0.0);
+    var plain: ImPhysicsWorld = a_world(0.25);
+    var ball = a_ball(&plain, ImVec3_zero(), crawl, 0.5, 1.0);
+    var k = 0;
+    while (k < 8) {
+        plain.step();
+        k = k + 1;
+    }
+    var s: ImBodyState = state_of(&plain, ball);
+    assert_eq(s.is_sleeping, 1, "impetus alone puts it to sleep");
+    plain.free();
+    var parts: i64[5];
+    parts[0] = 1;
+    parts[1] = 3;
+    parts[2] = 7;
+    parts[3] = 49;
+    parts[4] = 4096;
+    var longest: f64 = _FALAK_WORLD_STEP;
+    var bits = load64(&longest) - 1;
+    longest = load64(&bits);
+    k = 0;
+    while (k < 5) {
+        in_orbit(&anchor, &state, 6778000.0, 0.001, 0.9, 0.0);
+        var world: ImPhysicsWorld = a_world(longest);
+        var config: *ImWorldConfig = world.config();
+        config.sub_steps = parts[k];
+        a_point(&body, a_ball(&world, ImVec3_zero(), crawl, 0.5, 1.0));
+        var slept = 0;
+        var j = 0;
+        while (j < 20) {
+            assert_silent(falak_physics_step(&world, &anchor, &body, 1, 0));
+            s = state_of(&world, body.handle);
+            slept = slept + s.is_sleeping;
+            j = j + 1;
+        }
+        # 20 steps of 0.4995 s at 1 mm/s.
+        assert(slept == 0 && f64_abs(s.position.x - 0.00999) < 0.00001, "the bridge lets it drift on");
+        world.free();
+        k = k + 1;
+    }
+    return assert_eq(silent, 0, "every step is taken");
+}
+
+# A body of three different moments, at no particular angle and at rest: after one step its spin is what the mean of the
+# torques at its two ends gives in that time, I⁻¹ being that of the body as it is turned.
+fn from_rest() {
+    test_group("the torque on a body at any angle");
+    var anchor: FalakPhysicsAnchor;
+    var state: FalakStateVector;
+    var torque: FalakVec3;
+    var body: FalakPhysicsBody;
+    in_orbit(&anchor, &state, 6778000.0, 0.001, 0.9, FALAK_J2_EARTH);
+    var world: ImPhysicsWorld = a_world(0.01);
+    body.handle = a_ball(&world, ImVec3_new(3.0, -2.0, 1.0), ImVec3_zero(), 0.5, 100.0);
+    _falak_vec3_set(&body + 8, 30.0, 50.0, 70.0);
+    var s: ImBodyState = state_of(&world, body.handle);
+    s.rotation = ImQuat_normalize(ImQuat_new(0.3, -0.5, 0.2, 0.79));
+    var t, e = world.set_body_state(body.handle, s);
+    assert_eq(falak_physics_gradient_torque(&torque, &anchor, &s, &body + 8, 0), FALAK_ERR_NONE, "a torque");
+    assert_silent(falak_physics_step(&world, &anchor, &body, 1, 0));
+    var after: ImBodyState = state_of(&world, body.handle);
+    world.free();
+    var later: FalakVec3;
+    var ends = falak_physics_gradient_torque(&later, &anchor, &after, &body + 8, 0);
+    assert_eq(ends, FALAK_ERR_NONE, "... and one at its end");
+    # I·ω in the body's axes against the torque there.
+    var back: ImQuat = ImQuat_conjugate(s.rotation);
+    var spin: ImVec3 = ImQuat_mul_vec3(back, after.angular_velocity);
+    var mean: ImVec3 = ImVec3_new(torque.x + later.x, torque.y + later.y, torque.z + later.z);
+    var want: ImVec3 = ImQuat_mul_vec3(back, ImVec3_scale(mean, 0.005));
+    var got: ImVec3 = ImVec3_new(30.0 * spin.x, 50.0 * spin.y, 70.0 * spin.z);
+    assert(ImVec3_length(want) > 0.0000001, "... that is one");
+    assert(apart(got, want) < 0.000000001 * ImVec3_length(want), "... turns it as its moments allow");
+    return assert_eq(silent, 0, "every step is taken");
+}
+
+# What gravity does not move: a static body, a kinematic one, and one that is not in the list. And an empty world.
+fn left_alone() {
+    test_group("what is left alone");
+    var anchor: FalakPhysicsAnchor;
+    var state: FalakStateVector;
+    var bodies: FalakPhysicsBody[3];
+    in_orbit(&anchor, &state, 6778000.0, 0.001, 0.9, 0.0);
+    var world: ImPhysicsWorld = a_world(0.25);
+    var zero: ImVec3 = ImVec3_zero();
+    a_point(&bodies, a_ball(&world, ImVec3_new(500.0, 0.0, 0.0), zero, 0.5, 1.0));
+    a_point(&bodies + 32, a_ball(&world, ImVec3_new(0.0, 500.0, 0.0), zero, 0.5, 1.0));
+    a_point(&bodies + 64, a_ball(&world, ImVec3_new(0.0, 0.0, 500.0), zero, 0.5, 1.0));
+    var listed_not = a_ball(&world, ImVec3_new(300.0, 300.0, 0.0), ImVec3_new(0.5, 0.0, 0.0), 0.5, 1.0);
+    var t0, e0 = world.set_body_type(handle_of(&bodies, 0), IM_BODY_STATIC);
+    var t1, e1 = world.set_body_type(handle_of(&bodies, 1), IM_BODY_KINEMATIC);
+    assert(is_ok(t0) + is_ok(t1) == 2, "a static body and a kinematic one");
+    var k = 0;
+    while (k < 400) {
+        assert_silent(falak_physics_step(&world, &anchor, &bodies, 3, 0));
+        k = k + 1;
+    }
+    var s: ImBodyState = state_of(&world, handle_of(&bodies, 0));
+    assert(apart(s.position, ImVec3_new(500.0, 0.0, 0.0)) == 0.0, "... stay where they are");
+    s = state_of(&world, handle_of(&bodies, 1));
+    assert(apart(s.position, ImVec3_new(0.0, 500.0, 0.0)) == 0.0, "... both");
+    s = state_of(&world, handle_of(&bodies, 2));
+    assert(apart(s.position, ImVec3_new(0.0, 0.0, 500.0)) > 1.0, "... and a free one falls towards the orbit's plane");
+    s = state_of(&world, listed_not);
+    var ahead: ImVec3 = ImVec3_new(350.0, 300.0, 0.0);
+    assert(apart(s.position, ahead) < 0.000000001, "one left out of the list flies straight on");
+    world.free();
+    var empty: ImPhysicsWorld = a_world(0.25);
+    var there: FalakPhysicsAnchor;
+    memcpy(&there, &anchor, sizeof(FalakPhysicsAnchor));
+    assert_eq(falak_physics_step(&empty, &there, 0, 0, 0), FALAK_ERR_NONE, "a world with nothing in it");
+    assert_eq(falak_physics_anchor_eq(&anchor, &there), 0, "... goes along its orbit");
+    empty.free();
+    return assert_eq(silent, 0, "every step is taken");
+}
+
+# A state put into a world and taken out again.
+fn there_and_back() {
+    test_group("a state into a world and out of it");
+    var anchor: FalakPhysicsAnchor;
+    var state: FalakStateVector;
+    var body: ImBodyState;
+    var back: FalakStateVector;
+    in_orbit(&anchor, &state, 6778000.0, 0.001, 0.9, 0.0);
+    state.position.x = state.position.x + 250.0;
+    state.velocity.z = state.velocity.z - 1.5;
+    memset(&body, 0, sizeof(ImBodyState));
+    body.handle = 77;
+    body.rotation = ImQuat_identity();
+    body.angular_velocity = ImVec3_new(1.0, 2.0, 3.0);
+    assert_eq(falak_physics_to_world(&body, &anchor, &state, 0), FALAK_ERR_NONE, "a state about the planet");
+    assert(apart(body.position, ImVec3_new(250.0, 0.0, 0.0)) < 0.000000002, "... is a place in the world");
+    assert(apart(body.linear_velocity, ImVec3_new(0.0, 0.0, -1.5)) < 0.000000000002, "... with its velocity");
+    var spin: f64 = body.angular_velocity.y;
+    var w: f64 = body.rotation.w;
+    assert(body.handle == 77 && spin == 2.0 && w == 1.0, "... and what else the body has is left");
+    assert_eq(falak_physics_from_world(&back, &anchor, &body, 0), FALAK_ERR_NONE, "... and out again");
+    return assert_eq(falak_state_vector_eq(&back, &state), 1, "... it is what it was");
+}
+
+# Writes what `write` makes of `rec` and asserts that it is `want`.
+fn written(code, out: *FalakBuf, want: cstring, what: cstring): i64 {
+    var good = code == FALAK_ERR_NONE && out.len == strlen(want) && memeq(out.ptr, want, out.len) == 1;
+    out.len = 0;
+    return assert(good, what);
+}
+
+# Each record's JSON, read and written, and its equality.
+fn records() {
+    test_group("records");
+    var out: FalakBuf;
+    falak_buf_init(&out, 0);
+    var a: FalakPhysicsAnchor;
+    var a2: FalakPhysicsAnchor;
+    var anchor = "{\"position\":[6778000.0,0.0,0.0],\"velocity\":[0.0,7668.0,0.5],\"mu\":398600441800000.0,"
+        + "\"j2\":0.001,\"radius\":6378137.0}";
+    assert_eq(falak_physics_anchor_from_json(&a, anchor, strlen(anchor), 0), FALAK_ERR_NONE, "an anchor is read");
+    written(falak_physics_anchor_to_json(&a, &out), &out, anchor, "... and written as it was");
+    memcpy(&a2, &a, sizeof(FalakPhysicsAnchor));
+    assert_eq(falak_physics_anchor_eq(&a, &a2), 1, "... and equals its copy");
+    a2.radius = 1.0;
+    assert_eq(falak_physics_anchor_eq(&a, &a2), 0, "... until that changes");
+    var x: FalakOrbitalAxes;
+    var x2: FalakOrbitalAxes;
+    var axes = "{\"radial\":[1.0,0.0,0.0],\"along\":[0.0,1.0,0.0],\"normal\":[0.0,0.0,1.0],\"rate\":0.0011}";
+    assert_eq(falak_orbital_axes_from_json(&x, axes, strlen(axes), 0), FALAK_ERR_NONE, "axes are read");
+    written(falak_orbital_axes_to_json(&x, &out), &out, axes, "... and written as they were");
+    memcpy(&x2, &x, sizeof(FalakOrbitalAxes));
+    assert_eq(falak_orbital_axes_eq(&x, &x2), 1, "... and equal their copy");
+    x2.rate = 1.0;
+    assert_eq(falak_orbital_axes_eq(&x, &x2), 0, "... until that changes");
+    var b: FalakPhysicsBody;
+    var b2: FalakPhysicsBody;
+    var body = "{\"handle\":4294967298,\"moments\":[10.0,400.0,405.0]}";
+    assert_eq(falak_physics_body_from_json(&b, body, strlen(body), 0), FALAK_ERR_NONE, "a body is read");
+    written(falak_physics_body_to_json(&b, &out), &out, body, "... and written as it was");
+    memcpy(&b2, &b, sizeof(FalakPhysicsBody));
+    assert_eq(falak_physics_body_eq(&b, &b2), 1, "... and equals its copy");
+    b2.moments.z = 1.0;
+    assert_eq(falak_physics_body_eq(&b, &b2), 0, "... until a moment changes");
+    memcpy(&b2, &b, sizeof(FalakPhysicsBody));
+    b2.handle = 1;
+    assert_eq(falak_physics_body_eq(&b, &b2), 0, "... or its handle");
+    var code = falak_physics_body_from_json(&b2, body, strlen(body) - 1, 0);
+    assert(code == FALAK_ERR_DESERIALIZE && b2.handle == 1, "a document cut short leaves it");
+    var less = "{\"handle\":-1,\"moments\":[1.0,1.0,1.0]}";
+    code = falak_physics_body_from_json(&b2, less, strlen(less), 0);
+    assert(code == FALAK_ERR_DESERIALIZE && b2.handle == 1, "and so does a handle below 0");
+    falak_buf_drop(&out);
+    fl_fail_after(0);
+    code = falak_physics_anchor_to_json(&a, &out) | falak_orbital_axes_to_json(&x, &out);
+    code = code | falak_physics_body_to_json(&b, &out);
+    fl_fail_after(-1);
+    assert(code == FALAK_ERR_OUT_OF_MEMORY && out.len == 0, "without memory nothing is written");
+    return falak_buf_drop(&out);
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();          # so that fl_live_count counts
+    var live = fl_live_count();
+    rows();
+    orbits();
+    ellipse();
+    swing();
+    meeting();
+    docked();
+    refusals();
+    astray();
+    awake();
+    from_rest();
+    left_alone();
+    there_and_back();
+    records();
+    assert_eq(fl_live_count(), live, "nothing is left behind");
+    assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

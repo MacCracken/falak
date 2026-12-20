@@ -29,6 +29,15 @@ A19). In axes that turn with the orbit, contacts, joints and spins would need fo
 | `falak_physics_to_world`, `falak_physics_from_world` | a state about the planet as a body's in the world, and back |
 | `falak_physics_orbital_axes` | the radial, along-track and normal axes there, in the world's |
 
+**How it was built** (2026-12-20), where that differs from the table or says more:
+
+- **No body falls asleep**, rather than waking with its velocity kept. impetus drops the velocity after the contacts have changed it and does not show what it was, so that nobody could give it back. But it counts a body's slow half
+  second anew whenever the body is given its state, which the bridge does twice a step. So the step has to be shorter than half a second, and `falak_physics_step` refuses a longer one.
+- The bodies that gravity is to pull are a list that the caller gives, `FalakPhysicsBody`, with each one's moments of inertia. impetus has no public way to go through a world's bodies.
+- A world with a gravity of its own is refused. A refusal leaves the world and the anchor as they were. Only a body that the step itself sends past f64's range, or to the planet's centre, is reported after they have moved.
+- The bulge's part of the tide is split as Battin splits the central body's, so that it keeps its digits a millimetre from the anchor too.
+- The directions come with the rate at which they turn.
+
 It moves bodies by impetus's public `get_body_state` and `set_body_state`, which need no mass. The moments of inertia are the caller's to give, since impetus does not show them; without them a body is a point and feels no torque.
 
 **Checked against** two separate orbits by `falak_propagate_kepler_to_state`, the 2 to 1 ellipse of the Clohessy–Wiltshire equations, the period at which a long body swings about the vertical, 1/√3 of the orbit's, and a collision, whose momentum has to come

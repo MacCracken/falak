@@ -1,0 +1,88 @@
+# rendezvous.cyr — a craft drifts to a station, in a world of impetus's that falls round the Earth with it (ADR 014).
+#
+#   cyrius build docs/examples/rendezvous.cyr build/rendezvous && ./build/rendezvous
+#
+# The craft is a kilometre behind the station, on the same orbit, and brakes by 6 cm/s. That lowers it, so that it goes
+# round faster, and one turn later it is there. It prints rendezvous.expected, which scripts/oracle/gen.py writes from
+# the accurate model.
+
+include "dist/falak.cyr"
+include "lib/impetus-3d.cyr"
+include "dist/falak-physics.cyr"
+include "docs/examples/shared.cyr"
+
+const STEP = 0.25;                            # s; a step must be shorter than half a second
+
+# The vector at the address `p`.
+fn vector_at(p): *FalakVec3 {
+    return p;
+}
+
+# How far `p` goes along the direction `d`.
+fn along(p: ImVec3, d: *FalakVec3): f64 {
+    return p.x * d.x + p.y * d.y + p.z * d.z;
+}
+
+# Prints where the craft is from the station, in the orbit's own directions.
+fn say_place(minutes: f64, p: ImVec3, at): i64 {
+    say_fixed(minutes, 1, 5);
+    say(" min ");
+    say_fixed(along(p, vector_at(at + offsetof(FalakOrbitalAxes, along))), 1, 8);
+    say(" m ahead ");
+    say_fixed(along(p, vector_at(at + offsetof(FalakOrbitalAxes, radial))), 1, 7);
+    say(" m up");
+    return end_line();
+}
+
+# Runs the example.
+fn main() {
+    alloc_init();
+    # The station's orbit, with the Earth's bulge, is the origin of the world.
+    var orbit: FalakOrbitalElements;
+    var state: FalakStateVector;
+    var station: FalakPhysicsAnchor;
+    var axes: FalakOrbitalAxes;
+    var code = falak_orbital_elements_new(&orbit, 6778000.0, 0.0002, radians(51.6), 0.3, 0.5, 0.0, 0);
+    code = code | falak_elements_to_state(&state, &orbit, 398600441800000.0, 0);
+    code = code | falak_physics_anchor(&station, &state, 398600441800000.0, FALAK_J2_EARTH, FALAK_R_EARTH, 0);
+    code = code | falak_physics_orbital_axes(&axes, &station, 0);
+    if (code != FALAK_ERR_NONE) { return 1; }
+
+    var config: ImWorldConfig = ImWorldConfig_default();
+    config.gravity = ImVec3_zero();           # the world falls with the station
+    config.timestep = STEP;
+    var world: ImPhysicsWorld = ImPhysicsWorld_new(config);
+
+    # A kilometre behind and at rest there, which in axes that do not turn is a speed upwards; and the braking.
+    var behind: f64 = -1000.0;
+    var up: f64 = 1000.0 * axes.rate;
+    var burn: f64 = -0.06;
+    var craft: ImBodyDesc = ImBodyDesc_default();
+    craft.position = ImVec3_new(behind * axes.along.x, behind * axes.along.y, behind * axes.along.z);
+    var vx: f64 = up * axes.radial.x + burn * axes.along.x;
+    var vy: f64 = up * axes.radial.y + burn * axes.along.y;
+    var vz: f64 = up * axes.radial.z + burn * axes.along.z;
+    craft.linear_velocity = ImVec3_new(vx, vy, vz);
+    var pulled: FalakPhysicsBody;
+    memset(&pulled, 0, sizeof(FalakPhysicsBody));                             # no moments of inertia: a point
+    pulled.handle = world.add_body(craft);
+    var t, collider = world.add_collider(pulled.handle, ImColliderDesc_new(ImColliderShape_ball(2.0)));
+    if (is_ok(t) == 0) { return 1; }
+
+    var here: ImBodyState;
+    var k = 0;
+    while (k <= 22200 && code == FALAK_ERR_NONE) {
+        if (k % 2400 == 0 || k == 22200) {                                    # every ten minutes, and after a turn
+            code = falak_physics_orbital_axes(&axes, &station, 0);
+            var t2, e2 = world.get_body_state(pulled.handle, &here);
+            say_place(STEP * f64_from(k) / 60.0, here.position, &axes);
+        }
+        code = code | falak_physics_step(&world, &station, &pulled, 1, 0);
+        k = k + 1;
+    }
+    world.free();
+    return code != FALAK_ERR_NONE;
+}
+
+var exit_code = main();
+sys_exit_group(exit_code);

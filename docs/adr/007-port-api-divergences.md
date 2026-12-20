@@ -28,7 +28,7 @@ nor a row fails the surface gate. The [migration guide](../guides/migration-2.0.
 | 9 | `#[non_exhaustive]` enums | integer `FALAK_*` members, append-only, with the `_ =>` arm. A number that is no member is refused | class A |
 | 10 | counts and revolutions as `usize`, `u32` or `u64` | a negative one, or one past the Rust type's range, is `FALAK_ERR_INVALID_PARAMETER` | tests |
 | 11 | glibc's functions, and `powi` by repeated multiplication | correctly rounded ([ADR 009](009-correct-rounding-and-rust-float-semantics.md)) | class F, listed |
-| 12 | the `physics` feature | a reserved name, not in 2.0's `cyrius.cyml` (D6) | — |
+| 12 | the `physics` feature | a reserved name, not in 2.0's `cyrius.cyml` (D6); since 2.1.0 the bridge to impetus ([ADR 014](014-physics-bridge.md)) | — |
 | 13 | `Debug` text on every type | not carried: JSON is the text form (D16) | — |
 | 14 | the `logging` feature and tracing's line format | `-D FALAK_LOGGING`, and sakshi's line format (D14) | each span's and event's level and name |
 | 15 | a float read from JSON can be off in the last place, because serde_json was built without `float_roundtrip` (measured by tara, its ADR 002 row 15) | correctly rounded, so every value written reads back to the bit | class A |

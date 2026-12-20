@@ -40,13 +40,25 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M9: the release | done 2026-12-19 (fb00940). **M9 is complete** |
 | `VERSION` 2.0.0, by the maintainer's word | done 2026-12-19 (2c4e05c), and released. The zugot recipe and the agnosticos page followed |
 | The audit of 2.0.0 and its repairs; `VERSION` 2.0.1, by the maintainer's word | done 2026-12-20 (de3b0b6), and released. The zugot recipe and the agnosticos page name it |
-| 2.1.0 part 1: `rust-old/` deleted, and the bridges' designs (ADRs 012 to 014) | done 2026-12-20, to be committed; the ADRs are accepted |
-| 2.1.0 part 2: the stellar bridge, to tara | done 2026-12-20, to be committed |
-| 2.1.0 part 3: the physics bridge, to impetus | next |
-| 2.1.0 part 4: the release | — |
+| 2.1.0 part 1: `rust-old/` deleted, and the bridges' designs (ADRs 012 to 014) | done 2026-12-20 (351550b); the ADRs are accepted |
+| 2.1.0 part 2: the stellar bridge, to tara | done 2026-12-20 (351550b) |
+| 2.1.0 part 3: the physics bridge, to impetus | done 2026-12-20, to be committed |
+| 2.1.0 part 4: the release | next |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### 2.1.0 part 3, 2026-12-20
+
+- **The physics bridge** is `dist/falak-physics.cyr`: seven functions on impetus 2.0.0's 3D bundle ([ADR 014](../adr/014-physics-bridge.md), [guide](../guides/bridges.md#physics)). The other two bundles are the same to the byte.
+- **Exact values**: six cases, the worst 2.1 of 16. **3,578 golden rows** are bit for bit the model's on three targets, among them steps of a world with one ball, impetus's arithmetic for it included.
+- **Against what is known**: after a turn of the orbit a chaser is within a millimetre of where its own orbit has it, with the bulge and without. The 2 to 1 ellipse comes out, a long body swings with the period that its shape gives, to two parts in ten
+  thousand, and two craft that meet at 6 mm/s, or are docked, have their middle go on as one body's would.
+- **No body falls asleep**: ADR 014 had meant to give a sleeper its velocity back, which impetus does not allow. Steps shorter than half a second make it needless, and longer ones are refused.
+- **Planted faults**: 54. Six were missed at first, and each has a test now.
+- **The gate**: 100 of 101 steps passed in 646 s, none skipped; 100 % of the 311 public functions run. The one that failed was hygiene, for a line of the new example that was too long. With that line wrapped, hygiene and the example's six steps
+  pass. The whole gate runs again for the release.
+- **Timed** on a quiet host, the stellar bridge too ([benchmarks](../benchmarks-rust-v-cyrius.md#the-bridges)): a step of ten bodies takes 45 µs, of which impetus's own is 12.
 
 ### 2.1.0 part 2, 2026-12-20
 
@@ -61,7 +73,7 @@ before any module is written** (plan §5).
 - **Found by reading it once more**: for an orbit near the largest f64, the ageing star's function gave a success with nothing in it. It is refused now, and 54 corners of the arguments are tested.
 - **ADR 012 is amended**: a bridge may use falak's own private helpers, since both come from one tag. It had said public names only, of both sides.
 - **The gate**: all 95 steps pass in 802 s on a busy host, none skipped; 100 % of the 295 public functions run. The six new steps are the example on three targets.
-- **Not timed on a quiet host**: another session was benchmarking. On the busy one a transit took 16 µs, a habitable zone 0.19 µs, and an ageing star some 40 to 170 ms, nearly all of it tara's.
+- **Timed with part 3**, when the host was quiet: a transit takes 12.5 µs, a habitable zone 0.09 µs, and the ageing Sun 155 ms, nearly all of it tara's.
 
 ### 2.1.0 part 1, 2026-12-20
 
@@ -510,18 +522,18 @@ The P(-1) pass. What was looked at and all 19 findings are in the [audit's recor
 - **Cyrius port**: twenty-eight modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
   `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated), `ephemeris`, `perturbation`,
   `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert`, `nbody`, `barnes_hut`, `propagate`, `mean_elements`, `soorat` and `bridge`.
-- **Bridges**: `stellar_data` (generated) and `stellar` in `dist/falak-stellar.cyr`.
+- **Bridges**: `stellar_data` (generated) and `stellar` in `dist/falak-stellar.cyr`, and `physics` in `dist/falak-physics.cyr`.
 
 ## Tests
 
-6,198 assertions in twenty-six suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `engulfment` 106, `engulfment_peaks` 154, `ephemeris` 249, `foundation` 129, `frame` 70, `integration` 27,
+6,903 assertions in twenty-seven suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `engulfment` 106, `engulfment_peaks` 154, `ephemeris` 249, `foundation` 129, `frame` 70, `integration` 27,
 `kepler` 61, `lambert` 201, `logging` 48, `maneuver` 143, `mathx` 16, `mean_elements` 576, `nbody` 290, `numtext` 60,
-`orbit` 62, `parity` 21, `perturbation` 48, `propagate` 1,851, `soorat` 225, `state` 92, `stellar` 817, `transfer` 149. They replay 65,992 golden rows. Two fuzz harnesses. The Rust test ledger is complete: 403 of 403 (389 unit, 5 integration,
+`orbit` 62, `parity` 21, `perturbation` 48, `physics` 705, `propagate` 1,851, `soorat` 225, `state` 92, `stellar` 817, `transfer` 149. They replay 69,570 golden rows. Two fuzz harnesses. The Rust test ledger is complete: 403 of 403 (389 unit, 5 integration,
 9 doc), 42 of 42 benches and 5 of 5 examples.
 
 ## Dependencies
 
-The core, the stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita, bayan, float_text, freelist, sakshi; for tests, assert and bench. The stellar bridge stands on tara 2.1.1 too, an optional dependency that `lib/` holds.
+The core, the stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita, bayan, float_text, freelist, sakshi; for tests, assert and bench. The stellar bridge stands on tara 2.1.1 too and the physics bridge on impetus 2.0.0, optional dependencies that `lib/` holds.
 
 ## Consumers
 

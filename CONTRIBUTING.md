@@ -8,7 +8,7 @@ Falak was ported from Rust to Cyrius in 2.0.0 ([port plan](docs/development/fala
 ```bash
 git clone https://github.com/MacCracken/falak.git
 cd falak
-cyrius deps --features stellar          # vendors the pinned stdlib, and what the bridges stand on, into lib/
+cyrius deps --features stellar,physics  # vendors the pinned stdlib, and what the bridges stand on, into lib/
 cyrius build src/main.cyr build/falak
 cyrius test
 ```

@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-BRIDGES = {"falak_stellar_": ("lib/tara.cyr", "dist/falak-stellar.cyr")}
+BRIDGES = {"falak_stellar_": ("lib/tara.cyr", "dist/falak-stellar.cyr"), "falak_physics_": ("lib/impetus-3d.cyr", "dist/falak-physics.cyr")}
 END = "\nvar exit_code = main();\nsys_exit_group(exit_code);\n"
 
 

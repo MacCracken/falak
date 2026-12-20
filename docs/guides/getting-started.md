@@ -19,6 +19,7 @@ cyrius build docs/examples/hohmann_transfer.cyr build/hohmann_transfer && ./buil
 | `nbody_simulation` | the Sun, the Earth and the Moon for a year, and how well their energy is kept |
 | `celestial_events` | the planets, an eclipse, and sunrise and sunset |
 | `planets` | planets about real stars, by the [bridge](bridges.md) to tara |
+| `rendezvous` | a craft that drifts to a station, by the bridge to impetus |
 
 Each prints its `.expected` file, which comes from the accurate model, and the gates compare the two on three targets.
 

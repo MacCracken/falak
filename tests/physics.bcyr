@@ -1,0 +1,89 @@
+# physics.bcyr — what the bridge to impetus costs (ADR 014).
+
+include "dist/falak.cyr"
+include "lib/impetus-3d.cyr"
+include "src/physics.cyr"
+
+const WINDOWS = 15;       # the least of these is the figure to read on a busy host
+
+var out: f64[10];
+var sink = 0;
+var anchor: f64[9];       # a FalakPhysicsAnchor
+var state: i64[16];       # an ImBodyState
+var moments: f64[3];
+var world = 0;            # an ImPhysicsWorld of ten balls far apart
+var bodies: i64[40];      # ... and their list
+
+# One bench by number; 0 is the loop's floor.
+fn call(which): i64 {
+    var w: *ImPhysicsWorld = world_at(world);
+    if (which == 0) { return 0; }
+    if (which == 1) { return falak_physics_tide(&out, &anchor, &state + offsetof(ImBodyState, position), 0); }
+    if (which == 2) { return falak_physics_gradient_torque(&out, &anchor, &state, &moments, 0); }
+    if (which == 3) { return falak_physics_orbital_axes(&out, &anchor, 0); }
+    if (which == 4) { return w.step(); }
+    return falak_physics_step(w, &anchor, &bodies, 10, 0);
+}
+
+# The world at `p`.
+fn world_at(p): *ImPhysicsWorld {
+    return p;
+}
+
+# Times WINDOWS windows of `calls` calls of bench `which`.
+fn measure(name, which, calls) {
+    var b = bench_new(name);
+    var w = 0;
+    while (w < WINDOWS) {
+        var i = 0;
+        bench_batch_start(b);
+        while (i < calls) {
+            sink = sink + call(which) + load64(&out);
+            i = i + 1;
+        }
+        bench_batch_stop(b, calls);
+        w = w + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# Runs the benches.
+fn main(): i64 {
+    alloc_init();
+    var el: FalakOrbitalElements;
+    var s: FalakStateVector;
+    falak_orbital_elements_new(&el, 6778000.0, 0.001, 0.9, 0.3, 0.5, 0.0, 0);
+    falak_elements_to_state(&s, &el, 398600441800000.0, 0);
+    var code = falak_physics_anchor(&anchor, &s, 398600441800000.0, FALAK_J2_EARTH, FALAK_R_EARTH, 0);
+    if (code != FALAK_ERR_NONE) { return 1; }
+    var config: ImWorldConfig = ImWorldConfig_default();
+    config.gravity = ImVec3_zero();
+    var w: ImPhysicsWorld = ImPhysicsWorld_new(config);
+    world = &w;
+    var k = 0;
+    while (k < 10) {
+        var d: ImBodyDesc = ImBodyDesc_default();
+        d.position = ImVec3_new(10.0 * f64_from(k), 5.0, -3.0);
+        var body = w.add_body(d);
+        var t, e = w.add_collider(body, ImColliderDesc_new(ImColliderShape_ball(0.5)));
+        bodies[4 * k] = body;
+        k = k + 1;
+    }
+    var t, e = w.get_body_state(bodies[4], &state);
+    moments[0] = 404.0;
+    moments[1] = 401.0;
+    moments[2] = 5.0;
+    measure("physics_floor", 0, 16384);
+    measure("physics_tide", 1, 8192);
+    measure("physics_gradient_torque", 2, 8192);
+    measure("physics_orbital_axes", 3, 8192);
+    measure("impetus_step(10 bodies)", 4, 512);
+    measure("physics_step(10 bodies)", 5, 512);
+    w.free();
+    if (sink == 1) { println("sink"); }
+    return 0;
+}
+
+var exit_code = main();
+sys_exit_group(exit_code);

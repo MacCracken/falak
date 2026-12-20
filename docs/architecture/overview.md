@@ -31,6 +31,7 @@ A bridge is a bundle of its own, which needs the core and a sibling library ([AD
 | Bundle | Modules | Stands on | Content |
 |---|---|---|---|
 | `dist/falak-stellar.cyr` | `stellar_data`, `stellar` | tara 2.1.1 | the generated limits of the habitable zone; a planet about a real star ([ADR 013](../adr/013-stellar-bridge.md)) |
+| `dist/falak-physics.cyr` | `physics` | impetus 2.0.0, 3D | a world of rigid bodies about an anchor in free fall ([ADR 014](../adr/014-physics-bridge.md)) |
 
 ## The crate it was ported from: Rust 1.1.0
 

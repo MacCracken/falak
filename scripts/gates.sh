@@ -164,8 +164,8 @@ fi
 run build 'OK \(' cyrius build src/main.cyr build/falak
 clean build
 run scaffold-runs '^falak ready$' ./build/falak
-run distlib-check '^ +2 bundle\(s\) checked' cyrius distlib --check
-for b in falak falak-stellar; do
+run distlib-check '^ +3 bundle\(s\) checked' cyrius distlib --check
+for b in falak falak-stellar falak-physics; do
     grep -q "current: dist/$b.cyr" "$OUT/steps/distlib-check.out" || fail "distlib-check (dist/$b.cyr is not current)" "$OUT/steps/distlib-check.out"
 done
 # It only warns of a name that nothing defines, and a consumer would meet it at a call. The core, which is checked first, has none. A bridge's

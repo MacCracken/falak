@@ -6,7 +6,9 @@
 
 - **The stellar bridge**, `dist/falak-stellar.cyr`, to tara 2.1.1 ([ADR 013](docs/adr/013-stellar-bridge.md), [guide](docs/guides/bridges.md)): a planet about a real star. The habitable zone's limits, the light a planet gets and its temperature by that, its
   transits from the contacts on the true orbit, the speed at which it moves its star, its orbit once the star has lost mass, and the age at which the ageing star reaches it. It is a bundle of its own, and the core keeps no dependency.
-- An example, `docs/examples/planets.cyr`, for the Earth, Jupiter, HD 209458 b and TRAPPIST-1 e.
+- **The physics bridge**, `dist/falak-physics.cyr`, to impetus 2.0.0's 3D bundle ([ADR 014](docs/adr/014-physics-bridge.md), [guide](docs/guides/bridges.md#physics)): a world of rigid bodies whose origin falls freely about a planet, so that craft can meet,
+  dock and tumble in orbit. It gives each body the difference of gravity between its place and the origin, with the planet's bulge if wanted, and the torque of that on a long body; it takes states about the planet in and out, and gives the orbit's own directions.
+- Two examples: `docs/examples/planets.cyr`, for the Earth, Jupiter, HD 209458 b and TRAPPIST-1 e, and `docs/examples/rendezvous.cyr`, a craft that drifts to a station.
 
 ### Removed
 
