@@ -40,6 +40,8 @@ nor a row fails the surface gate. The [migration guide](../guides/migration-2.0.
 | 21 | `FALAK_LOG` and `init_with_level`'s default are tracing-subscriber filters: levels by module, library, span and field | one level for the whole process, as sakshi has. An item is a level or `falak=<level>`. A `FALAK_LOG` that names anything else is refused with a warning, and the default holds; in a default such an item is passed over, and with none left the level is `error`. On Windows an empty variable reads as unset, where 1.1.0 is off | golden rows, class A |
 | 22 | `logging::init` and `init_with_level` return nothing | `falak_log_init` and `falak_log_init_with_level` return the level in force, 0 (off) to 5 (trace). As in 1.1.0, the first call decides | `tests/logging.tcyr` |
 | 23 | a span carries its function's arguments as fields, and tracing prints it only around an event | a span carries its name, `falak::kepler::orbital_period`, and sakshi writes a line where it opens and one with its time where it closes | each span's level and name, and that it closes, by `surface_parity.py` |
+| 24 | a function that returns a `Result` can return `Ok` with a NaN or an infinity in it, when finite arguments are past what an f64 can follow: `hohmann` between radii of 10¹⁷⁰ m, `planetary_position` in 206,700 years | since 2.0.1, `FALAK_ERR_MATH`, "<function>: result is inf". A success is finite numbers, whatever the function | golden rows, and `sweep.py`'s hostile ones |
+| 25 | `OrbitPath::from_elements` draws a path from elements that `OrbitalElements::new` refuses, and `TransferTrajectory::from_lambert` looks at neither `r2` nor the velocity there | since 2.0.1 both are checked as everywhere else | golden rows, `tests/soorat.tcyr` |
 
 ### Accuracy
 
@@ -111,6 +113,15 @@ elements. The truth gate did not show it because it drew no ellipse longer than 
 | # | Function | 1.1.0 | The port | 1.1.0's error | The port's |
 |---|---|---|---|---|---|
 | A30 | `mean_to_osculating`, and for angles of another turn `osculating_to_mean` and `osculating_to_mean_brouwer` | a small negative M is taken to (−π, π] by way of 2π, and ω is what is left of a sum of Ω, ω and M as they are given | an angle that is in (−π, π] already stays as it is, and Ω and ω are taken there before the sum | the true anomaly by 6e-12 rad just before the periapsis at e = 0.998, 10⁴ times what the inputs leave open; ω by up to 2e-14 for angles of up to 50 rad | 14 of 16 at worst over some 7,500 rows, and mostly under 4 |
+
+**A31 to A34 were found by the audit after 2.0.0, and accepted by the maintainer on 2026-12-20**, with rows 24 and 25 above. 1.1.0 and 2.0.0 have all four; 2.0.1 repairs them.
+
+| # | Function | 1.1.0 and 2.0.0 | 2.0.1 | Their error | Its error |
+|---|---|---|---|---|---|
+| A31 | `solve_kepler_hyperbolic`, for e from about 9·10³⁰⁷ | the slope is infinite, so the step is 0, and the starting guess passes for the root | a `ConvergenceError`, as past the same size of M | all of it: 0.59 for 1.1·10⁻³⁰⁸ | none |
+| A32 | `ecef_to_geodetic`, within some 800 km of the Earth's centre | ten rounds that close in by a fixed part each, and then whatever they have | where ten do not do, the latitude by halving | the place is 5 m off at 60 km of the centre, and at 30 km 619 m, or 872 m in 1.1.0 | 10 nm |
+| A33 | `eclipse_conical`, for a body that is behind the Sun | its disc is in the Sun's, so it hides that part: a penumbra of 0.26 % for Jupiter from beyond the Sun | nothing behind the Sun hides it, as in `eclipse_cylindrical` | the state | none |
+| A34 | `lambert`, the short way, at some 3·10⁴ times the circular speed and more: an ordinary flyby of a small body | refused as not converged, because the unknown z cannot tell the time of flight there | solved: the velocities hardly depend on z, and take what does from the time | refuses 82 of 169 at 1·10⁵ to 3·10⁵ times, and all from 3·10⁶ | 3.1 of K = 16 |
 
 `planetary_position` is not here: it is JPL's Table 1 to the digit. What changes is its documentation, which calls JPL's
 nominal errors the accuracy. They hold as rms errors, not as limits ([P8](../development/port-parity.md)).

@@ -1,5 +1,45 @@
 # Changelog
 
+## [2.0.1] - 2026-12-20
+
+The audit of 2.0.0 and its repairs: what was looked at, and how, is in the [audit's record](docs/audit/2026-12-19-audit.md). No fault in memory, no leak and no hang was found.
+
+### Fixed
+
+In 2.0.0 and not in 1.1.0:
+
+- **transfer** — `falak_phasing` gave a NaN for the Δv, with success, at the largest phase angle it takes, 2πn(1 − 2^(−3/2)).
+- **kepler** — `falak_solve_kepler_elliptic` gave 2π, where it promises less, for a mean anomaly a rounding below 0. It gives 0.
+- **kepler** — `falak_elements_to_state` refused some orbits that `falak_orbital_elements_new` takes, within a few last places of an asymptote.
+- **kepler** — `falak_state_to_elements` gave a node, a periapsis or an anomaly of −0.0, which is 0 in every comparison and not in JSON.
+- **propagate** — a callback that changed the caller's own elements changed the orbit that Encke's methods were following. They keep a copy.
+- **nbody** — `falak_body_new` with its two vectors inside the body it makes.
+- **json** — a refused document whose reason had no memory could leave " at byte 1" for a message. It is empty.
+
+In 1.1.0 too ([ADR 007](docs/adr/007-port-api-divergences.md), A31 to A34):
+
+- **lambert** — fast transfers the short way round a small body are solved. They were refused from some 30,000 times the circular speed on, 5 km/s past Bennu among them.
+- **ephemeris** — `falak_eclipse_conical` no longer reports an eclipse by a body that is behind the Sun.
+- **frame** — `falak_ecef_to_geodetic` is right within 800 km of the Earth's centre, where it was up to 619 m off.
+- **kepler** — `falak_solve_kepler_hyperbolic` gives up for an e past 9·10³⁰⁷, where it gave its first guess for the answer.
+- Comments that promised more than the function does: how far a day of mean elements drifts, the width of the critical bands, the drag on a retrograde orbit, where a NaN goes in a plan, how far Lambert's solver reaches.
+
+### Changed
+
+- **A success is finite numbers.** 22 functions that can fail gave an infinity or a NaN with success when finite arguments were past what an f64 can follow. They give `FALAK_ERR_MATH` (ADR 007 row 24).
+- **soorat** — an orbit path from elements that are none, and a transfer whose far end or velocity there is a NaN, are refused (row 25).
+- **logging** — the spans are for one thread at a time, and `src/logging.cyr` says so. Without `-D FALAK_LOGGING` falak keeps no state, and any number of threads may call it.
+
+### Performance
+
+- The check that every validated call makes of its arguments is cheaper: `falak_orbital_elements_new` takes 34 ns in place of 58, `falak_propagate_kepler` 247 in place of 294, `falak_state_to_elements` 453 in place of 523.
+- Checking that a result is finite costs `falak_hohmann` 19 ns, `falak_bi_elliptic` 27 ns and `falak_plane_change` 8 ns ([benchmarks](docs/benchmarks-rust-v-cyrius.md)).
+
+### Added
+
+- The gate runs the suites with the spans compiled in, and calls every function that fills a record again with that record laid over its arguments.
+- `scripts/oracle/sweep.py`, for audits: the golden corpus from other seeds, and every numeric function on extreme and random arguments.
+
 ## [2.0.0] - 2026-12-19
 
 The port of the Rust crate 1.1.0 to Cyrius ([port plan](docs/development/falak-port-plan.md)): every public item, test, benchmark and example, correct by two accuracy gates, and the same to the bit on x86_64, aarch64 and Windows.

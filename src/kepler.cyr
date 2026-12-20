@@ -31,7 +31,7 @@ fn falak_orbital_period(out, semi_major_axis: f64, mu: f64, err: *FalakError): i
     if (code != FALAK_ERR_NONE) { return code; }
     var a: f64 = semi_major_axis;
     var root: f64 = f64_sqrt(a * a * a / mu);
-    return _falak_give(out, _FALAK_TAU * root, 0);
+    return falak_ensure_finite(out, _FALAK_TAU * root, "orbital_period", err);
 }
 
 # The mean motion (rad/s) of an elliptical orbit: n = √(μ/a³). The semi-major axis a (m) and μ are positive.
@@ -40,7 +40,7 @@ fn falak_mean_motion(out, semi_major_axis: f64, mu: f64, err: *FalakError): i64 
     if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "gravitational parameter", err); }
     if (code != FALAK_ERR_NONE) { return code; }
     var a: f64 = semi_major_axis;
-    return _falak_give(out, f64_sqrt(mu / (a * a * a)), 0);
+    return falak_ensure_finite(out, f64_sqrt(mu / (a * a * a)), "mean_motion", err);
 }
 
 # The speed (m/s) at a radius r (m): v = √(μ(2/r − 1/a)). The semi-major axis a (m) is negative for a hyperbola and not
@@ -58,7 +58,7 @@ fn falak_vis_viva(out, radius: f64, semi_major_axis: f64, mu: f64, err: *FalakEr
         var beyond = "radius {} is beyond the orbit's reach (r > 2a, a = {})";
         return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, beyond, radius, semi_major_axis);
     }
-    return _falak_give(out, f64_sqrt(v_sq), 0);
+    return falak_ensure_finite(out, f64_sqrt(v_sq), "vis_viva", err);
 }
 
 # ── Kepler's equation ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -73,6 +73,7 @@ fn falak_solve_kepler_elliptic(out, mean_anomaly: f64, eccentricity: f64, err: *
     var code = _falak_kepler_signed(&ecc_anom, mean_anomaly, eccentricity, err);
     if (code != FALAK_ERR_NONE) { return code; }
     if (ecc_anom < 0.0) { ecc_anom = _FALAK_TAU + ecc_anom; }
+    if (ecc_anom >= _FALAK_TAU) { ecc_anom = 0.0; }        # a small negative one rounds up to 2π, which is 0
     return _falak_give(out, ecc_anom, 0);
 }
 
@@ -136,7 +137,7 @@ fn _falak_kepler_signed(out, mean_anomaly: f64, eccentricity: f64, err: *FalakEr
 }
 
 # The hyperbolic anomaly H of a hyperbola, M = e sinh H − H, for any finite mean anomaly M. The eccentricity is above 1.
-# Past |M| of about 9e307, where 2M is no longer an f64, it gives up.
+# Past an |M| or an e of about 9e307, where twice it is no longer an f64, it gives up.
 #
 # Newton's method from sign(M) ln(2|M|/e + 1.8). The residual is worked out as (e − 1)H + e(sinh H − H) − M, which
 # keeps its digits for e near 1, and is held to the rounding of its own terms. The second test is of the step against H:
@@ -173,6 +174,7 @@ fn falak_solve_kepler_hyperbolic(out, mean_anomaly: f64, eccentricity: f64, err:
         # f'(H) = e cosh H − 1 = (e − 1) + 2e sinh²(H/2)
         var half_sinh: f64 = _falak_sinh(0.5 * h);
         var f_prime: f64 = e_minus_one + 2.0 * e * half_sinh * half_sinh;
+        if (_falak_is_finite(f_prime) == 0) { break; }      # a step of 0 would pass for the root (ADR 007 row A31)
         if (f64_abs(f_prime) < _FALAK_KEPLER_MIN_SLOPE) {
             return _falak_no_convergence(err, k, "Kepler hyperbolic: near-zero derivative", 0, 0);
         }
@@ -293,16 +295,23 @@ fn falak_true_to_hyperbolic_anomaly(true_anomaly: f64, eccentricity: f64): f64 {
 #must_use
 fn falak_radius_at_true_anomaly(semi_major_axis: f64, eccentricity: f64, true_anomaly: f64): f64 {
     var p: f64 = _falak_semi_latus_rectum_from(semi_major_axis, eccentricity);
-    var d: f64 = _falak_conic_denominator(eccentricity, true_anomaly);
+    var half_cos: f64 = _falak_cos(0.5 * true_anomaly);                      # lit: ADR 007 row A15
+    var d: f64 = _falak_conic_denominator(eccentricity, true_anomaly, half_cos);
     return p / d;
 }
 
-# 1 + e cos ν as (1 − e) + 2e cos²(ν/2): near the apoapsis of a long ellipse each term is small, and not their sum alone
-# (ADR 007 row A15).
+# 1 + e cos ν as (1 − e) + 2e cos²(ν/2), for this cosine of half the angle: near the apoapsis of a long ellipse each
+# term is small, and not their sum alone (ADR 007 row A15). Beside a hyperbola's asymptote both forms are what rounding
+# leaves of large terms, and this one can be 0 where the plain one, by which falak_orbital_elements_new judges an orbit,
+# is not: there the plain one is taken.
 #must_use
-fn _falak_conic_denominator(e: f64, true_anomaly: f64): f64 {
-    var half_cos: f64 = _falak_cos(0.5 * true_anomaly);
-    return (1.0 - e) + 2.0 * e * half_cos * half_cos;
+fn _falak_conic_denominator(e: f64, true_anomaly: f64, half_cos: f64): f64 {
+    var d: f64 = (1.0 - e) + 2.0 * e * half_cos * half_cos;
+    if (d > 0.0) { return d; }
+    var cosine: f64 = _falak_cos(true_anomaly);
+    var plain: f64 = 1.0 + e * cosine;
+    if (plain > 0.0) { return plain; }
+    return d;
 }
 
 # The semi-latus rectum p = a(1 − e²), as a(1 − e)(1 + e); for a parabola `semi_major_axis` itself.
@@ -346,7 +355,8 @@ fn falak_state_vector_from_json(out: *FalakStateVector, p, n, err: *FalakError):
 
 # Puts at `out` the state on an ellipse, a parabola or a hyperbola with these elements, for μ.
 # FALAK_ERR_INVALID_PARAMETER when μ or the semi-latus rectum is not positive, or the true anomaly is on or beyond an
-# asymptote; elements made by falak_orbital_elements_new have neither fault.
+# asymptote. Elements made by falak_orbital_elements_new have neither fault, unless the semi-latus rectum is too small
+# for an f64.
 fn falak_elements_to_state(out: *FalakStateVector, elements: *FalakOrbitalElements, mu: f64, err: *FalakError): i64 {
     #ifdef FALAK_LOGGING
     _falak_span(SK_TRACE, "falak::kepler::elements_to_state");
@@ -365,7 +375,7 @@ fn falak_elements_to_state(out: *FalakStateVector, elements: *FalakOrbitalElemen
     }
     # 1 + e cos ν and e + cos ν, each by cos²(ν/2) (ADR 007 row A15).
     var half_cos: f64 = _falak_cos(0.5 * nu);                                # lit: ADR 007 row A15
-    var denom: f64 = (1.0 - e) + 2.0 * e * half_cos * half_cos;              # lit: ADR 007 row A15
+    var denom: f64 = _falak_conic_denominator(e, nu, half_cos);
     if (denom <= 0.0) {
         var beyond = "true anomaly {} is beyond the asymptotes for e={}";
         return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, beyond, nu, e);
@@ -374,13 +384,15 @@ fn falak_elements_to_state(out: *FalakStateVector, elements: *FalakOrbitalElemen
     var sin_nu, cos_nu = _falak_sin_cos(nu);
     var speed: f64 = f64_sqrt(mu / p);
     var along: f64 = (e - 1.0) + 2.0 * half_cos * half_cos;                  # lit: ADR 007 row A15
-    return _falak_from_perifocal(out, elements, r * cos_nu, r * sin_nu, -speed * sin_nu, speed * along);
+    return _falak_from_perifocal(out, elements, r * cos_nu, r * sin_nu, -speed * sin_nu, speed * along,
+      "elements_to_state", err);
 }
 
 # Puts at `out` the state whose position is (x, y) and velocity (vx, vy) in the plane of the orbit of `elements`, x
-# towards its periapsis: turned by the argument of periapsis, the inclination and the node.
-fn _falak_from_perifocal(out: *FalakStateVector, elements: *FalakOrbitalElements, x: f64, y: f64, vx: f64,
-  vy: f64): i64 {
+# towards its periapsis: turned by the argument of periapsis, the inclination and the node. FALAK_ERR_MATH, which names
+# `context`, when it is past f64's range.
+fn _falak_from_perifocal(out: *FalakStateVector, elements: *FalakOrbitalElements, x: f64, y: f64, vx: f64, vy: f64,
+  context: cstring, err: *FalakError): i64 {
     var sin_o, cos_o = _falak_sin_cos(elements.raan);
     var sin_w, cos_w = _falak_sin_cos(elements.argument_of_periapsis);
     var sin_i, cos_i = _falak_sin_cos(elements.inclination);
@@ -390,13 +402,14 @@ fn _falak_from_perifocal(out: *FalakStateVector, elements: *FalakOrbitalElements
     var r22: f64 = -(sin_o * sin_w - cos_o * cos_w * cos_i);
     var r31: f64 = sin_w * sin_i;
     var r32: f64 = cos_w * sin_i;
-    out.position.x = r11 * x + r12 * y;
-    out.position.y = r21 * x + r22 * y;
-    out.position.z = r31 * x + r32 * y;
-    out.velocity.x = r11 * vx + r12 * vy;
-    out.velocity.y = r21 * vx + r22 * vy;
-    out.velocity.z = r31 * vx + r32 * vy;
-    return FALAK_ERR_NONE;
+    var turned: FalakStateVector;
+    turned.position.x = r11 * x + r12 * y;
+    turned.position.y = r21 * x + r22 * y;
+    turned.position.z = r31 * x + r32 * y;
+    turned.velocity.x = r11 * vx + r12 * vy;
+    turned.velocity.y = r21 * vx + r22 * vy;
+    turned.velocity.z = r31 * vx + r32 * vy;
+    return _falak_put_finite(out, &turned, 6, context, err);
 }
 
 # The angle in [0, 2π) whose sine and cosine are these, of any common size. It is as good near 0 and π as elsewhere,
@@ -404,7 +417,7 @@ fn _falak_from_perifocal(out: *FalakStateVector, elements: *FalakOrbitalElements
 #must_use
 fn _falak_turn(sine: f64, cosine: f64): f64 {
     var lon: f64 = _falak_rem_euclid(_falak_atan2(sine, cosine), _FALAK_TAU);
-    if (lon >= _FALAK_TAU) { return 0.0; }
+    if (lon <= 0.0 || lon >= _FALAK_TAU) { return 0.0; }        # and never −0.0
     return lon;
 }
 

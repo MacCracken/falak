@@ -241,8 +241,9 @@ fn falak_planetary_position_from_json(out: *FalakPlanetaryPosition, p, n, err: *
     return _falak_json_read_record(out, "1longitude\01latitude\01distance\0", p, n, err);
 }
 
-# Puts at `out` where the planet, a FALAK_PLANET_*, is at the Julian date `jd` (TT). Returns FALAK_ERR_NONE, or
-# FALAK_ERR_INVALID_PARAMETER, with `out` as it was, for a number that is no planet.
+# Puts at `out` where the planet, a FALAK_PLANET_*, is at the Julian date `jd` (TT). Returns FALAK_ERR_NONE, or with
+# `out` as it was, FALAK_ERR_INVALID_PARAMETER for a number that is no planet, or FALAK_ERR_MATH for a date so far off
+# that the elements are none: 206,700 years for Saturn.
 #
 # It is a Kepler orbit with the mean elements and rates of Standish's "Keplerian Elements for Approximate Positions of
 # the Major Planets" (JPL), Table 1, which are fitted to 1800 to 2050 and not valid far outside. JPL's nominal errors,
@@ -281,10 +282,11 @@ fn falak_planetary_position(out: *FalakPlanetaryPosition, planet, jd: f64, err: 
     var y: f64 = (cw * so + sw * co * ci) * xp + (-sw * so + cw * co * ci) * yp;
     var z: f64 = sw * si * xp + cw * si * yp;
     var distance: f64 = f64_sqrt(x * x + y * y + z * z);
-    out.longitude = _falak_rem_euclid(_falak_atan2(y, x), _FALAK_TAU);
-    out.latitude = _falak_asin(_falak_clamp(z / distance, -1.0, 1.0));
-    out.distance = distance;
-    return FALAK_ERR_NONE;
+    var place: FalakPlanetaryPosition;
+    place.longitude = _falak_rem_euclid(_falak_atan2(y, x), _FALAK_TAU);
+    place.latitude = _falak_asin(_falak_clamp(z / distance, -1.0, 1.0));
+    place.distance = distance;
+    return _falak_put_finite(out, &place, 3, "planetary_position", err);
 }
 
 # Puts at `out` the vector of length r at this longitude and latitude.
@@ -452,7 +454,8 @@ fn _falak_sidereal_date(jd_0h: f64, turns: f64): f64 {
 # Puts at `out` when a body at a fixed right ascension and declination rises, crosses the meridian and sets for an
 # observer at this geodetic latitude and east longitude, on the day from `jd_0h`, the Julian date of 0h UT.
 # `horizon_elev` is the elevation at which it rises: FALAK_STANDARD_REFRACTION for a star or a planet, 0 for the
-# geometric horizon. Returns FALAK_ERR_NONE, or FALAK_ERR_NON_FINITE, with `out` as it was, for a NaN or an infinity.
+# geometric horizon. Returns FALAK_ERR_NONE; or, with `out` as it was, FALAK_ERR_NON_FINITE for a NaN or an infinity, or
+# FALAK_ERR_MATH for a date past the end of every calendar.
 #
 # Each event is the first from `jd_0h` on, so all three are within the day and a set may come before a rise. The Sun,
 # the Moon and the planets move during the day: call it again with the place at each time found. For the Sun once is
@@ -491,19 +494,30 @@ fn falak_rise_transit_set(out: *FalakRiseTransitSet, jd_0h: f64, ra: f64, dec: f
         up = cos_h0 < -1.0;
         down = cos_h0 > 1.0;
     }
-    memset(out, 0, sizeof(FalakRiseTransitSet));
-    if (down == 1) { return FALAK_ERR_NONE; }
+    var found: FalakRiseTransitSet;
+    memset(&found, 0, sizeof(FalakRiseTransitSet));
+    if (down == 1) {
+        memcpy(out, &found, sizeof(FalakRiseTransitSet));
+        return FALAK_ERR_NONE;
+    }
     var sidereal: f64 = falak_gmst(jd_0h);
     var turns: f64 = (ra - observer_lon - sidereal) / _FALAK_TAU;
-    out.has_transit = 1;
-    out.transit = _falak_sidereal_date(jd_0h, turns);
-    if (up == 1) { return FALAK_ERR_NONE; }
+    found.has_transit = 1;
+    found.transit = _falak_sidereal_date(jd_0h, turns);
+    if (_falak_is_finite(found.transit) == 0) {          # and then the others are not
+        return falak_ensure_finite(0, found.transit, "rise_transit_set", err);
+    }
+    if (up == 1) {
+        memcpy(out, &found, sizeof(FalakRiseTransitSet));
+        return FALAK_ERR_NONE;
+    }
     var half_arc: f64 = _falak_acos(cos_h0);
     half_arc = half_arc / _FALAK_TAU;
-    out.has_rise = 1;
-    out.rise = _falak_sidereal_date(jd_0h, turns - half_arc);
-    out.has_set = 1;
-    out.set = _falak_sidereal_date(jd_0h, turns + half_arc);
+    found.has_rise = 1;
+    found.rise = _falak_sidereal_date(jd_0h, turns - half_arc);
+    found.has_set = 1;
+    found.set = _falak_sidereal_date(jd_0h, turns + half_arc);
+    memcpy(out, &found, sizeof(FalakRiseTransitSet));
     return FALAK_ERR_NONE;
 }
 
@@ -642,6 +656,8 @@ fn falak_eclipse_conical(out: *FalakEclipseInfo, sat_pos: *FalakVec3, sun_pos: *
     if (sat_mag < 0.0000000001 || sun_mag < 0.0000000001 || to_sun < 0.0000000001) {
         return _falak_eclipse_set(out, FALAK_ECLIPSE_STATE_SUNLIT, 0.0);
     }
+    # Nothing behind the Sun hides it (ADR 007 row A33).
+    if (sat_mag >= to_sun) { return _falak_eclipse_set(out, FALAK_ECLIPSE_STATE_SUNLIT, 0.0); }
     var body: f64 = _falak_asin(_falak_min(body_radius / sat_mag, 1.0));
     var sun: f64 = _falak_asin(_falak_min(sun_radius / to_sun, 1.0));
     # The angle between the two centres, from its sine and its cosine: 1.1.0's arccosine loses half its digits at a

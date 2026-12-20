@@ -300,6 +300,56 @@ fn record() {
     return 0;
 }
 
+# Every orbit that falak_orbital_elements_new takes has a state, however near an asymptote its anomaly is.
+fn asymptotes() {
+    test_group("beside an asymptote");
+    var el: FalakOrbitalElements;
+    var s: FalakStateVector;
+    var taken = 0;
+    var refused = 0;
+    var k = 0;
+    while (k < 400) {
+        var e: f64 = 1.001 + 0.05 * f64_from(k);
+        var edge: f64 = _falak_acos(-1.0 / e);
+        var bits = load64(&edge) - 8;
+        var j = 0;
+        while (j < 17) {
+            var nu: f64 = load64(&bits);
+            if (falak_orbital_elements_new(&el, -7000000.0, e, 0.5, 0.1, 0.1, nu, 0) == FALAK_ERR_NONE) {
+                taken = taken + 1;
+                if (falak_elements_to_state(&s, &el, MU_EARTH, 0) != FALAK_ERR_NONE) { refused = refused + 1; }
+                if (!(falak_radius_at_true_anomaly(-7000000.0, e, nu) > 0.0)) { refused = refused + 1; }
+            }
+            bits = bits + 1;
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+    assert(taken > 3000, "orbits within 8 last places of their asymptote");
+    assert_eq(refused, 0, "... all have a state, and a radius above 0");
+
+    # A node on the x axis, whose sine is −0.0.
+    var r: FalakVec3;
+    var v: FalakVec3;
+    _falak_vec3_set(&r, -7000000.0, 0.0, 0.0);
+    _falak_vec3_set(&v, 0.0, 5000.0, -5000.0);
+    falak_state_vector_new(&s, &r, &v);
+    assert_eq(falak_state_to_elements(&el, &s, MU_EARTH, 0), FALAK_ERR_NONE, "a node on the x axis");
+    assert_eq(load64(&el + offsetof(FalakOrbitalElements, raan)), 0, "... is at 0, and not at −0");
+
+    # An orbit a tenth of a millimetre wide round a body of 10³⁰⁸ m³/s².
+    var heavy: f64 = 1.0;
+    var n = 0;
+    while (n < 308) {
+        heavy = heavy * 10.0;
+        n = n + 1;
+    }
+    falak_orbital_elements_new(&el, 0.0001, 0.5, 0.5, 0.1, 0.1, 0.1, 0);
+    s.position.x = 7.0;
+    assert_eq(falak_elements_to_state(&s, &el, heavy, 0), FALAK_ERR_MATH, "a speed past f64's range");
+    return assert(s.position.x == 7.0, "... is no state");
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -310,6 +360,7 @@ fn main(): i64 {
     invalid_elements();
     round_trips();
     record();
+    asymptotes();
     return assert_summary();
 }
 

@@ -28,9 +28,10 @@ const _FALAK_STATE = 6;
 
 # Makes `out` a body that pulls with G times its mass. Nothing is checked here: falak_system_new does that.
 fn falak_body_new(out: *FalakBody, position: *FalakVec3, velocity: *FalakVec3, mass: f64): i64 {
-    var at = out;
-    memcpy(at + offsetof(FalakBody, position), position, sizeof(FalakVec3));
-    memcpy(at + offsetof(FalakBody, velocity), velocity, sizeof(FalakVec3));
+    var state: f64[_FALAK_STATE];          # read whole first: either may lie in `out`
+    memcpy(&state, position, sizeof(FalakVec3));
+    memcpy(&state + sizeof(FalakVec3), velocity, sizeof(FalakVec3));
+    memcpy(out, &state, 8 * _FALAK_STATE);
     out.mass = mass;
     out.has_mu = 0;
     out.mu = 0.0;

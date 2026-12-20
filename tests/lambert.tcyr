@@ -617,6 +617,56 @@ fn unimodal() {
     return assert_eq(bad, 0, "for 40 geometries and turns");
 }
 
+# A fast pass of a small body: 5 km/s, hundreds of thousands of times the circular speed there. And sizes past f64's.
+fn small_bodies() {
+    test_group("fast round a small body, and past every size");
+    var r1: FalakVec3;
+    var r2: FalakVec3;
+    var s: FalakLambertSolution;
+    var mu: f64 = 4.8904;                          # Bennu's (m³/s²)
+    _falak_vec3_set(&r1, 10000000.0, 0.0, 0.0);
+    _falak_vec3_set(&r2, -416146.8365471424, 909297.4268256817, 0.0);
+    assert_eq(falak_lambert(&s, &r1, &r2, 2091.152187010241, mu, 1, 0), FALAK_ERR_NONE, "10,000 km in 35 minutes");
+    near(s.v1.x, -4981.05632925682, 0.00000001, "... at the speeds of a solution at 256 bits");
+    near(s.v1.y, 434.83082315782747, 0.00000001, "...");
+    near(s.v2.x, -4981.056329257843, 0.00000001, "...");
+    near(s.v2.y, 434.83082315623477, 0.00000001, "...");
+    # All but a straight line, at any speed: the two velocities are the way over the time.
+    var refused = 0;
+    var off = 0;
+    var t: f64 = 100000.0;
+    while (t > 0.000001) {
+        if (falak_lambert(&s, &r1, &r2, t, mu, 1, 0) != FALAK_ERR_NONE) { refused = refused + 1; }
+        if (f64_abs(s.v1.x * t / -10416146.836547142 - 1.0) > 0.001) { off = off + 1; }
+        t = t * 0.7;
+    }
+    assert_eq(refused, 0, "from a day's flight to a microsecond's none is refused");
+    assert_eq(off, 0, "... and each goes straight there");
+
+    _falak_vec3_set(&r1, 7000000.0, 0.0, 0.0);
+    _falak_vec3_set(&r2, 0.0, 8000000.0, 0.0);
+    var long: f64 = 1.0;
+    var k = 0;
+    while (k < 302) {
+        long = long * 10.0;
+        k = k + 1;
+    }
+    var both: FalakLambertMultiRev;
+    assert_eq(falak_lambert(&s, &r1, &r2, long, 398600441800000.0, 1, 0), FALAK_ERR_MATH, "a time past f64's range");
+    var code = falak_lambert_multi_rev(&both, &r1, &r2, long, 398600441800000.0, 1, 1, 0);
+    assert_eq(code, FALAK_ERR_MATH, "... with a turn too");
+    var far: f64 = 1.0;
+    k = 0;
+    while (k < 80) {
+        far = far * 10.0;
+        k = k + 1;
+    }
+    _falak_vec3_set(&r1, far, 0.0, 0.0);
+    _falak_vec3_set(&r2, 0.0, far, 0.0);
+    code = falak_lambert(&s, &r1, &r2, 1000.0, mu, 1, 0);
+    return assert_eq(code, FALAK_ERR_INVALID_PARAMETER, "places too far to square");
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -627,6 +677,7 @@ fn main(): i64 {
     least();
     many();
     unimodal();
+    small_bodies();
     return assert_summary();
 }
 

@@ -173,10 +173,11 @@ fn _falak_json_open(r: *FalakJson, p, n, err: *FalakError): i64 {
     var ps[_JP_STATE_SIZE];
     var keep = JSON_OPT_KEEP_DUPLICATES | JSON_OPT_KEEP_OUT_OF_RANGE;        # serde minds them only in fields it reads
     var v = bayan_json_v_parse_opts_a(_falak_json_mem(r), &ps, p, n, keep, 0);
-    if (v != 0) { return v; }
+    if (v != 0 && r.mem.refused == 0) { return v; }
     _falak_json_refuse(r, bayan_json_state_error(&ps));
     if (err == 0 || r.code != FALAK_ERR_DESERIALIZE) { return 0; }
     var m: *FalakBuf = _falak_error_msg(err);
+    if (m.len == 0) { return 0; }          # no memory for the reason, so none is asked for the place
     var e = _falak_buf_cstr(m, " at byte ") | _falak_buf_int(m, bayan_json_state_error_pos(&ps));
     if (e != FALAK_ERR_NONE) { m.len = 0; }
     return 0;

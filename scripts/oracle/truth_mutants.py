@@ -48,6 +48,7 @@ EXPECTED = {
                                             "srp_acceleration", "third_body_acceleration")},
     **{("bridge", f): GUARD for f in ("orbital_to_gravity_force", "orbital_to_gravity_force_vector")},
     ("frame", "ecef_to_geodetic"): START,
+    ("kepler", "conic_denominator"): "its second form is for the last places beside an asymptote, where tests/state.tcyr is",
     **{("ephemeris", f): WHOLE for f in ("calendar_to_jd", "jd_to_calendar", "gmst")},
     **{("ephemeris", f): GUARD for f in ("planetary_position", "rise_transit_set", "eclipse_cylindrical", "eclipse_conical", "overlap_fraction")},
     ("transfer", "phasing"): GUARD, ("transfer", "lambert_geometry"): GUARD, ("transfer", "stumpff_terms"): START, ("transfer", "c2_minus_c3"): GUARD,

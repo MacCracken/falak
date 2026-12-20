@@ -168,7 +168,8 @@ fn falak_maneuver_plan_clone(dst: *FalakManeuverPlan, src: *FalakManeuverPlan): 
 }
 
 # Adds a burn at `time`, in its place by time, after any at the same time. Times are ordered as Rust's total_cmp has
-# them, so one that is a NaN goes last, and makes falak_maneuver_plan_total_time a NaN. Returns FALAK_ERR_NONE, or
+# them, so a NaN goes last, or first with its sign bit set, as that of 0/0 is on x86_64, and makes
+# falak_maneuver_plan_total_time a NaN. Returns FALAK_ERR_NONE, or
 # FALAK_ERR_OUT_OF_MEMORY with the plan as it was.
 fn falak_maneuver_plan_add_burn(plan: *FalakManeuverPlan, time: f64, burn: *FalakImpulsiveBurn): i64 {
     var b: *FalakBuf = _falak_plan_burns(plan);
@@ -328,7 +329,7 @@ fn falak_max_delta_v(out, propellant_fraction: f64, isp: f64, err: *FalakError):
     if (code != FALAK_ERR_NONE) { return code; }
     var ve: f64 = isp * _FALAK_G0;
     var logarithm: f64 = _falak_log1p(-propellant_fraction);
-    return _falak_give(out, -ve * logarithm, 0);
+    return falak_ensure_finite(out, -ve * logarithm, "max_delta_v", err);
 }
 
 # ── escape and capture ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -347,7 +348,7 @@ fn falak_escape_delta_v(out, radius: f64, mu: f64, v_infinity: f64, err: *FalakE
     var v_circ: f64 = f64_sqrt(mu / radius);
     var v_esc: f64 = f64_sqrt(2.0 * mu / radius);
     var v_departure: f64 = f64_sqrt(v_infinity * v_infinity + v_esc * v_esc);
-    return _falak_give(out, v_departure - v_circ, 0);
+    return falak_ensure_finite(out, v_departure - v_circ, "escape_delta_v", err);
 }
 
 # Puts at `out` the Δv from a hyperbola into a circular orbit, which is the same as out of it: falak_escape_delta_v's.
@@ -435,12 +436,13 @@ fn falak_low_thrust_spiral(out: *FalakLowThrustTransfer, r1: f64, r2: f64, mu: f
     var v1: f64 = f64_sqrt(mu / r1);
     var v2: f64 = f64_sqrt(mu / r2);
     var gap: f64 = _falak_speed_gap(v1, v2, r1, r2);
-    out.delta_v = gap;
-    out.transfer_time = gap / thrust_acceleration;
-    out.v_initial = v1;
-    out.v_final = v2;
-    out.revolutions = gap * (v1 + v2) * (v1 * v1 + v2 * v2) / (8.0 * _FALAK_PI * mu * thrust_acceleration);
-    return FALAK_ERR_NONE;
+    var t: FalakLowThrustTransfer;
+    t.delta_v = gap;
+    t.transfer_time = gap / thrust_acceleration;
+    t.v_initial = v1;
+    t.v_final = v2;
+    t.revolutions = gap * (v1 + v2) * (v1 * v1 + v2 * v2) / (8.0 * _FALAK_PI * mu * thrust_acceleration);
+    return _falak_put_finite(out, &t, 5, "low_thrust_spiral", err);
 }
 
 # Puts at `out` Edelbaum's Δv for a low-thrust transfer between circular orbits that also turns the plane by
@@ -466,5 +468,5 @@ fn falak_edelbaum_delta_v(out, r1: f64, r2: f64, delta_inclination: f64, mu: f64
     var gap: f64 = _falak_speed_gap(v1, v2, r1, r2);
     var s: f64 = _falak_sin(0.5 * (_FALAK_FRAC_PI_2 * delta_inclination));    # lit: ADR 007 row A21
     var turn: f64 = 4.0 * v1 * v2 * s * s;                                    # lit: ADR 007 row A21
-    return _falak_give(out, f64_sqrt(gap * gap + turn), 0);
+    return falak_ensure_finite(out, f64_sqrt(gap * gap + turn), "edelbaum_delta_v", err);
 }

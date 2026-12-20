@@ -894,6 +894,43 @@ fn many_turns() {
     return 0;
 }
 
+# Elements that a perturbation's callback may reach, and how often it was called.
+struct Reach { el; calls; }
+
+# Changes the caller's own elements on the way.
+fn meddle(ctx: *Reach, call): i64 {
+    ctx.calls = ctx.calls + 1;
+    var two: f64 = 2.0;
+    if (ctx.calls == 10) { store64(ctx.el + offsetof(FalakOrbitalElements, true_anomaly), load64(&two)); }
+    return 0;
+}
+
+# Encke's reference is the orbit it was given, whatever becomes of the caller's record; and a state past f64's range.
+fn meddlers() {
+    test_group("a callback that changes the elements, and an orbit past every size");
+    var el: FalakOrbitalElements;
+    var alone: FalakStateVector;
+    var got: FalakStateVector;
+    var reach: Reach;
+    leo(&el);
+    assert_eq(falak_propagate_encke(&alone, &el, MU_EARTH, 3600.0, 60.0, 0, 0, 0), FALAK_ERR_NONE, "an hour");
+    reach.el = &el;
+    reach.calls = 0;
+    var code = falak_propagate_encke(&got, &el, MU_EARTH, 3600.0, 60.0, &meddle, &reach, 0);
+    assert(code == FALAK_ERR_NONE && el.true_anomaly == 2.0, "... in which the callback moves the caller's satellite");
+    assert_eq(falak_state_vector_eq(&got, &alone), 1, "... and not the orbit under way");
+    var far: f64 = 1.0;
+    var k = 0;
+    while (k < 300) {
+        far = far * 10.0;
+        k = k + 1;
+    }
+    orbit(&el, far, 0.5, 0.5, 0.0, 0.0, 0.0);
+    code = falak_propagate_kepler_to_state(&got, &el, MU_EARTH, 0.0, 0);
+    assert_eq(code, FALAK_ERR_MATH, "μa past f64's range is an error");
+    return assert_eq(falak_state_vector_eq(&got, &alone), 1, "... and no state of infinities");
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -908,6 +945,7 @@ fn main(): i64 {
     rectified();
     known_orbits();
     many_turns();
+    meddlers();
     assert_eq(fl_live_count(), live, "nothing is left behind");
     assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
     return assert_summary();

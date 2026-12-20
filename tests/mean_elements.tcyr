@@ -843,6 +843,30 @@ fn records() {
     return falak_buf_drop(&out);
 }
 
+# Angles past f64's range are an error, and leave what was there.
+fn past_range() {
+    test_group("angles past f64's range");
+    var osc: FalakOrbitalElements;
+    var mean: FalakMeanElements;
+    var then: FalakMeanElements;
+    orbit(&osc, 7000000.0, 0.1, 0.5, 0.0, 0.0, 0.0);
+    falak_propagate_osculating_to_mean(&mean, &osc, 398600441800000.0, FALAK_J2_EARTH, FALAK_R_EARTH, 0);
+    memcpy(&then, &mean, sizeof(FalakMeanElements));
+    var long: f64 = 1.0;
+    var k = 0;
+    while (k < 305) {
+        long = long * 10.0;
+        k = k + 1;
+    }
+    var heavy: f64 = 1000000000000000000000000000000.0;
+    var err: FalakError;
+    falak_error_init(&err, 0);
+    var code = falak_propagate_mean_elements(&then, &mean, heavy, FALAK_J2_EARTH, FALAK_R_EARTH, long, &err);
+    assert_eq(code, FALAK_ERR_MATH, "a rate times a time that is no f64");
+    says(&err, "math error: propagate::propagate_mean_elements: result is NaN", "... says so");
+    return assert_eq(falak_mean_elements_eq(&then, &mean), 1, "... and gives no NaN");
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -864,6 +888,7 @@ fn main(): i64 {
     critical();
     refusals();
     records();
+    past_range();
     assert_eq(fl_live_count(), live, "nothing is left behind");
     assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
     return assert_summary();

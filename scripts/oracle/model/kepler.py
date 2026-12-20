@@ -4,7 +4,7 @@ from typing import NamedTuple
 import constants as K
 
 from . import orbit
-from .num import (EPSILON, PI, TAU, abs_, atan, atan2, atanh, convergence, cos, div, invalid, is_finite, ln, max_, min_,
+from .num import (finite, EPSILON, PI, TAU, abs_, atan, atan2, atanh, convergence, cos, div, invalid, is_finite, ln, max_, min_,
                   rem_euclid, require_all_finite, require_finite, require_finite_vec3, shown, sin, sinh, sqrt, tan, tanh)
 
 G = K.value("G")
@@ -23,6 +23,7 @@ def require_positive(value, what):
         raise invalid(f"{what} must be positive, got {shown(value)}")
 
 
+@finite("orbital_period")
 def orbital_period(semi_major_axis, mu):
     require_positive(semi_major_axis, "semi-major axis")
     require_positive(mu, "gravitational parameter")
@@ -30,6 +31,7 @@ def orbital_period(semi_major_axis, mu):
     return TAU * sqrt(a * a * a / mu)
 
 
+@finite("mean_motion")
 def mean_motion(semi_major_axis, mu):
     require_positive(semi_major_axis, "semi-major axis")
     require_positive(mu, "gravitational parameter")
@@ -37,6 +39,7 @@ def mean_motion(semi_major_axis, mu):
     return sqrt(div(mu, a * a * a))
 
 
+@finite("vis_viva")
 def vis_viva(radius, semi_major_axis, mu):
     require_positive(radius, "radius")
     require_positive(mu, "gravitational parameter")
@@ -51,7 +54,8 @@ def vis_viva(radius, semi_major_axis, mu):
 
 def solve_kepler_elliptic(mean_anomaly, eccentricity):
     ecc_anom = kepler_signed(mean_anomaly, eccentricity)
-    return TAU + ecc_anom if ecc_anom < 0.0 else ecc_anom
+    ecc_anom = TAU + ecc_anom if ecc_anom < 0.0 else ecc_anom
+    return 0.0 if ecc_anom >= TAU else ecc_anom                    # a small negative one rounds up to 2π
 
 
 def kepler_signed(mean_anomaly, eccentricity):
@@ -122,6 +126,8 @@ def solve_kepler_hyperbolic(mean_anomaly, eccentricity):
             return sign * h
         half_sinh = sinh(0.5 * h)
         f_prime = e_minus_one + 2.0 * e * half_sinh * half_sinh
+        if not is_finite(f_prime):                                   # 1.1.0 takes a step of 0 for the root
+            break
         if abs_(f_prime) < 1e-300:
             raise convergence("Kepler hyperbolic: near-zero derivative", i)
         step = f / f_prime
@@ -200,7 +206,11 @@ def radius_at_true_anomaly(semi_major_axis, eccentricity, true_anomaly):
 def conic_denominator(e, true_anomaly):
     """1 + e cos ν as (1 − e) + 2e cos²(ν/2): near the apoapsis of a long ellipse the two terms are small, not their sum alone."""
     half_cos = cos(0.5 * true_anomaly)
-    return (1.0 - e) + 2.0 * e * half_cos * half_cos
+    d = (1.0 - e) + 2.0 * e * half_cos * half_cos
+    if d > 0.0:
+        return d
+    plain = 1.0 + e * cos(true_anomaly)                              # beside an asymptote, by which orbit.new judges
+    return plain if plain > 0.0 else d
 
 
 def semi_latus_rectum_from(semi_major_axis, eccentricity):
@@ -209,6 +219,7 @@ def semi_latus_rectum_from(semi_major_axis, eccentricity):
     return semi_major_axis * ((1.0 - eccentricity) * (1.0 + eccentricity))
 
 
+@finite("elements_to_state")
 def elements_to_state(elements, mu):
     require_positive(mu, "gravitational parameter")
     a, e, i, omega_big, omega, nu = elements
@@ -217,7 +228,7 @@ def elements_to_state(elements, mu):
     if p <= 0.0:
         raise invalid(f"semi-latus rectum must be positive, got {shown(p)} (a={shown(a)}, e={shown(e)})")
     half_cos = cos(0.5 * nu)
-    denom = (1.0 - e) + 2.0 * e * half_cos * half_cos
+    denom = conic_denominator(e, nu)
     if denom <= 0.0:
         raise invalid(f"true anomaly {shown(nu)} is beyond the asymptotes for e={shown(e)}")
     r = p / denom
@@ -275,7 +286,7 @@ def state_to_elements(state, mu):
     def turn(sine, cosine):
         """The angle in [0, 2π) with these, of any common size: well placed everywhere, where an arccosine is not near 0 and π."""
         lon = rem_euclid(atan2(sine, cosine), TAU)
-        return 0.0 if lon >= TAU else lon
+        return 0.0 if lon <= 0.0 or lon >= TAU else lon
     raan = 0.0 if equatorial else turn(n[1], n[0])
     if circular:
         argument_of_periapsis = 0.0

@@ -13,27 +13,31 @@ spread by 1 to 9 % from run to run. 6.7.23 keeps the values of a float expressio
 6.7.22 and 6 to 44 % off the rest. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
 The pin has moved to 6.7.24 since, whose compiler is 6.7.23's but for its version, so the times stand.
 
+**After the audit** (2026-12-20) 2.0.0 and the repaired tree were timed in turn, six times each on one pinned core. Eight rows below are the new ones. A check that
+every validated call makes is cheaper, which took 43 % off `OrbitalElements::new`, 16 % off `propagate::kepler`, 13 % off `state_to_elements` and 7 % off `propagate::cowell`.
+A success now has to be finite numbers, which costs `hohmann` 19 ns, `bi_elliptic` 27 ns and `plane_change` 8 ns. The other rows moved by less than the runs differ.
+
 Figures are ns per call.
 
 | Bench | Rust 1.1.0 | Cyrius |
 |---|---:|---:|
-| `OrbitalElements::new` | 5.7 | 57 (10.1×) |
+| `OrbitalElements::new` | 5.7 | 34 (5.9×) |
 | `solve_kepler_elliptic(e=0.5)` | 87.2 | 590 (6.8×) |
 | `solve_kepler_elliptic(e=0.99)` | 115 | 819 (7.1×) |
 | `solve_kepler_hyperbolic(e=1.5)` | 122 | 1,149 (9.4×) |
 | `mean_to_true_anomaly(e=0.3)` | 106 | 806 (7.6×) |
 | `elements_to_state` | 48.2 | 497 (10.3×) |
-| `state_to_elements` | 53.5 | 531 (9.9×) |
-| `hohmann(LEO→GEO)` | 10.9 | 52 (4.7×) |
-| `bi_elliptic` | 16.2 | 78 (4.8×) |
-| `plane_change` | 9.0 | 99 (11.0×) |
+| `state_to_elements` | 53.5 | 453 (8.5×) |
+| `hohmann(LEO→GEO)` | 10.9 | 69 (6.4×) |
+| `bi_elliptic` | 16.2 | 103 (6.3×) |
+| `plane_change` | 9.0 | 106 (11.7×) |
 | `lambert(90°)` | 96.8 | 1,309 (13.5×) |
 | `perifocal_to_eci` | folded | 275 |
 | `ecef_to_geodetic` | 159 | 1,148 (7.2×) |
 | `calendar_to_jd` | 8.6 | 18 (2.0×) |
 | `gmst` | folded | 18 |
-| `propagate::kepler(1_period)` | 56.2 | 306 (5.4×) |
-| `propagate::cowell(100s;dt=10)` | 436 | 1,817 (4.2×) |
+| `propagate::kepler(1_period)` | 56.2 | 247 (4.4×) |
+| `propagate::cowell(100s;dt=10)` | 436 | 1,746 (4.0×) |
 | `j2_acceleration` | folded | 16 |
 | `propellant_mass_fraction` | 7.4 | 75 (10.2×) |
 | `escape_delta_v` | 8.0 | 40 (5.0×) |
@@ -48,7 +52,7 @@ Figures are ns per call.
 | `nutation` | 147 | 991 (6.7×) |
 | `rise_transit_set` | 61.7 | 468 (7.6×) |
 | `osculating_to_mean` | 198 | 1,629 (8.2×) |
-| `propagate::encke(600s;dt=10;J2)` | 26,045 | 155,097 (6.0×) |
+| `propagate::encke(600s;dt=10;J2)` | 26,045 | 148,367 (5.7×) |
 | `barnes_hut(200;theta=0.5)` | 186,700 | 469,567 (2.5×) |
 | `nutation_iau1980(106_terms)` | 1,457 | 10,125 (6.9×) |
 | `osculating_to_mean_brouwer` | 226 | 1,813 (8.0×) |

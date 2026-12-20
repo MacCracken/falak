@@ -386,6 +386,18 @@ fn json_arrays() {
     return 0;
 }
 
+# A piece of a region whose size rounds past the largest integer.
+fn huge_piece() {
+    test_group("a piece too large to round");
+    var r: FalakRegion;
+    _falak_region_init(&r);
+    assert(_falak_region_alloc(&r, 8) != 0, "a piece of 8 bytes");
+    var at = r.at;
+    assert_eq(_falak_region_alloc(&r, 9223372036854775807), 0, "... none of 2⁶³ − 1");
+    assert(r.at == at && r.refused == 1, "... which moves nothing, and is told");
+    return _falak_region_drop(&r);
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -399,6 +411,7 @@ fn main(): i64 {
     json_reasons();
     json_refusals();
     json_arrays();
+    huge_piece();
     return assert_summary();
 }
 

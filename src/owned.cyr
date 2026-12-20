@@ -146,13 +146,16 @@ fn _falak_region_init(r: *FalakRegion): i64 {
 # the one before it.
 fn _falak_region_alloc(r: *FalakRegion, size): i64 {
     if (size <= 0) { return 0; }
+    if (size > _FALAK_BUF_MAX) {
+        r.refused = 1;
+        return 0;
+    }
     var n = (size + 7) & (0 - 8);
     if (n > r.end - r.at) {
         var want = 2 * (r.end - r.block);
         if (want < _FALAK_REGION_BLOCK) { want = _FALAK_REGION_BLOCK; }
         if (want < n + 8) { want = n + 8; }
-        var p = 0;
-        if (size <= _FALAK_BUF_MAX) { p = fl_alloc(want); }
+        var p = fl_alloc(want);
         if (p == 0) {
             r.refused = 1;
             return 0;

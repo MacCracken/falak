@@ -672,8 +672,9 @@ def parity_fns(mark):
     cells = max(sum(2 if c == "o" else 1 for c in f.outs.lstrip("!>=")) for f in FNS)
     lines = [mark, "#", "# The replay's calls of the numeric functions (scripts/oracle/emit/physics.py), for tests/parity.tcyr.", "",
              "# Calls the function that the `n` bytes at `p` name on the row's inputs and records what it gives: 1, or 0 for no such",
-             "# function. One that can fail starts with 7.0 in each cell of its output, which a refusal has to leave.",
-             "fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {", f"    var out: f64[{cells}];", "    var in_at = &_par_in_val;", "    var k = 0;",
+             "# function. One that can fail starts with 7.0 in each cell of its output, which a refusal has to leave. One that fills a",
+             "# record is called again with that record laid over each argument with the room.",
+             "fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {", f"    var out: f64[{cells}];", "    var kept: f64[24];", "    var in_at = &_par_in_val;", "    var k = 0;",
              f"    while (k < {cells}) {{", "        out[k] = 7.0;", "        k = k + 1;", "    }",
              *(f"    var x{k}: f64 = load64(in_at + {8 * k});" for k in range(most))]
     for f in FNS:
@@ -682,10 +683,10 @@ def parity_fns(mark):
             args.append(f"in_at + {8 * k}" if kind in RECORDS else f"x{k}" if kind == "f" else f"load64(in_at + {8 * k})")
             k += RECORDS.get(kind, (1,))[0]
         lines.append(f'    if (_par_eq(p, n, "{f.rust}") == 1) {{')
-        if f.outs[0] == "!":
-            lines += [f"        var code = {f.port}(&out, {', '.join(args)}, err);", f'        return 1 + _par_got_code(code, &out, "{f.outs[1:]}", err, text);']
-        elif f.outs[0] == ">":
-            lines += [f"        {f.port}(&out, {', '.join(args)});", f'        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "{f.outs[1:]}", err, text);']
+        if f.outs[0] in "!>":
+            lines.append(f"        var code = {f.port}(&out, {', '.join(args)}{', err' if f.outs[0] == '!' else ''});")
+            lines += in_place(f, args, k)
+            lines.append(f'        return 1 + _par_got_code(code, &out, "{f.outs[1:]}", err, text);')
         elif f.outs[0] == "=":
             names = [f"y{j}" for j in range(len(f.outs) - 1)]
             lines += [f"        var {', '.join(names)} = {f.port}({', '.join(args)});", "        return 1 + " + " + ".join(f"_par_got(105, {y})" if c == "i" else f"_par_got_f({y})" for y, c in zip(names, f.outs[1:])) + ";"]
@@ -693,6 +694,18 @@ def parity_fns(mark):
             lines.append(f"        return 1 + {'_par_got(105, ' if f.outs == 'i' else '_par_got_f('}{f.port}({', '.join(args)}));")
         lines.append("    }")
     return "\n".join([y for x in lines for y in wrapped(x)] + ["    return 0;", "}"]) + "\n"
+
+
+def in_place(f, args, cells):
+    """The lines that call it again with its result laid over each record argument that has the room: the same bits, whatever it overwrites."""
+    need, over = len(f.outs) - 1, [a for a, kind in zip(args, f.ins) if kind in RECORDS and RECORDS[kind][0] >= len(f.outs) - 1]
+    if not over or "o" in f.outs:
+        return []
+    out = ["        if (code == FALAK_ERR_NONE) {", f"            memcpy(&kept, in_at, {8 * cells});"]
+    for a in over:
+        out += [f"            {f.port}({a}, {', '.join(args)}{', 0' if f.outs[0] == '!' else ''});", f"            _par_in_place(&out, {a}, {need});",
+                f"            memcpy(in_at, &kept, {8 * cells});"]
+    return out + ["        }"]
 
 
 def wrapped(line):

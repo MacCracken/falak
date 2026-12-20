@@ -172,6 +172,42 @@ fn json() {
     return 0;
 }
 
+# An Allocator over the freelist that has no block over 32 bytes.
+fn small_alloc(a, size): i64 {
+    if (size > 32) { return 0; }
+    return fl_alloc(size);
+}
+
+# ... nor grows one past that,
+fn small_realloc(a, old, old_size, size): i64 {
+    var p = small_alloc(a, size);
+    if (p != 0 && old != 0) { memcpy(p, old, old_size); }
+    if (p != 0 && old != 0) { fl_free(old); }
+    return p;
+}
+
+# ... and frees them.
+fn small_free(a, p): i64 {
+    return fl_free(p);
+}
+
+# A message whose reason has no room is empty, and not the end of one.
+fn short_memory() {
+    test_group("no memory for a reason");
+    var owner: i64[5];
+    owner[0] = &small_alloc;
+    owner[1] = &small_realloc;
+    owner[2] = &small_free;
+    owner[3] = 0;
+    owner[4] = 0;
+    var el: FalakOrbitalElements;
+    var err: FalakError;
+    falak_error_init(&err, &owner);
+    assert_eq(falak_orbital_elements_from_json(&el, "[01]", 4, &err), FALAK_ERR_DESERIALIZE, "a document that is none");
+    assert_eq(err.msg.len, 0, "... and no room to say why");
+    return falak_error_drop(&err);
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -181,6 +217,7 @@ fn main(): i64 {
     distances();
     equality();
     json();
+    short_memory();
     return assert_summary();
 }
 

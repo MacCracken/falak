@@ -11,6 +11,7 @@ second. `div` gives the infinity or NaN that Python's `/` raises for. (tara 2.1.
 """
 import collections
 import ctypes
+import functools
 import math
 
 import golden as G
@@ -188,6 +189,24 @@ def ensure_finite(value, context):
     if math.isfinite(value):
         return value
     raise math_error(f"{context}: result is {shown(value)}")
+
+
+def finite(context):
+    """The port's rule (ADR 007 row 24): a function that can fail does, with ensure_finite's error, where 1.1.0 returns Ok with a NaN or an infinity in it."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def checked(*args, **kw):
+            out = fn(*args, **kw)
+            flat = [out]
+            while flat:
+                x = flat.pop(0)
+                if isinstance(x, (tuple, list)):
+                    flat = [*x, *flat]
+                elif isinstance(x, float):
+                    ensure_finite(x, context)
+            return out
+        return checked
+    return wrap
 
 
 def require_finite_vec3(v, context):

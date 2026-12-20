@@ -271,6 +271,42 @@ fn record() {
     return 0;
 }
 
+# Down to the Earth's centre a place goes there and back; and a position too far to square.
+fn deep() {
+    test_group("deep in the Earth, and too far");
+    var at: FalakVec3;
+    var back: FalakVec3;
+    var place: FalakGeodetic;
+    var off: f64 = 0.0;
+    var wrong = 0;
+    var r: f64 = 1000.0;
+    while (r < 6000000.0) {
+        var k = 0;
+        while (k <= 36) {
+            var s, c = _falak_sin_cos(_FALAK_FRAC_PI_2 * (f64_from(k) / 18.0 - 1.0));
+            _falak_vec3_set(&at, 0.6 * r * c, -0.8 * r * c, r * s);
+            if (falak_ecef_to_geodetic(&place, &at, 0) != FALAK_ERR_NONE) { wrong = wrong + 1; }
+            if (f64_abs(place.latitude) > _FALAK_FRAC_PI_2 || place.latitude * at.z < 0.0) { wrong = wrong + 1; }
+            falak_geodetic_to_ecef(&back, &place);
+            off = _falak_max(off, f64_abs(back.x - at.x) + f64_abs(back.y - at.y) + f64_abs(back.z - at.z));
+            k = k + 1;
+        }
+        r = r * 1.25;
+    }
+    assert_eq(wrong, 0, "every place from 1 km of the centre has a latitude on its side of the equator");
+    assert(off < 0.00000001, "... and goes back to within 10 nm");
+    var far: f64 = 1.0;
+    var k = 0;
+    while (k < 170) {
+        far = far * 10.0;
+        k = k + 1;
+    }
+    _falak_vec3_set(&at, far, 0.0, far);
+    place.altitude = 7.0;
+    assert_eq(falak_ecef_to_geodetic(&place, &at, 0), FALAK_ERR_MATH, "a position too far to square");
+    return assert(place.altitude == 7.0, "... has no place");
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -281,6 +317,7 @@ fn main(): i64 {
     nutation();
     obliquity();
     record();
+    deep();
     return assert_summary();
 }
 

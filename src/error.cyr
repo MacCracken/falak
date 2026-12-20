@@ -249,8 +249,12 @@ fn falak_require_all_finite(values, n, context: cstring, err: *FalakError): i64 
     }
     var k = 0;
     while (k < n) {
-        var e = falak_require_finite(load64(values + 8 * k), context, err);
-        if (e != FALAK_ERR_NONE) { return e; }
+        # A NaN and an infinity have every bit of the exponent set. This is on the way of every call that checks its
+        # input.
+        var bits = load64(values + 8 * k);
+        if ((bits & 0x7FF0000000000000) == 0x7FF0000000000000) {
+            return falak_require_finite(bits, context, err);
+        }
         k = k + 1;
     }
     return FALAK_ERR_NONE;
@@ -259,6 +263,23 @@ fn falak_require_all_finite(values, n, context: cstring, err: *FalakError): i64 
 # The same for the three components of `v`.
 fn falak_require_finite_vec3(v: *FalakVec3, context: cstring, err: *FalakError): i64 {
     return falak_require_all_finite(v, 3, context, err);
+}
+
+# Puts the `n` f64s at `values` at `out` when all are finite. Otherwise falak_ensure_finite's error for the first that
+# is not, with `out` as it was. Every function that can fail ends with one of the two, so a success never carries a NaN
+# or an infinity (ADR 007 row 24).
+fn _falak_put_finite(out, values, n, context: cstring, err: *FalakError): i64 {
+    var k = 0;
+    while (k < n) {
+        var bits = load64(values + 8 * k);
+        if ((bits & 0x7FF0000000000000) == 0x7FF0000000000000) { return falak_ensure_finite(out, bits, context, err); }
+        k = k + 1;
+    }
+    while (k > 0) {                             # nine words at most: a call to memcpy costs more
+        k = k - 1;
+        store64(out + 8 * k, load64(values + 8 * k));
+    }
+    return FALAK_ERR_NONE;
 }
 
 # Puts `value` at `out` when it is finite. Otherwise FALAK_ERR_MATH, which names `context` and the value, with the f64

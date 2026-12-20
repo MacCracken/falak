@@ -36,6 +36,13 @@ fn _par_got(kind, v): i64 {
     return _par_got_bytes(kind, v, 0);
 }
 
+# Records an output too many, which fails the row, unless the `n` words at both are the same: what a function gave in a
+# record of its own, and over one of its arguments.
+fn _par_in_place(own, over, n): i64 {
+    if (memeq(own, over, 8 * n) == 1) { return 0; }
+    return _par_got(105, 0 - 1);
+}
+
 # The index in an enum of `count` variants, named by the function `name`, that input k, an `e:<Enum>.<Variant>` token,
 # names; -1 for None or anything else.
 #must_use

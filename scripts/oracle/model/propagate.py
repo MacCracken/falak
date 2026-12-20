@@ -5,7 +5,7 @@ import golden as G
 
 from . import kepler as kep
 from . import orbit
-from .num import (FRAC_PI_2, PI, TAU, abs_, asin, atan2, ceil, copysign, cos, div, floor, hypot, invalid, is_finite, math_error, max_, min_,
+from .num import (finite, FRAC_PI_2, PI, TAU, abs_, asin, atan2, ceil, copysign, cos, div, floor, hypot, invalid, is_finite, math_error, max_, min_,
                   powi, rem_euclid, require_all_finite, require_finite, shown, sin, sin_cos, sqrt, to_degrees)
 
 MAX_STEPS, STEP_SNAP = 9007199254740992.0, 1e-6
@@ -92,6 +92,7 @@ def kepler(elements, mu, dt):
                      elements.argument_of_periapsis, nu_new)
 
 
+@finite("propagate::kepler_to_state")
 def kepler_to_state(elements, mu, dt):
     """The state straight from the eccentric anomaly. Through ν, as 1.1.0 goes, an ulp of ν is a thousand of the velocity near
     the apoapsis of a long ellipse."""
@@ -404,6 +405,7 @@ def osculating_to_mean(osc, mu, j2, r_body):
     return MeanElements(*out[:5], wrap_two_pi(out[5]))
 
 
+@finite("propagate::propagate_mean_elements")
 def propagate_mean_elements(mean, mu, j2, r_body, dt):
     ctx = "propagate::propagate_mean_elements"
     validate_mean_fields(mean, ctx)

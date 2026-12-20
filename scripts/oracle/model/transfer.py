@@ -4,8 +4,8 @@ from typing import NamedTuple
 import constants as K
 
 from . import kepler
-from .num import (EPSILON, FRAC_PI_2, INFINITY, MIN_POSITIVE, NAN, PI, SQRT_2, TAU, abs_, asinh, cbrt, convergence, cos, cosh, div, invalid,
-                  is_finite, math_error, max_, min_, powi, require_all_finite, require_finite, shown, sin, sin_cos, sinh, sqrt)
+from .num import (EPSILON, FRAC_PI_2, INFINITY, MIN_POSITIVE, NAN, PI, SQRT_2, TAU, abs_, asinh, cbrt, convergence, cos, cosh, div, ensure_finite,
+                  finite, invalid, is_finite, math_error, max_, min_, powi, require_all_finite, require_finite, shown, sin, sin_cos, sinh, sqrt)
 
 SPLIT_GRID_CELLS, SPLIT_MAX_ITER = 32, 100
 LAMBERT_MAX_ITER, LAMBERT_MAX_EXPANSIONS = 200, 9
@@ -76,6 +76,7 @@ def apsis_speed(v_circ, r, other):
     return v_circ * apsis_ratio(r, other)
 
 
+@finite("hohmann")
 def hohmann(r1, r2, mu):
     validate_positive("hohmann: r1", r1)
     validate_positive("hohmann: r2", r2)
@@ -88,6 +89,7 @@ def hohmann(r1, r2, mu):
     return HohmannTransfer(delta_v1, delta_v2, total_delta_v, time_of_flight, transfer_sma)
 
 
+@finite("bi_elliptic")
 def bi_elliptic(r1, r2, r_intermediate, mu):
     validate_positive("bi_elliptic: r1", r1)
     validate_positive("bi_elliptic: r2", r2)
@@ -110,12 +112,14 @@ def bi_elliptic(r1, r2, r_intermediate, mu):
     return BiEllipticTransfer(delta_v1, delta_v2, delta_v3, total_delta_v, tof1 + tof2, r_intermediate)
 
 
+@finite("plane_change")
 def plane_change(velocity, delta_inclination):
     validate_positive("plane_change: velocity", velocity)
     validate_inclination_change("plane_change: delta_inclination", delta_inclination)
     return PlaneChange(2.0 * velocity * sin(delta_inclination / 2.0), delta_inclination)
 
 
+@finite("phasing")
 def phasing(radius, mu, phase_angle, n_orbits):
     validate_positive("phasing: radius", radius)
     validate_positive("phasing: mu", mu)
@@ -139,10 +143,11 @@ def phasing(radius, mu, phase_angle, n_orbits):
     u = fraction / n                                             # a/r = c² with c³ = 1 − u, and 1 − c = u/(1 + c + c²)
     c = cbrt(1.0 - u)
     x = -u * (1.0 + c) / (c * c * (1.0 + c + c * c))             # v² = v_c²(2 − r/a) = v_c²(1 + x)
-    delta_v = abs_(sqrt(mu / radius) * x / (1.0 + sqrt(1.0 + x)))
+    delta_v = abs_(sqrt(mu / radius) * x / (1.0 + sqrt(max_(1.0 + x, 0.0))))      # where the ellipse ends x can round to below −1
     return (delta_v, t_phase)
 
 
+@finite("combined_maneuver")
 def combined_maneuver(r1, r2, delta_inclination, mu):
     validate_positive("combined_maneuver: r1", r1)
     validate_positive("combined_maneuver: r2", r2)
@@ -151,6 +156,7 @@ def combined_maneuver(r1, r2, delta_inclination, mu):
     return HohmannSpeeds(r1, r2, mu).budget(delta_inclination, 0.0)
 
 
+@finite("combined_maneuver_optimal")
 def combined_maneuver_optimal(r1, r2, delta_inclination, mu):
     validate_positive("combined_maneuver_optimal: r1", r1)
     validate_positive("combined_maneuver_optimal: r2", r2)
@@ -295,7 +301,7 @@ def lambert(r1_vec, r2_vec, tof, mu, prograde):
     validate_positive("lambert: tof", tof)
     validate_positive("lambert: mu", mu)
     geom = lambert_geometry(r1_vec, r2_vec, prograde)
-    target = sqrt(mu) * tof
+    target = ensure_finite(sqrt(mu) * tof, "lambert: sqrt(mu) * tof")
     if target > turn_tof(geom, 1.0, -1, FRAC_PI_2)[0]:           # past z = π²: z runs into 4π² there and loses the rest
         u = lambert_turn_branch(geom, 1.0, -1, target, 0.0, FRAC_PI_2, 0.0)
         return velocities_at(r1_vec, r2_vec, geom, *turn_shape(geom, -1, u), mu)
@@ -309,11 +315,11 @@ def lambert_geometry(r1_vec, r2_vec, prograde):
     if r1 < 1e-10 or r2 < 1e-10:
         raise invalid("position vectors must be non-zero")
     r1_r2 = r1 * r2
-    if not is_finite(r1_r2):
-        raise invalid("position vector magnitudes are too large to represent")
     cross = (r1_vec[1] * r2_vec[2] - r1_vec[2] * r2_vec[1], r1_vec[2] * r2_vec[0] - r1_vec[0] * r2_vec[2],
              r1_vec[0] * r2_vec[1] - r1_vec[1] * r2_vec[0])
     cross_norm = sqrt(cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2])
+    if not is_finite(r1_r2) or not is_finite(cross_norm):
+        raise invalid("position vector magnitudes are too large to represent")
     dot = r1_vec[0] * r2_vec[0] + r1_vec[1] * r2_vec[1] + r1_vec[2] * r2_vec[2]
     sin_theta = cross_norm / r1_r2
     if sin_theta < LAMBERT_COLLINEAR_TOL:
@@ -496,7 +502,8 @@ def lambert_newton(geom, target, bracket, start, increasing, loose_tol):
         else:
             hi = min_(hi, z)
         if hi - lo <= 4.0 * EPSILON * max_(abs_(lo), abs_(hi)):
-            if abs_(diff) <= loose_tol * target:
+            # Fast the short way, z is beside where y is 0 and tells the time no closer; the velocities take y from the time.
+            if hi <= 0.0 and geom.short_way or abs_(diff) <= loose_tol * target:
                 return z
             raise convergence(f"Lambert solver stalled at z = {shown(z)} with relative time-of-flight error "
                               f"{lower_exp(diff / target)} (ill-conditioned geometry)", it)
@@ -677,7 +684,7 @@ def lambert_multi_rev(r1_vec, r2_vec, tof, mu, prograde, revolutions):
     validate_revolutions("lambert_multi_rev: revolutions", revolutions)
     geom = lambert_geometry(r1_vec, r2_vec, prograde)
     sqrt_mu = sqrt(mu)
-    target = sqrt_mu * tof
+    target = ensure_finite(sqrt_mu * tof, "lambert_multi_rev: sqrt(mu) * tof")
     side, h_min, min_f, min_d2f = lambert_min_turn(geom, revolutions)
     if target < min_f * (1.0 - LAMBERT_TOL):
         raise invalid(f"time of flight {shown(tof)} s is below the minimum {shown(min_f / sqrt_mu)} s for a {revolutions}-revolution "
@@ -701,6 +708,7 @@ def lambert_multi_rev(r1_vec, r2_vec, tof, mu, prograde, revolutions):
     return LambertMultiRev(revolutions, first, second) if a1 <= a2 else LambertMultiRev(revolutions, second, first)
 
 
+@finite("lambert_min_time_of_flight")
 def lambert_min_time_of_flight(r1_vec, r2_vec, mu, prograde, revolutions):
     require_all_finite(r1_vec, "lambert_min_time_of_flight: r1_vec")
     require_all_finite(r2_vec, "lambert_min_time_of_flight: r2_vec")

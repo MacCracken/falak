@@ -179,6 +179,11 @@ fn _falak_orbit_path_fill(path: *FalakOrbitPath, elements: *FalakOrbitalElements
     var period: f64 = 0.0;
     var code = falak_orbital_period(&period, a, mu, err);
     if (code == FALAK_ERR_NONE) { code = _falak_check_count(n, "orbit path: the number of points", err); }
+    var valid: FalakOrbitalElements;
+    if (code == FALAK_ERR_NONE) {
+        code = falak_orbital_elements_new(&valid, a, e, elements.inclination, elements.raan,
+          elements.argument_of_periapsis, elements.true_anomaly, err);
+    }
     if (code == FALAK_ERR_NONE) { code = _falak_list_room(path, 0, n, sizeof(FalakVec3), err); }
     if (code == FALAK_ERR_NONE) { code = _falak_list_room(path, 1, n, 8, err); }
     if (code != FALAK_ERR_NONE) { return code; }
@@ -554,9 +559,11 @@ fn _falak_transfer_fill(t: *FalakTransferTrajectory, r1: *FalakVec3, r2: *FalakV
     store64(burns.ptr + 16, n - 1);
     store64(burns.ptr + 24, load64(&dv2));
     burns.len = 2;
-    t.total_delta_v = dv1 + dv2;
+    var total: f64 = 0.0;
+    code = falak_ensure_finite(&total, dv1 + dv2, "transfer trajectory", err);
+    t.total_delta_v = total;
     t.transfer_time = tof;
-    return FALAK_ERR_NONE;
+    return code;
 }
 
 # Makes `out` the transfer from r1 to r2 that this solution of Lambert's problem is, with the time of flight and the μ
@@ -566,15 +573,17 @@ fn _falak_transfer_fill(t: *FalakTransferTrajectory, r1: *FalakVec3, r2: *FalakV
 # or FALAK_ERR_OUT_OF_MEMORY.
 fn falak_transfer_trajectory_from_lambert(out: *FalakTransferTrajectory, r1: *FalakVec3, r2: *FalakVec3,
   solution: *FalakLambertSolution, tof: f64, mu: f64, num_points, err: *FalakError): i64 {
+    var at = solution;
+    var v1: *FalakVec3 = _falak_vec3_at(at);
+    var v2: *FalakVec3 = _falak_vec3_at(at + offsetof(FalakLambertSolution, v2));
     var code = _falak_check_count(num_points, "transfer trajectory: the number of points", err);
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite_vec3(r2, "transfer trajectory: r2", err); }
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite_vec3(v2, "transfer trajectory: v2", err); }
     if (code != FALAK_ERR_NONE) { return code; }
     var n = num_points;
     if (n < 2) { n = 2; }
     var fresh: FalakTransferTrajectory;
     falak_transfer_trajectory_init(&fresh, _falak_record_owner(out));
-    var at = solution;
-    var v1: *FalakVec3 = _falak_vec3_at(at);
-    var v2: *FalakVec3 = _falak_vec3_at(at + offsetof(FalakLambertSolution, v2));
     code = _falak_transfer_fill(&fresh, r1, r2, v1, v2, tof, mu, n, err);
     return _falak_record_replace(out, &fresh, 2, sizeof(FalakTransferTrajectory), code);
 }

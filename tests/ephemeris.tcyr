@@ -528,6 +528,46 @@ fn starved() {
     return assert_eq(fl_live_count(), live, "no block is left behind");
 }
 
+# A body hides the Sun only from in front of it; and dates for which the planets' elements are none.
+fn far_side() {
+    test_group("behind the Sun, and far in time");
+    var sat: FalakVec3;
+    var sun: FalakVec3;
+    var info: FalakEclipseInfo;
+    var au: f64 = 149597870700.0;
+    _falak_vec3_set(&sun, -au, 0.0, 0.0);
+    _falak_vec3_set(&sat, -2.0 * au, 0.0, 0.0);
+    falak_eclipse_conical(&info, &sat, &sun, 6378137.0, 695700000.0);
+    assert_eq(info.state, FALAK_ECLIPSE_STATE_SUNLIT, "the Earth behind the Sun hides nothing");
+    assert(info.shadow_fraction == 0.0, "... of it");
+    _falak_vec3_set(&sat, 0.1 * au, 0.0, 0.0);
+    falak_eclipse_conical(&info, &sat, &sun, 6378137.0, 695700000.0);
+    var ratio: f64 = 6378137.0 / (0.1 * au) / (695700000.0 / (1.1 * au));
+    assert_eq(info.state, FALAK_ECLIPSE_STATE_PENUMBRA, "before it, from a tenth of the way on, it is a spot");
+    near(info.shadow_fraction, ratio * ratio, 0.000001, "... of the discs' ratio squared");
+
+    var p: FalakPlanetaryPosition;
+    p.distance = 7.0;
+    var jd: f64 = FALAK_J2000_JD + 2000.0 * 36525.0;
+    assert_eq(falak_planetary_position(&p, FALAK_PLANET_SATURN, jd, 0), FALAK_ERR_NONE, "Saturn in 200,000 years");
+    p.distance = 7.0;
+    jd = FALAK_J2000_JD + 2100.0 * 36525.0;
+    var gone = falak_planetary_position(&p, FALAK_PLANET_SATURN, jd, 0);
+    assert_eq(gone, FALAK_ERR_MATH, "... and in 210,000 has no orbit");
+    assert(p.distance == 7.0, "... and no place");
+    var day: f64 = 1.0;
+    var k = 0;
+    while (k < 120) {
+        day = day * 10.0;
+        k = k + 1;
+    }
+    var events: FalakRiseTransitSet;
+    events.has_rise = 7;
+    var code = falak_rise_transit_set(&events, day, 1.0, 0.1, 0.5, 0.0, 0.0, 0);
+    assert_eq(code, FALAK_ERR_MATH, "a day past f64's range has no sunrise");
+    return assert_eq(events.has_rise, 7, "... nor a place for one");
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -542,6 +582,7 @@ fn main(): i64 {
     eclipses();
     records();
     starved();
+    far_side();
     assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
     return assert_summary();
 }

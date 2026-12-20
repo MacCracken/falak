@@ -5,7 +5,7 @@
 
 ## Version
 
-**2.0.0** in `VERSION`, since 2026-12-19: the port of the Rust crate 1.1.0 (tag `1.1.0`, commit a6c623a, crates.io 2026-12-14), which is
+**2.0.1** in `VERSION`, since 2026-12-20: the audit's repairs of 2.0.0 (2026-12-19), which is the port of the Rust crate 1.1.0 (tag `1.1.0`, commit a6c623a, crates.io 2026-12-14), which is
 the last Rust release and the port's functional spec.
 
 ## Port progress
@@ -38,10 +38,27 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M7 part 2: the Brouwer–Lyddane mean elements, and the milestone's close | done 2026-12-19 (9295eb4). **M7 is complete**; A30 accepted |
 | M8: the soorat structs | done 2026-12-19 (c1da6b4). **M8 is complete**, and with it the surface: 390 of 390 items |
 | M9: the release | done 2026-12-19 (fb00940). **M9 is complete** |
-| `VERSION` 2.0.0, by the maintainer's word | done 2026-12-19, to be committed and tagged. All 88 gate steps pass on this tree in 371 s, none skipped |
+| `VERSION` 2.0.0, by the maintainer's word | done 2026-12-19 (2c4e05c), and released. The zugot recipe and the agnosticos page followed |
+| The audit of 2.0.0 and its repairs; `VERSION` 2.0.1, by the maintainer's word | done 2026-12-20, to be committed and tagged. All 89 gate steps pass on this tree in 380 s, none skipped |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### The audit of 2.0.0, 2026-12-19
+
+The P(-1) pass. What was looked at and all 19 findings are in the [audit's record](../audit/2026-12-19-audit.md); the repairs are in the CHANGELOG, under 2.0.1.
+
+- **No fault in memory, no leak, no hang.** Three readers who had not seen the code read every hand-written module, and each finding was shown by a program and reproduced on the released
+  bundle before anything was changed.
+- **Four faults came in with the port's own accuracy repairs**: a NaN from `falak_phasing` at the end of its range, 2π from the solver of Kepler's equation, orbits refused beside an
+  asymptote, and an angle of −0.0. The truth gate draws the places that hid them now.
+- **Four new accuracy rows**, A31 to A34, accepted by the maintainer: what 1.1.0 gets wrong too. The one that matters is A34: Lambert's problem for a fast pass of a small body, which both refused.
+- **A success is finite numbers** (row 24): 22 functions could give an infinity or a NaN with success.
+- **3.4 million rows** of fresh and hostile arguments, 1.2 million of them after the repairs, port against model, and 511,007 against exact values. `scripts/oracle/sweep.py` makes the first kind for the next audit.
+- **Planted faults**: 41, one for each line of a repair. Five were missed at first; one of them only loosens a guard that nothing drawn reaches. The other four are caught by tests added for them.
+- **Speed**, 2.0.0 and the repaired tree timed in turn: `OrbitalElements::new` takes 43 % less, `propagate::kepler` 16 % and `state_to_elements` 13 %. The check of a finite result costs `hohmann`
+  19 ns, `bi_elliptic` 27 ns and `plane_change` 8 ns. Nothing else moved by more than the runs differ ([benchmarks](../benchmarks-rust-v-cyrius.md)).
+- **The gate**: all 89 steps pass in 386 s, none skipped; 100 % of the 279 public functions run. The new step runs the suites with the spans compiled in.
 
 ### M9, 2026-12-19
 
@@ -56,7 +73,7 @@ before any module is written** (plan §5).
 - **The release was rehearsed** in a scratch repository with the version at 2.0.0: each step of `release.yml`, the recipe's build and check from the tarball, and a program that takes the bundle
   through `cyrius deps`, with the spans and without. That showed that a consumer needs `dce = true` to leave out what it does not call, and the guide says so.
 - **The gate**: all 88 steps pass in 435 s, none skipped; 100 % of the 279 public functions run. The 32 new steps are the examples and the documentation's code.
-- **What is left is after the tag**: the zugot recipe needs the tarball's checksum, and the agnosticos page the release itself.
+- **After the tag**: the release's files match their checksums and its bundle is this tree's; the zugot recipe's steps pass on its tarball.
 
 ### M8, 2026-12-19
 
@@ -467,9 +484,9 @@ before any module is written** (plan §5).
 
 ## Tests
 
-5,046 assertions in twenty-three suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
-`frame` 66, `integration` 27, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `mean_elements` 572, `nbody` 288, `numtext` 60, `orbit` 60, `parity` 21, `perturbation` 48, `propagate` 1,844,
-`soorat` 216, `state` 86, `transfer` 143. They replay 63,026 golden rows. Two fuzz harnesses. The Rust test ledger is complete: 403 of 403 (389 unit, 5 integration,
+5,121 assertions in twenty-three suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 249, `foundation` 129, `frame` 70, `integration` 27,
+`kepler` 61, `lambert` 201, `logging` 48, `maneuver` 143, `mathx` 16, `mean_elements` 576, `nbody` 290, `numtext` 60,
+`orbit` 62, `parity` 21, `perturbation` 48, `propagate` 1,851, `soorat` 225, `state` 92, `transfer` 149. They replay 63,026 golden rows. Two fuzz harnesses. The Rust test ledger is complete: 403 of 403 (389 unit, 5 integration,
 9 doc), 42 of 42 benches and 5 of 5 examples.
 
 ## Dependencies
@@ -483,5 +500,5 @@ the repairs are done (plan §12).
 
 ## Next
 
-**The tag `2.0.0`**, the maintainer's; then the zugot recipe and the agnosticos page. After it the audit and its repairs, and only then
+**The tag `2.0.1`**, the maintainer's; then the zugot recipe and the agnosticos page follow it. `rust-old/` is the maintainer's to delete now, and after that come
 bridges and consumers (port plan §12).

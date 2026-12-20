@@ -4,7 +4,7 @@ from typing import NamedTuple
 import constants as K
 
 from . import kepler
-from .num import (PI, TAU, FalakError, abs_, acos, asin, atan2, clamp, cos, floor, invalid, min_, powi, rem_euclid, require_all_finite,
+from .num import (finite, PI, TAU, FalakError, abs_, acos, asin, atan2, clamp, cos, floor, invalid, min_, powi, rem_euclid, require_all_finite,
                   require_finite, sin, sin_cos, sqrt, to_radians)
 
 (J2000_JD, UNIX_EPOCH_JD, MJD_OFFSET, SECONDS_PER_DAY, SECONDS_PER_SIDEREAL_DAY, EARTH_ROTATION_RATE, DAYS_PER_JULIAN_CENTURY,
@@ -127,6 +127,7 @@ def day_of_year(year, month, day):
     return day + sum(days_in_month[:month - 1])
 
 
+@finite("planetary_position")
 def planetary_position(planet, jd):
     t = julian_centuries_since_j2000(jd)
     el = ELEMENTS[planet]
@@ -200,6 +201,7 @@ def lunar_to_cartesian_metres(pos):
     return (r * cos(pos.longitude) * cos(pos.latitude), r * sin(pos.longitude) * cos(pos.latitude), r * sin(pos.latitude))
 
 
+@finite("rise_transit_set")
 def rise_transit_set(jd_0h, ra, dec, observer_lat, observer_lon, horizon_elev):
     require_all_finite((jd_0h, ra, dec, observer_lat, observer_lon, horizon_elev), "rise_transit_set")
     sin_h0 = sin(horizon_elev)
@@ -256,6 +258,8 @@ def eclipse_conical(sat_pos, sun_pos, body_radius, sun_radius):
     to_sun = (sun_pos[0] - sat_pos[0], sun_pos[1] - sat_pos[1], sun_pos[2] - sat_pos[2])
     to_sun_mag = sqrt(to_sun[0] * to_sun[0] + to_sun[1] * to_sun[1] + to_sun[2] * to_sun[2])
     if to_sun_mag < 1e-10:
+        return EclipseInfo("Sunlit", 0.0)
+    if sat_mag >= to_sun_mag:                                     # 1.1.0 lets a body behind the Sun hide it
         return EclipseInfo("Sunlit", 0.0)
     theta_body = asin(min_(body_radius / sat_mag, 1.0))
     theta_sun = asin(min_(sun_radius / to_sun_mag, 1.0))

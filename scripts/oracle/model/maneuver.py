@@ -3,7 +3,7 @@ from typing import NamedTuple
 
 import constants as K
 
-from .num import FRAC_PI_2, PI, abs_, div, exp_m1, invalid, ln_1p, require_finite, shown, sin, sqrt
+from .num import finite, FRAC_PI_2, PI, abs_, div, exp_m1, invalid, ln_1p, require_finite, shown, sin, sqrt
 
 G0 = K.value("G0")
 
@@ -46,6 +46,7 @@ def propellant_mass_fraction(delta_v, isp):
     return -exp_m1(-delta_v / ve)
 
 
+@finite("max_delta_v")
 def max_delta_v(propellant_fraction, isp):
     if not 0.0 <= propellant_fraction < 1.0:
         raise invalid(f"propellant fraction must be in [0, 1), got {shown(propellant_fraction)}")
@@ -54,6 +55,7 @@ def max_delta_v(propellant_fraction, isp):
     return -ve * ln_1p(-propellant_fraction)
 
 
+@finite("escape_delta_v")
 def escape_delta_v(radius, mu, v_infinity):
     require_positive(radius, "radius")
     require_positive(mu, "mu")
@@ -83,6 +85,7 @@ def speed_gap(v1, v2, r1, r2):
     return v * v * ((far - near) / far) / total
 
 
+@finite("low_thrust_spiral")
 def low_thrust_spiral(r1, r2, mu, thrust_acceleration):
     require_positive(r1, "r1")
     require_positive(r2, "r2")
@@ -96,6 +99,7 @@ def low_thrust_spiral(r1, r2, mu, thrust_acceleration):
     return LowThrustTransfer(delta_v, transfer_time, v1, v2, revolutions)
 
 
+@finite("edelbaum_delta_v")
 def edelbaum_delta_v(r1, r2, delta_inclination, mu):
     require_positive(r1, "r1")
     require_positive(r2, "r2")

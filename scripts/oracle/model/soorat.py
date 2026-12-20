@@ -1,8 +1,8 @@
 """integration/soorat.rs: orbit paths, transfer trajectories and ground tracks for a renderer."""
 from typing import NamedTuple
 
-from . import ephemeris, frame, kepler, propagate
-from .num import TAU, abs_, cos, div, invalid, min_, powi, shown, sin, sqrt, to_degrees
+from . import ephemeris, frame, kepler, orbit, propagate
+from .num import TAU, abs_, cos, div, ensure_finite, invalid, min_, powi, require_finite_vec3, shown, sin, sqrt, to_degrees
 
 
 class OrbitPath(NamedTuple):
@@ -35,6 +35,7 @@ def orbit_path(elements, mu, num_points, eci):
     a, e = elements.semi_major_axis, elements.eccentricity
     require_elliptical(e)
     period = kepler.orbital_period(a, mu)
+    orbit.new(*elements)                                                     # 1.1.0 draws a path of NaN from elements that are none
     points, speeds = [], []
     for i in range(num_points):
         true_anom = TAU * float(i) / float(num_points)
@@ -61,6 +62,8 @@ def circular_departure_dv(pos, r, v_transfer, mu):
 
 
 def transfer_trajectory(r1, r2, solution, tof, mu, num_points):
+    require_finite_vec3(r2, "transfer trajectory: r2")                       # 1.1.0 looks at neither, and gives a Δv of NaN
+    require_finite_vec3(solution.v2, "transfer trajectory: v2")
     num_points = max(num_points, 2)
     dt_seg = tof / float(num_points - 1)
     dt_step = min_(dt_seg, 10.0)
@@ -74,7 +77,7 @@ def transfer_trajectory(r1, r2, solution, tof, mu, num_points):
     r2_mag = sqrt(r2[0] * r2[0] + r2[1] * r2[1] + r2[2] * r2[2])
     dv1 = circular_departure_dv(r1, r1_mag, solution.v1, mu)
     dv2 = circular_departure_dv(r2, r2_mag, solution.v2, mu)
-    return TransferTrajectory(points, [(0, dv1), (num_points - 1, dv2)], dv1 + dv2, tof)
+    return TransferTrajectory(points, [(0, dv1), (num_points - 1, dv2)], ensure_finite(dv1 + dv2, "transfer trajectory"), tof)
 
 
 def ground_track(elements, mu, epoch_jd, num_orbits, points_per_orbit):

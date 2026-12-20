@@ -115,8 +115,8 @@ fn _falak_wgs84_root(sin_lat: f64): f64 {
 }
 
 # Puts at `out` the latitude, longitude and altitude of the Earth-fixed position `ecef`, by Bowring's method. Returns
-# FALAK_ERR_NONE; or, with `out` as it was, FALAK_ERR_NON_FINITE when a component is a NaN or an infinity, or
-# FALAK_ERR_INVALID_PARAMETER at the Earth's centre.
+# FALAK_ERR_NONE; or, with `out` as it was, FALAK_ERR_NON_FINITE when a component is a NaN or an infinity,
+# FALAK_ERR_INVALID_PARAMETER at the Earth's centre, or FALAK_ERR_MATH for a position too far to square.
 fn falak_ecef_to_geodetic(out: *FalakGeodetic, ecef: *FalakVec3, err: *FalakError): i64 {
     #ifdef FALAK_LOGGING
     _falak_span(SK_TRACE, "falak::frame::ecef_to_geodetic");
@@ -139,23 +139,47 @@ fn falak_ecef_to_geodetic(out: *FalakGeodetic, ecef: *FalakVec3, err: *FalakErro
     var c3: f64 = _falak_powi(c, 3);
     var lat: f64 = _falak_atan2(z + ep2 * b * s3, p - FALAK_WGS84_E2 * FALAK_WGS84_A * c3);
     var k = 0;
-    while (k < 10) {
+    var step: f64 = 1.0;                                                     # lit: more than any tolerance
+    # 1.1.0 stops at 1e-12, with 6e-15 rad still to go.
+    while (k < 10 && step >= 0.000000000000001) {                            # lit: ADR 007 row A14
         var sine: f64 = _falak_sin(lat);
         var n: f64 = FALAK_WGS84_A / _falak_wgs84_root(sine);
         var next: f64 = _falak_atan2(z + FALAK_WGS84_E2 * n * sine, p);
-        var step: f64 = f64_abs(next - lat);
+        step = f64_abs(next - lat);
         lat = next;
-        # 1.1.0 stops at 1e-12, with 6e-15 rad still to go.
-        if (step < 0.000000000000001) { k = 10; }                            # lit: ADR 007 row A14
         k = k + 1;
     }
+    if (step >= 0.000000000000001) { lat = _falak_deep_latitude(p, z); }     # lit: ADR 007 row A32
     # The altitude along the normal, which is good at the poles too, where 1.1.0's p/cos φ − N is metres off (A14).
     var sin_lat, cos_lat = _falak_sin_cos(lat);
     var root: f64 = _falak_wgs84_root(sin_lat);
-    out.latitude = lat;
-    out.longitude = _falak_atan2(y, x);
-    out.altitude = p * cos_lat + z * sin_lat - FALAK_WGS84_A * root;
-    return FALAK_ERR_NONE;
+    var place: FalakGeodetic;
+    place.latitude = lat;
+    place.longitude = _falak_atan2(y, x);
+    place.altitude = p * cos_lat + z * sin_lat - FALAK_WGS84_A * root;
+    return _falak_put_finite(out, &place, 3, "ecef_to_geodetic", err);
+}
+
+# The latitude of a point deep in the Earth, at the distance p from its axis and z from its equator, where Bowring's
+# rounds close in too slowly: within some 800 km of the centre (ADR 007 row A32). It is where the point is on
+# the ellipsoid's normal, p sin φ − |z| cos φ = e²N sin φ cos φ. The left side less the right is below 0 at the equator
+# and above it at the pole, and is halved down to the f64. Within 43 km of the centre a point can be on more than one
+# normal, and this is one of them.
+#must_use
+fn _falak_deep_latitude(p: f64, z: f64): f64 {
+    var lo: f64 = 0.0;                                                       # lit: the equator
+    var hi: f64 = _FALAK_FRAC_PI_2;
+    var height: f64 = f64_abs(z);
+    var k = 0;
+    while (k < 120) {
+        var mid: f64 = 0.5 * (lo + hi);                                      # lit: ADR 007 row A32
+        if (mid <= lo || mid >= hi) { break; }
+        var s, c = _falak_sin_cos(mid);
+        var n: f64 = FALAK_WGS84_A / _falak_wgs84_root(s);
+        if (p * s - height * c > FALAK_WGS84_E2 * n * s * c) { hi = mid; } else { lo = mid; }
+        k = k + 1;
+    }
+    return _falak_copysign(lo, z);
 }
 
 # Puts at `out` the Earth-fixed position of a place.

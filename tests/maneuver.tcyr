@@ -429,6 +429,26 @@ fn spirals() {
     return 0;
 }
 
+# A finite request whose answer is no f64 is an error, and leaves what was there.
+fn past_range() {
+    test_group("answers past f64's range");
+    var far: f64 = 1.0;
+    var k = 0;
+    while (k < 170) {
+        far = far * 10.0;
+        k = k + 1;
+    }
+    var x: f64 = 7.0;
+    assert_eq(falak_escape_delta_v(&x, 7000000.0, 398600441800000.0, far, 0), FALAK_ERR_MATH, "an escape");
+    assert_eq(falak_capture_delta_v(&x, 7000000.0, 398600441800000.0, far, 0), FALAK_ERR_MATH, "a capture");
+    assert_eq(falak_edelbaum_delta_v(&x, 1.0, 1.0 / far, 0.5, far, 0), FALAK_ERR_MATH, "a turn");
+    assert(x == 7.0, "... and none gives an infinity");
+    var t: FalakLowThrustTransfer;
+    t.delta_v = 7.0;
+    assert_eq(falak_low_thrust_spiral(&t, 1.0, 1.0 / far, far, 1.0, 0), FALAK_ERR_MATH, "a spiral");
+    return assert(t.delta_v == 7.0, "... nor does that");
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -439,6 +459,7 @@ fn main(): i64 {
     starved();
     rockets();
     spirals();
+    past_range();
     assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
     return assert_summary();
 }

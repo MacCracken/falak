@@ -233,6 +233,12 @@ for t in elf bounds aarch64 win; do
     fi
 done
 
+# The suites again with the spans compiled in: every one is built, on every way out of its function, and no result changes.
+run test-logging "^$suites passed, 0 failed\$" cyrius test -D FALAK_LOGGING
+clean test-logging
+diff <(told "$OUT/steps/test-elf.out") <(told "$OUT/steps/test-logging.out") > "$OUT/steps/test-logging.diff" \
+    || fail "test-logging (its output differs from ELF's)" "$OUT/steps/test-logging.diff"
+
 # ── 4. The probes and the correctly rounded functions, on the three targets ─────────────────────────────────────────
 run probes '^probes: all pass$' bash scripts/probes/run.sh
 run json '^p5_json pe: [1-9][0-9,]* documents of 32 types and [1-9][0-9,]* values, 0 differ$' $PY scripts/probes/p5_json.py

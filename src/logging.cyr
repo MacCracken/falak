@@ -4,6 +4,10 @@
 # Levels are Rust's numbers, which are sakshi's: 0 off, 1 error, 2 warn, 3 info, 4 debug, 5 trace. The level is
 # sakshi's, so it is the whole process's, as Rust's subscriber is; a program that sets sakshi up itself needs nothing
 # from here. A consumer that defines FALAK_LOGGING adds `sakshi` to its own stdlib leaves.
+#
+# The spans are for one thread: sakshi keeps one stack of them for the whole process. A program that defines
+# FALAK_LOGGING calls falak from one thread at a time, or the spans of one are closed by another; results are not
+# affected. Without the flag falak has no state, and any number of threads may call it.
 
 #ifdef FALAK_LOGGING
 # The level already set by falak_log_init or falak_log_init_with_level, or -1.

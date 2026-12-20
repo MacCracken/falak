@@ -494,6 +494,55 @@ fn starved() {
     return assert_eq(fl_live_count(), live, "no block is left behind");
 }
 
+# Records that a program filled itself, with what no orbit and no transfer has.
+fn invalid() {
+    test_group("elements and places that are none");
+    var el: FalakOrbitalElements;
+    var path: FalakOrbitPath;
+    var before: FalakOrbitPath;
+    falak_orbit_path_init(&path, 0);
+    orbit(&el, 7000000.0, 0.1, 0.5, 0.0, 0.0, 0.0);
+    falak_orbit_path_from_elements(&path, &el, MU, 3, 0);
+    falak_orbit_path_clone(&before, &path);
+    el.raan = F64_NAN;
+    var code = falak_orbit_path_from_elements_eci(&path, &el, MU, 3, 0);
+    assert_eq(code, FALAK_ERR_NON_FINITE, "a node that is a NaN");
+    el.raan = 0.0;
+    el.inclination = 9.0;
+    code = falak_orbit_path_from_elements_eci(&path, &el, MU, 3, 0);
+    assert_eq(code, FALAK_ERR_INVALID_PARAMETER, "a tilt of 9 rad");
+    el.inclination = 0.5;
+    el.eccentricity = -0.5;
+    assert_eq(falak_orbit_path_from_elements(&path, &el, MU, 3, 0), FALAK_ERR_INVALID_PARAMETER, "e = −0.5");
+    assert_eq(falak_orbit_path_eq(&path, &before), 1, "... and each leaves the path there was");
+    falak_orbit_path_drop(&before);
+    falak_orbit_path_drop(&path);
+
+    var r1: FalakVec3;
+    var r2: FalakVec3;
+    var sol: FalakLambertSolution;
+    var line: FalakTransferTrajectory;
+    var was: FalakTransferTrajectory;
+    var err: FalakError;
+    falak_error_init(&err, 0);
+    falak_transfer_trajectory_init(&line, 0);
+    _falak_vec3_set(&r1, 7000000.0, 0.0, 0.0);
+    _falak_vec3_set(&r2, 0.0, 7000000.0, 0.0);
+    falak_lambert(&sol, &r1, &r2, 1500.0, MU, 1, 0);
+    falak_transfer_trajectory_from_lambert(&line, &r1, &r2, &sol, 1500.0, MU, 4, 0);
+    falak_transfer_trajectory_clone(&was, &line);
+    r2.y = F64_NAN;
+    code = falak_transfer_trajectory_from_lambert(&line, &r1, &r2, &sol, 1500.0, MU, 4, &err);
+    assert_eq(code, FALAK_ERR_NON_FINITE, "an end that is a NaN");
+    says(&err, "non-finite input in transfer trajectory: r2: NaN", "... says so");
+    r2.y = 0.0;
+    code = falak_transfer_trajectory_from_lambert(&line, &r1, &r2, &sol, 1500.0, MU, 4, 0);
+    assert_eq(code, FALAK_ERR_MATH, "an end at the centre, where no orbit is circular");
+    assert_eq(falak_transfer_trajectory_eq(&line, &was), 1, "... and each leaves the transfer there was");
+    falak_transfer_trajectory_drop(&was);
+    return falak_transfer_trajectory_drop(&line);
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -504,6 +553,7 @@ fn main(): i64 {
     transfers();
     records();
     starved();
+    invalid();
     assert_eq(fl_live_count(), live, "nothing is left behind");
     assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
     return assert_summary();

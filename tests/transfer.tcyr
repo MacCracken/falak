@@ -483,6 +483,63 @@ fn records() {
     return 0;
 }
 
+# 10ⁿ, n above 0, to a last place or so.
+fn ten(n): f64 {
+    var x: f64 = 1.0;
+    while (n > 0) {
+        x = x * 10.0;
+        n = n - 1;
+    }
+    return x;
+}
+
+# Where phasing's ellipse would reach the centre, and sizes whose cube is no f64.
+fn limits() {
+    test_group("the ends of the ranges");
+    var found: f64[2];
+    var some = 0;
+    var none = 0;
+    var bad = 0;
+    var n = 1;
+    while (n <= 1000) {
+        var most: f64 = _FALAK_TAU * f64_from(n) * (1.0 - 1.0 / f64_sqrt(8.0));
+        var bits = load64(&most) - 1;
+        var j = 0;
+        while (j < 3) {
+            var angle: f64 = load64(&bits);
+            var r: f64 = 6600000.0;
+            while (r < 42200000.0) {
+                var code = falak_phasing(&found, r, MU_EARTH, angle, n, 0);
+                if (code == FALAK_ERR_NONE) {
+                    some = some + 1;
+                    var speed: f64 = f64_sqrt(MU_EARTH / r);
+                    if (!(f64_abs(found[0] / speed - 1.0) < 0.0001)) { bad = bad + 1; }
+                } else {
+                    none = none + 1;
+                    if (code != FALAK_ERR_INVALID_PARAMETER) { bad = bad + 1; }
+                }
+                r = r + 50000.0;
+            }
+            bits = bits + 1;
+            j = j + 1;
+        }
+        n = n * 10;
+    }
+    assert(some > 100 && none > 100, "phase angles on both sides of the largest");
+    assert_eq(bad, 0, "... where the burn stops the chaser, and is never a NaN");
+
+    var far: f64 = ten(170);
+    var t: FalakHohmannTransfer;
+    memset(&t, 0, sizeof(FalakHohmannTransfer));
+    var code = falak_hohmann(&t, far, 2.0 * far, MU_EARTH, 0);
+    assert_eq(code, FALAK_ERR_MATH, "a transfer whose time is past f64's range");
+    assert(t.total_delta_v == 0.0 && t.transfer_sma == 0.0, "... gives nothing");
+    assert_eq(falak_phasing(&found, far, MU_EARTH, 0.5, 1, 0), FALAK_ERR_MATH, "nor does such a change of phase");
+    var heavy: f64 = ten(306);
+    assert_eq(falak_phasing(&found, 0.001, heavy, 0.5, 1, 0), FALAK_ERR_MATH, "nor one whose burn is past it");
+    return 0;
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -494,6 +551,7 @@ fn main(): i64 {
     optimal();
     convexity();
     records();
+    limits();
     return assert_summary();
 }
 

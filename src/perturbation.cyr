@@ -58,11 +58,10 @@ fn falak_j2_secular_rates(out, semi_major_axis: f64, eccentricity: f64, inclinat
     var ratio: f64 = r_body / p;
     var common: f64 = -1.5 * n * j2 * ratio * ratio;
     var sin_i, cos_i = _falak_sin_cos(inclination);
-    var node: f64 = common * cos_i;
-    var periapsis: f64 = -common * (2.0 - 2.5 * (sin_i * sin_i));
-    store64(out, load64(&node));
-    store64(out + 8, load64(&periapsis));
-    return FALAK_ERR_NONE;
+    var rates: f64[2];
+    rates[0] = common * cos_i;
+    rates[1] = -common * (2.0 - 2.5 * (sin_i * sin_i));
+    return _falak_put_finite(out, &rates, 2, "j2_secular_rates", err);
 }
 
 # Puts J3's acceleration at `position` at `out`: the body's pear shape, `j3` its harmonic. It is much smaller than J2's,
@@ -133,7 +132,8 @@ fn falak_atmosphere_params_from_json(out: *FalakAtmosphereParams, p, n, err: *Fa
 # and for a scale height that is not positive.
 #
 # The velocity (m/s) is the one relative to the atmosphere, which turns with the body:
-# falak_atmosphere_relative_velocity has it. The inertial one overstates drag by up to about 14 % in a low orbit.
+# falak_atmosphere_relative_velocity has it. In a low orbit the inertial one overstates drag by up to about 14 % along
+# the body's turn, and understates it by up to 12 % against it.
 fn falak_drag_acceleration(out: *FalakVec3, position: *FalakVec3, velocity: *FalakVec3,
   params: *FalakAtmosphereParams): i64 {
     var x: f64 = position.x;

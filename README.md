@@ -17,7 +17,7 @@ Keplerian orbits, transfer maneuvers, perturbation models, N-body simulation, ep
 ```toml
 [deps.falak]
 git = "https://github.com/MacCracken/falak.git"
-tag = "2.0.0"
+tag = "2.0.1"
 modules = ["dist/falak.cyr"]
 ```
 

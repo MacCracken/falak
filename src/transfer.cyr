@@ -86,12 +86,13 @@ fn falak_hohmann(out: *FalakHohmannTransfer, r1: f64, r2: f64, mu: f64, err: *Fa
     var sma: f64 = (r1 + r2) / 2.0;
     var dv1: f64 = f64_abs(_falak_apsis_gain(f64_sqrt(mu / r1), r1, r2));
     var dv2: f64 = f64_abs(_falak_apsis_gain(f64_sqrt(mu / r2), r2, r1));
-    out.delta_v1 = dv1;
-    out.delta_v2 = dv2;
-    out.total_delta_v = dv1 + dv2;
-    out.time_of_flight = _falak_half_period(sma, mu);
-    out.transfer_sma = sma;
-    return FALAK_ERR_NONE;
+    var t: FalakHohmannTransfer;
+    t.delta_v1 = dv1;
+    t.delta_v2 = dv2;
+    t.total_delta_v = dv1 + dv2;
+    t.time_of_flight = _falak_half_period(sma, mu);
+    t.transfer_sma = sma;
+    return _falak_put_finite(out, &t, 5, "hohmann", err);
 }
 
 # ── the bi-elliptic transfer ────────────────────────────────────────────────────────────────────────────────────────
@@ -159,15 +160,16 @@ fn falak_bi_elliptic(out: *FalakBiEllipticTransfer, r1: f64, r2: f64, r_intermed
     var dv2: f64 = 0.0;                                             # lit: both are 0 for radii past f64's range apart
     if (both > 0.0) { dv2 = f64_sqrt(mu / rb) * gap / both; }       # lit: ADR 007 row A22
     var dv3: f64 = f64_abs(_falak_apsis_gain(f64_sqrt(mu / r2), r2, rb));
-    out.delta_v1 = dv1;
-    out.delta_v2 = dv2;
-    out.delta_v3 = dv3;
-    out.total_delta_v = dv1 + dv2 + dv3;
+    var t: FalakBiEllipticTransfer;
+    t.delta_v1 = dv1;
+    t.delta_v2 = dv2;
+    t.delta_v3 = dv3;
+    t.total_delta_v = dv1 + dv2 + dv3;
     var tof1: f64 = _falak_half_period(a1, mu);
     var tof2: f64 = _falak_half_period(a2, mu);
-    out.time_of_flight = tof1 + tof2;
-    out.intermediate_radius = rb;
-    return FALAK_ERR_NONE;
+    t.time_of_flight = tof1 + tof2;
+    t.intermediate_radius = rb;
+    return _falak_put_finite(out, &t, 6, "bi_elliptic", err);
 }
 
 # ── a turn of the plane ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -209,9 +211,10 @@ fn falak_plane_change(out: *FalakPlaneChange, velocity: f64, delta_inclination: 
     }
     if (code != FALAK_ERR_NONE) { return code; }
     var s: f64 = _falak_sin(delta_inclination / 2.0);
-    out.delta_v = 2.0 * velocity * s;
-    out.delta_inclination = delta_inclination;
-    return FALAK_ERR_NONE;
+    var change: FalakPlaneChange;
+    change.delta_v = 2.0 * velocity * s;
+    change.delta_inclination = delta_inclination;
+    return _falak_put_finite(out, &change, 2, "plane_change", err);
 }
 
 # ── a change of phase ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -255,10 +258,11 @@ fn falak_phasing(out, radius: f64, mu: f64, phase_angle: f64, n_orbits, err: *Fa
     var u: f64 = fraction / n;
     var c: f64 = _falak_cbrt(1.0 - u);                              # lit: ADR 007 row A22
     var x: f64 = -u * (1.0 + c) / (c * c * (1.0 + c + c * c));      # lit: ADR 007 row A22
-    var delta_v: f64 = f64_abs(f64_sqrt(mu / radius) * x / (1.0 + f64_sqrt(1.0 + x)));   # lit: ADR 007 row A22
-    store64(out, load64(&delta_v));
-    store64(out + 8, load64(&t_phase));
-    return FALAK_ERR_NONE;
+    var rest: f64 = _falak_max(1.0 + x, 0.0);                       # lit: at the limit x can round past −1
+    var found: f64[2];
+    found[0] = f64_abs(f64_sqrt(mu / radius) * x / (1.0 + f64_sqrt(rest)));              # lit: ADR 007 row A22
+    found[1] = t_phase;
+    return _falak_put_finite(out, &found, 2, "phasing", err);
 }
 
 # ── a change of radius and plane together ───────────────────────────────────────────────────────────────────────────
@@ -554,7 +558,9 @@ fn falak_combined_maneuver(out: *FalakCombinedManeuver, r1: f64, r2: f64, delta_
     if (code != FALAK_ERR_NONE) { return code; }
     var s: FalakTransferEnds;
     _falak_transfer_ends(&s, r1, r2, mu);
-    return _falak_split_budget(out, &s, delta_inclination, 0.0);
+    var m: FalakCombinedManeuver;
+    _falak_split_budget(&m, &s, delta_inclination, 0.0);
+    return _falak_put_finite(out, &m, sizeof(FalakCombinedManeuver) / 8, "combined_maneuver", err);
 }
 
 # The same transfer with the turn split between the burns so that they cost least. A burn that changes the speed can
@@ -575,5 +581,7 @@ fn falak_combined_maneuver_optimal(out: *FalakCombinedManeuver, r1: f64, r2: f64
     if (code != FALAK_ERR_NONE) { return code; }
     var s: FalakTransferEnds;
     _falak_transfer_ends(&s, r1, r2, mu);
-    return _falak_split_budget(out, &s, delta_inclination, _falak_optimal_split(&s, delta_inclination));
+    var m: FalakCombinedManeuver;
+    _falak_split_budget(&m, &s, delta_inclination, _falak_optimal_split(&s, delta_inclination));
+    return _falak_put_finite(out, &m, sizeof(FalakCombinedManeuver) / 8, "combined_maneuver_optimal", err);
 }

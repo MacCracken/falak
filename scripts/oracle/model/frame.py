@@ -3,7 +3,8 @@ from typing import NamedTuple
 
 import constants as K
 
-from .num import PI, TAU, abs_, atan2, cos, invalid, powi, rem_euclid, require_finite_vec3, sin, sin_cos, sqrt
+from .num import (FRAC_PI_2, PI, TAU, abs_, atan2, copysign, cos, finite, invalid, powi, rem_euclid, require_finite_vec3, sin, sin_cos,
+                  sqrt)
 
 WGS84_A, WGS84_F, WGS84_E2 = K.value("WGS84_A"), K.value("WGS84_F"), K.value("WGS84_E2")
 _N = K.port_numbers("IAU1980_NUTATION_TERMS")
@@ -66,6 +67,7 @@ def ecef_to_eci(ecef, gmst):
     return (cos_g * ecef[0] - sin_g * ecef[1], sin_g * ecef[0] + cos_g * ecef[1], ecef[2])
 
 
+@finite("ecef_to_geodetic")
 def ecef_to_geodetic(ecef):
     require_finite_vec3(ecef, "ecef_to_geodetic")
     x, y, z = ecef
@@ -86,9 +88,27 @@ def ecef_to_geodetic(ecef):
             lat = lat_new
             break
         lat = lat_new
+    else:                                                        # 1.1.0 takes what ten rounds leave
+        lat = deep_latitude(p, z)
     sin_lat = sin(lat)
     altitude = p * cos(lat) + z * sin_lat - WGS84_A * sqrt(1.0 - e2 * sin_lat * sin_lat)      # along the normal, at any latitude
     return Geodetic(lat, longitude, altitude)
+
+
+def deep_latitude(p, z):
+    """Where (p, |z|) is on the ellipsoid's normal, by halving, for a point so deep that Bowring's rounds close in slowly."""
+    lo, hi, height = 0.0, FRAC_PI_2, abs_(z)
+    for _ in range(120):
+        mid = 0.5 * (lo + hi)
+        if mid <= lo or mid >= hi:
+            break
+        s, c = sin(mid), cos(mid)
+        n = WGS84_A / sqrt(1.0 - WGS84_E2 * s * s)
+        if p * s - height * c > WGS84_E2 * n * s * c:
+            hi = mid
+        else:
+            lo = mid
+    return copysign(lo, z)
 
 
 def geodetic_to_ecef(geodetic):

@@ -1155,6 +1155,18 @@ fn nobody() {
     return falak_system_drop(&system);
 }
 
+# A body made from its own two vectors, the other way round.
+fn in_place() {
+    test_group("a body from its own vectors");
+    var b: FalakBody;
+    var at = &b;
+    _falak_vec3_set(at + offsetof(FalakBody, position), 1.0, 2.0, 3.0);
+    _falak_vec3_set(at + offsetof(FalakBody, velocity), 4.0, 5.0, 6.0);
+    falak_body_new(&b, at + offsetof(FalakBody, velocity), at + offsetof(FalakBody, position), 1.0);
+    assert(b.position.x == 4.0 && b.position.y == 5.0 && b.position.z == 6.0, "its velocity is its place");
+    return assert(b.velocity.x == 1.0 && b.velocity.y == 2.0 && b.velocity.z == 3.0, "... and its place its velocity");
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -1173,6 +1185,7 @@ fn main(): i64 {
     records();
     starved();
     nobody();
+    in_place();
     assert_eq(fl_live_count(), live, "nothing is left behind");
     assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
     return assert_summary();

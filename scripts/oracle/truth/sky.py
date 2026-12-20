@@ -235,6 +235,8 @@ def eclipse_conical(x, y, z, sx, sy, sz, body, sun):
     r, s = X(x, y, z), X(sx, sy, sz)
     d = [a - b for a, b in zip(s, r)]
     one = Real(1)
+    if norm(r) >= norm(d):                                        # the body is behind the Sun, not before it
+        return "Sunlit", Real(0)
     rb, rs = asin(min(Real(body) / norm(r), one)), asin(min(Real(sun) / norm(d), one))
     sep = atan2(norm(cross(r, d)), -dot(r, d))
     if sep > rb + rs:

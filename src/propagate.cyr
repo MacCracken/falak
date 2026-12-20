@@ -224,7 +224,8 @@ fn falak_propagate_kepler_to_state(out: *FalakStateVector, elements: *FalakOrbit
     var sine, cosine = _falak_sin_cos(ecc_anom);
     var rate: f64 = f64_sqrt(mu * a) / r;
     var x: f64 = a * ((1.0 - e) - 2.0 * s * s);                              # lit: ADR 007 row A17
-    return _falak_from_perifocal(out, elements, x, a * eta * sine, -rate * sine, rate * eta * cosine);
+    return _falak_from_perifocal(out, elements, x, a * eta * sine, -rate * sine, rate * eta * cosine,
+      "propagate::kepler_to_state", err);
 }
 
 # ── Cowell's method ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -478,6 +479,9 @@ fn _falak_encke(out: *FalakStateVector, elements: *FalakOrbitalElements, mu: f64
     if (code != FALAK_ERR_NONE) { return code; }
     var planned, n, h = _falak_plan_steps(total_time, dt, context, err);
     if (planned != FALAK_ERR_NONE) { return planned; }
+    var own: FalakOrbitalElements;          # a copy, which `cb` cannot change on the way
+    memcpy(&own, elements, sizeof(FalakOrbitalElements));
+    elements = &own;
     code = falak_require_all_finite(elements, 6, what, err);
     if (code != FALAK_ERR_NONE) { return code; }
     if (renew == 1) {

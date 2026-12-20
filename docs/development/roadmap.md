@@ -60,7 +60,7 @@ The order is the maintainer's (2026-12-18): the audit and its repairs first, the
 - [ ] Bulirsch-Stoer integrator (high-order variable-step)
 
 ### Analytic Propagation
-- [ ] Second-order (J2²) secular rates for `propagate_mean_elements` (first-order Brouwer propagation drifts ~0.5 km/day in LEO)
+- [ ] Second-order (J2²) secular rates for `propagate_mean_elements` (first-order Brouwer propagation drifts 0.5 to 5 km a day in LEO)
 
 ## 2.3 — Interoperability and orbit determination
 

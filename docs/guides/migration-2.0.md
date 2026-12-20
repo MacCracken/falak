@@ -18,7 +18,7 @@ stdlib = ["alloc", "fmt", "string", "syscalls"]
 
 [deps.falak]
 git = "https://github.com/MacCracken/falak.git"
-tag = "2.0.0"
+tag = "2.0.1"
 modules = ["dist/falak.cyr"]
 ```
 
@@ -76,7 +76,7 @@ falak_error_drop(&why);
 
 `FalakError`'s six variants are `FALAK_ERR_INVALID_PARAMETER`, `FALAK_ERR_MATH`, `FALAK_ERR_CONVERGENCE`, `FALAK_ERR_EPHEMERIS`, `FALAK_ERR_NON_FINITE`
 and `FALAK_ERR_IO`. 2.0.0 adds `FALAK_ERR_OUT_OF_MEMORY`, `FALAK_ERR_DESERIALIZE` and `FALAK_ERR_BUFFER_TOO_SMALL`. No library function aborts: where Rust's allocator would end the process, a function returns
-`FALAK_ERR_OUT_OF_MEMORY`. So the integrators and the accelerations of `nbody`, which could not fail, return a code too.
+`FALAK_ERR_OUT_OF_MEMORY`. A success is finite numbers: where 1.1.0 returned `Ok` with an infinity or a NaN, it is `FALAK_ERR_MATH` (row 24). So the integrators and the accelerations of `nbody`, which could not fail, return a code too.
 
 ## Arguments and results (rows 1, 4, 6, 10)
 
@@ -160,7 +160,7 @@ and at the same levels, and go through the stdlib's sakshi.
 
 ## What comes out different
 
-**Past the last digits, every difference is a correction.** The ADR has them as its rows A1 to A30, each with both values and their errors. If you pinned a number of 1.1.0's, look for its function here.
+**Past the last digits, every difference is a correction.** The ADR has them as its rows A1 to A34, each with both values and their errors. If you pinned a number of 1.1.0's, look for its function here.
 
 **The last digits of everything** (row 11). 2.0.0 rounds every transcendental function correctly, where 1.1.0 took its platform's. Results are
 the same on every target, and differ from 1.1.0's in the last digits.
@@ -190,6 +190,8 @@ To compare with 1.1.0, or with a program that keeps its numbers, pass its J2 or 
   the geostationary height, and places on an ellipse of e near 1 by metres.
 - **Small burns, small changes** (A20 to A22, A29): the propellant for a burn of millimetres a second, or a transfer between radii metres apart,
   keeps its digits.
+- **Lambert's problem round small bodies** (A34): 1.1.0 refuses a fast pass, such as one of Bennu at 5 km/s. 2.0.1 solves it.
+- **An eclipse by a body behind the Sun** (A33) is none.
 - **Kepler's equation** (A27, A28): 1.1.0 gave `ConvergenceError` for some anomalies below 10⁻⁵⁶. 2.0.0 solves them.
 
 **1.1.0's Hohmann example had a mistake of its own.** It gave `propellant_mass_fraction` the exhaust speed where the function takes the specific
@@ -199,5 +201,5 @@ your own call.
 ## Speed
 
 Correct rounding costs time. The [benchmarks](../benchmarks-rust-v-cyrius.md) set all 42 beside 1.1.0's: those that can be compared take 2 to 13.5
-times as long. Integration is among the nearest: a step of Cowell's method takes 4.2 times as long, and the Barnes–Hut tree 2.5 times, because neither
+times as long. Integration is among the nearest: a step of Cowell's method takes 4 times as long, and the Barnes–Hut tree 2.5 times, because neither
 calls a transcendental function of its own.

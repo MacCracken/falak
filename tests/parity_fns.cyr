@@ -3,9 +3,11 @@
 # The replay's calls of the numeric functions (scripts/oracle/emit/physics.py), for tests/parity.tcyr.
 
 # Calls the function that the `n` bytes at `p` name on the row's inputs and records what it gives: 1, or 0 for no such
-# function. One that can fail starts with 7.0 in each cell of its output, which a refusal has to leave.
+# function. One that can fail starts with 7.0 in each cell of its output, which a refusal has to leave. One that fills a
+# record is called again with that record laid over each argument with the room.
 fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
     var out: f64[15];
+    var kept: f64[24];
     var in_at = &_par_in_val;
     var k = 0;
     while (k < 15) {
@@ -100,55 +102,127 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
     }
     if (_par_eq(p, n, "kepler::elements_to_state") == 1) {
         var code = falak_elements_to_state(&out, in_at + 0, x6, err);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 56);
+            falak_elements_to_state(in_at + 0, in_at + 0, x6, 0);
+            _par_in_place(&out, in_at + 0, 6);
+            memcpy(in_at, &kept, 56);
+        }
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
     }
     if (_par_eq(p, n, "kepler::state_to_elements") == 1) {
         var code = falak_state_to_elements(&out, in_at + 0, x6, err);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 56);
+            falak_state_to_elements(in_at + 0, in_at + 0, x6, 0);
+            _par_in_place(&out, in_at + 0, 6);
+            memcpy(in_at, &kept, 56);
+        }
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
     }
     if (_par_eq(p, n, "frame::perifocal_to_eci") == 1) {
-        falak_perifocal_to_eci(&out, in_at + 0, x3, x4, x5);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_perifocal_to_eci(&out, in_at + 0, x3, x4, x5);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 48);
+            falak_perifocal_to_eci(in_at + 0, in_at + 0, x3, x4, x5);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 48);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "frame::eci_to_perifocal") == 1) {
-        falak_eci_to_perifocal(&out, in_at + 0, x3, x4, x5);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_eci_to_perifocal(&out, in_at + 0, x3, x4, x5);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 48);
+            falak_eci_to_perifocal(in_at + 0, in_at + 0, x3, x4, x5);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 48);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "frame::eci_to_ecef") == 1) {
-        falak_eci_to_ecef(&out, in_at + 0, x3);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_eci_to_ecef(&out, in_at + 0, x3);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 32);
+            falak_eci_to_ecef(in_at + 0, in_at + 0, x3);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 32);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "frame::ecef_to_eci") == 1) {
-        falak_ecef_to_eci(&out, in_at + 0, x3);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_ecef_to_eci(&out, in_at + 0, x3);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 32);
+            falak_ecef_to_eci(in_at + 0, in_at + 0, x3);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 32);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "frame::inertial_to_rotating") == 1) {
-        falak_inertial_to_rotating(&out, in_at + 0, x3);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_inertial_to_rotating(&out, in_at + 0, x3);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 32);
+            falak_inertial_to_rotating(in_at + 0, in_at + 0, x3);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 32);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "frame::rotating_to_inertial") == 1) {
-        falak_rotating_to_inertial(&out, in_at + 0, x3);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_rotating_to_inertial(&out, in_at + 0, x3);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 32);
+            falak_rotating_to_inertial(in_at + 0, in_at + 0, x3);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 32);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "frame::ecef_to_geodetic") == 1) {
         var code = falak_ecef_to_geodetic(&out, in_at + 0, err);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 24);
+            falak_ecef_to_geodetic(in_at + 0, in_at + 0, 0);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 24);
+        }
         return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "frame::geodetic_to_ecef") == 1) {
-        falak_geodetic_to_ecef(&out, in_at + 0);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_geodetic_to_ecef(&out, in_at + 0);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 24);
+            falak_geodetic_to_ecef(in_at + 0, in_at + 0);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 24);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "frame::precession_angles") == 1) {
         var y0, y1, y2 = falak_precession_angles(x0);
         return 1 + _par_got_f(y0) + _par_got_f(y1) + _par_got_f(y2);
     }
     if (_par_eq(p, n, "frame::precess_j2000_to_date") == 1) {
-        falak_precess_j2000_to_date(&out, in_at + 0, x3);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_precess_j2000_to_date(&out, in_at + 0, x3);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 32);
+            falak_precess_j2000_to_date(in_at + 0, in_at + 0, x3);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 32);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "frame::precess_date_to_j2000") == 1) {
-        falak_precess_date_to_j2000(&out, in_at + 0, x3);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_precess_date_to_j2000(&out, in_at + 0, x3);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 32);
+            falak_precess_date_to_j2000(in_at + 0, in_at + 0, x3);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 32);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "frame::nutation") == 1) {
         var y0, y1 = falak_nutation(x0);
@@ -202,59 +276,140 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
         return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "ephemeris::ecliptic_to_cartesian") == 1) {
-        falak_ecliptic_to_cartesian(&out, in_at + 0);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_ecliptic_to_cartesian(&out, in_at + 0);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 24);
+            falak_ecliptic_to_cartesian(in_at + 0, in_at + 0);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 24);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "ephemeris::lunar_position") == 1) {
-        falak_lunar_position(&out, x0);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_lunar_position(&out, x0);
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "ephemeris::lunar_to_cartesian_metres") == 1) {
-        falak_lunar_to_cartesian_metres(&out, in_at + 0);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_lunar_to_cartesian_metres(&out, in_at + 0);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 24);
+            falak_lunar_to_cartesian_metres(in_at + 0, in_at + 0);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 24);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "ephemeris::rise_transit_set") == 1) {
         var code = falak_rise_transit_set(&out, x0, x1, x2, x3, x4, x5, err);
         return 1 + _par_got_code(code, &out, "ooo", err, text);
     }
     if (_par_eq(p, n, "ephemeris::eclipse_cylindrical") == 1) {
-        falak_eclipse_cylindrical(&out, in_at + 0, in_at + 24, x6);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "sf", err, text);
+        var code = falak_eclipse_cylindrical(&out, in_at + 0, in_at + 24, x6);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 56);
+            falak_eclipse_cylindrical(in_at + 0, in_at + 0, in_at + 24, x6);
+            _par_in_place(&out, in_at + 0, 2);
+            memcpy(in_at, &kept, 56);
+            falak_eclipse_cylindrical(in_at + 24, in_at + 0, in_at + 24, x6);
+            _par_in_place(&out, in_at + 24, 2);
+            memcpy(in_at, &kept, 56);
+        }
+        return 1 + _par_got_code(code, &out, "sf", err, text);
     }
     if (_par_eq(p, n, "ephemeris::eclipse_conical") == 1) {
-        falak_eclipse_conical(&out, in_at + 0, in_at + 24, x6, x7);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "sf", err, text);
+        var code = falak_eclipse_conical(&out, in_at + 0, in_at + 24, x6, x7);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 64);
+            falak_eclipse_conical(in_at + 0, in_at + 0, in_at + 24, x6, x7);
+            _par_in_place(&out, in_at + 0, 2);
+            memcpy(in_at, &kept, 64);
+            falak_eclipse_conical(in_at + 24, in_at + 0, in_at + 24, x6, x7);
+            _par_in_place(&out, in_at + 24, 2);
+            memcpy(in_at, &kept, 64);
+        }
+        return 1 + _par_got_code(code, &out, "sf", err, text);
     }
     if (_par_eq(p, n, "ephemeris::overlap_fraction") == 1) {
         return 1 + _par_got_f(_falak_overlap_fraction(x0, x1, x2));
     }
     if (_par_eq(p, n, "perturbation::j2_acceleration") == 1) {
-        falak_j2_acceleration(&out, in_at + 0, x3, x4, x5);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_j2_acceleration(&out, in_at + 0, x3, x4, x5);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 48);
+            falak_j2_acceleration(in_at + 0, in_at + 0, x3, x4, x5);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 48);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "perturbation::j2_secular_rates") == 1) {
         var code = falak_j2_secular_rates(&out, x0, x1, x2, x3, x4, x5, err);
         return 1 + _par_got_code(code, &out, "ff", err, text);
     }
     if (_par_eq(p, n, "perturbation::j3_acceleration") == 1) {
-        falak_j3_acceleration(&out, in_at + 0, x3, x4, x5);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_j3_acceleration(&out, in_at + 0, x3, x4, x5);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 48);
+            falak_j3_acceleration(in_at + 0, in_at + 0, x3, x4, x5);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 48);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "perturbation::drag_acceleration") == 1) {
-        falak_drag_acceleration(&out, in_at + 0, in_at + 24, in_at + 48);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_drag_acceleration(&out, in_at + 0, in_at + 24, in_at + 48);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 96);
+            falak_drag_acceleration(in_at + 0, in_at + 0, in_at + 24, in_at + 48);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 96);
+            falak_drag_acceleration(in_at + 24, in_at + 0, in_at + 24, in_at + 48);
+            _par_in_place(&out, in_at + 24, 3);
+            memcpy(in_at, &kept, 96);
+            falak_drag_acceleration(in_at + 48, in_at + 0, in_at + 24, in_at + 48);
+            _par_in_place(&out, in_at + 48, 3);
+            memcpy(in_at, &kept, 96);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "perturbation::atmosphere_relative_velocity") == 1) {
-        falak_atmosphere_relative_velocity(&out, in_at + 0, in_at + 24, x6);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_atmosphere_relative_velocity(&out, in_at + 0, in_at + 24, x6);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 56);
+            falak_atmosphere_relative_velocity(in_at + 0, in_at + 0, in_at + 24, x6);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 56);
+            falak_atmosphere_relative_velocity(in_at + 24, in_at + 0, in_at + 24, x6);
+            _par_in_place(&out, in_at + 24, 3);
+            memcpy(in_at, &kept, 56);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "perturbation::srp_acceleration") == 1) {
-        falak_srp_acceleration(&out, in_at + 0, in_at + 24, x6, x7);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_srp_acceleration(&out, in_at + 0, in_at + 24, x6, x7);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 64);
+            falak_srp_acceleration(in_at + 0, in_at + 0, in_at + 24, x6, x7);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 64);
+            falak_srp_acceleration(in_at + 24, in_at + 0, in_at + 24, x6, x7);
+            _par_in_place(&out, in_at + 24, 3);
+            memcpy(in_at, &kept, 64);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "perturbation::third_body_acceleration") == 1) {
-        falak_third_body_acceleration(&out, in_at + 0, in_at + 24, x6);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_third_body_acceleration(&out, in_at + 0, in_at + 24, x6);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 56);
+            falak_third_body_acceleration(in_at + 0, in_at + 0, in_at + 24, x6);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 56);
+            falak_third_body_acceleration(in_at + 24, in_at + 0, in_at + 24, x6);
+            _par_in_place(&out, in_at + 24, 3);
+            memcpy(in_at, &kept, 56);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "cr3bp::lagrange_points") == 1) {
         var code = falak_cr3bp_lagrange_points(&out, x0, err);
@@ -270,8 +425,14 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
         return 1 + _par_got_f(falak_cr3bp_zero_velocity_value(x0, x1, x2, x3));
     }
     if (_par_eq(p, n, "cr3bp::equations_of_motion") == 1) {
-        falak_cr3bp_equations_of_motion(&out, in_at + 0, x6);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffffff", err, text);
+        var code = falak_cr3bp_equations_of_motion(&out, in_at + 0, x6);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 56);
+            falak_cr3bp_equations_of_motion(in_at + 0, in_at + 0, x6);
+            _par_in_place(&out, in_at + 0, 6);
+            memcpy(in_at, &kept, 56);
+        }
+        return 1 + _par_got_code(code, &out, "ffffff", err, text);
     }
     if (_par_eq(p, n, "cr3bp::collinear_force") == 1) {
         return 1 + _par_got_f(_falak_collinear_force(x0, x1));
@@ -280,24 +441,24 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
         return 1 + _par_got_f(_falak_collinear_force_derivative(x0, x1));
     }
     if (_par_eq(p, n, "maneuver::ImpulsiveBurn::new") == 1) {
-        falak_impulsive_burn_new(&out, x0, x1, x2);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffff", err, text);
+        var code = falak_impulsive_burn_new(&out, x0, x1, x2);
+        return 1 + _par_got_code(code, &out, "ffff", err, text);
     }
     if (_par_eq(p, n, "maneuver::ImpulsiveBurn::prograde") == 1) {
-        falak_impulsive_burn_prograde(&out, x0);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffff", err, text);
+        var code = falak_impulsive_burn_prograde(&out, x0);
+        return 1 + _par_got_code(code, &out, "ffff", err, text);
     }
     if (_par_eq(p, n, "maneuver::ImpulsiveBurn::retrograde") == 1) {
-        falak_impulsive_burn_retrograde(&out, x0);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffff", err, text);
+        var code = falak_impulsive_burn_retrograde(&out, x0);
+        return 1 + _par_got_code(code, &out, "ffff", err, text);
     }
     if (_par_eq(p, n, "maneuver::ImpulsiveBurn::normal") == 1) {
-        falak_impulsive_burn_normal(&out, x0);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffff", err, text);
+        var code = falak_impulsive_burn_normal(&out, x0);
+        return 1 + _par_got_code(code, &out, "ffff", err, text);
     }
     if (_par_eq(p, n, "maneuver::ImpulsiveBurn::radial") == 1) {
-        falak_impulsive_burn_radial(&out, x0);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffff", err, text);
+        var code = falak_impulsive_burn_radial(&out, x0);
+        return 1 + _par_got_code(code, &out, "ffff", err, text);
     }
     if (_par_eq(p, n, "maneuver::propellant_mass_fraction") == 1) {
         var code = falak_propellant_mass_fraction(&out, x0, x1, err);
@@ -366,14 +527,37 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
     if (_par_eq(p, n, "transfer::lambert_min_time_of_flight") == 1) {
         var code = falak_lambert_min_time_of_flight(&out, in_at + 0, in_at + 24, x6, load64(in_at + 56),
           load64(in_at + 64), err);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 72);
+            falak_lambert_min_time_of_flight(in_at + 0, in_at + 0, in_at + 24, x6, load64(in_at + 56),
+              load64(in_at + 64), 0);
+            _par_in_place(&out, in_at + 0, 1);
+            memcpy(in_at, &kept, 72);
+            falak_lambert_min_time_of_flight(in_at + 24, in_at + 0, in_at + 24, x6, load64(in_at + 56),
+              load64(in_at + 64), 0);
+            _par_in_place(&out, in_at + 24, 1);
+            memcpy(in_at, &kept, 72);
+        }
         return 1 + _par_got_code(code, &out, "f", err, text);
     }
     if (_par_eq(p, n, "propagate::kepler") == 1) {
         var code = falak_propagate_kepler(&out, in_at + 0, x6, x7, err);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 64);
+            falak_propagate_kepler(in_at + 0, in_at + 0, x6, x7, 0);
+            _par_in_place(&out, in_at + 0, 6);
+            memcpy(in_at, &kept, 64);
+        }
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
     }
     if (_par_eq(p, n, "propagate::kepler_to_state") == 1) {
         var code = falak_propagate_kepler_to_state(&out, in_at + 0, x6, x7, err);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 64);
+            falak_propagate_kepler_to_state(in_at + 0, in_at + 0, x6, x7, 0);
+            _par_in_place(&out, in_at + 0, 6);
+            memcpy(in_at, &kept, 64);
+        }
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
     }
     if (_par_eq(p, n, "propagate::MeanElements::new") == 1) {
@@ -382,23 +566,47 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
     }
     if (_par_eq(p, n, "propagate::osculating_to_mean") == 1) {
         var code = falak_propagate_osculating_to_mean(&out, in_at + 0, x6, x7, x8, err);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 72);
+            falak_propagate_osculating_to_mean(in_at + 0, in_at + 0, x6, x7, x8, 0);
+            _par_in_place(&out, in_at + 0, 6);
+            memcpy(in_at, &kept, 72);
+        }
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
     }
     if (_par_eq(p, n, "propagate::osculating_to_mean_brouwer") == 1) {
         var code = falak_propagate_osculating_to_mean_brouwer(&out, in_at + 0, x6, x7, x8, err);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 72);
+            falak_propagate_osculating_to_mean_brouwer(in_at + 0, in_at + 0, x6, x7, x8, 0);
+            _par_in_place(&out, in_at + 0, 6);
+            memcpy(in_at, &kept, 72);
+        }
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
     }
     if (_par_eq(p, n, "propagate::mean_to_osculating") == 1) {
         var code = falak_propagate_mean_to_osculating(&out, in_at + 0, x6, x7, x8, err);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 72);
+            falak_propagate_mean_to_osculating(in_at + 0, in_at + 0, x6, x7, x8, 0);
+            _par_in_place(&out, in_at + 0, 6);
+            memcpy(in_at, &kept, 72);
+        }
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
     }
     if (_par_eq(p, n, "propagate::propagate_mean_elements") == 1) {
         var code = falak_propagate_mean_elements(&out, in_at + 0, x6, x7, x8, x9, err);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 80);
+            falak_propagate_mean_elements(in_at + 0, in_at + 0, x6, x7, x8, x9, 0);
+            _par_in_place(&out, in_at + 0, 6);
+            memcpy(in_at, &kept, 80);
+        }
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
     }
     if (_par_eq(p, n, "propagate::brouwer_lyddane_map") == 1) {
-        _falak_brouwer_map(&out, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, load64(in_at + 80));
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffffff", err, text);
+        var code = _falak_brouwer_map(&out, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, load64(in_at + 80));
+        return 1 + _par_got_code(code, &out, "ffffff", err, text);
     }
     if (_par_eq(p, n, "bridge::stellar_mass_to_mu") == 1) {
         return 1 + _par_got_f(falak_stellar_mass_to_mu(x0));
@@ -425,8 +633,14 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
         return 1 + _par_got_f(falak_temperature_to_mass_kg(x0));
     }
     if (_par_eq(p, n, "bridge::orbital_to_gravity_force_vector") == 1) {
-        falak_orbital_to_gravity_force_vector(&out, in_at + 0, x3, x4);
-        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+        var code = falak_orbital_to_gravity_force_vector(&out, in_at + 0, x3, x4);
+        if (code == FALAK_ERR_NONE) {
+            memcpy(&kept, in_at, 40);
+            falak_orbital_to_gravity_force_vector(in_at + 0, in_at + 0, x3, x4);
+            _par_in_place(&out, in_at + 0, 3);
+            memcpy(in_at, &kept, 40);
+        }
+        return 1 + _par_got_code(code, &out, "fff", err, text);
     }
     if (_par_eq(p, n, "bridge::specific_orbital_energy") == 1) {
         return 1 + _par_got_f(falak_specific_orbital_energy(x0, x1, x2));

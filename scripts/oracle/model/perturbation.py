@@ -3,7 +3,7 @@ from typing import NamedTuple
 
 import constants as K
 
-from .num import cos, div, exp, invalid, max_, powi, require_all_finite, shown, sin, sqrt
+from .num import finite, cos, div, exp, invalid, max_, powi, require_all_finite, shown, sin, sqrt
 
 J2_EARTH, J3_EARTH, R_EARTH, MU_SUN = (K.value(n) for n in ("J2_EARTH", "J3_EARTH", "R_EARTH", "MU_SUN"))
 SOLAR_PRESSURE_1AU, AU_METRES = K.value("SOLAR_PRESSURE_1AU"), K.value("AU_METRES")
@@ -33,6 +33,7 @@ def j2_acceleration(position, mu, j2, r_body):
     return (coeff * x * (1.0 - 5.0 * z2_r2), coeff * y * (1.0 - 5.0 * z2_r2), coeff * z * (3.0 - 5.0 * z2_r2))
 
 
+@finite("j2_secular_rates")
 def j2_secular_rates(semi_major_axis, eccentricity, inclination, mu, j2, r_body):
     require_all_finite((semi_major_axis, eccentricity, inclination, mu, j2, r_body), "j2_secular_rates")
     if not 0.0 <= eccentricity < 1.0:

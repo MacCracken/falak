@@ -241,6 +241,33 @@ fn radius() {
     return 0;
 }
 
+# 10ⁿ, n above 0, to a last place or so.
+fn ten(n): f64 {
+    var x: f64 = 1.0;
+    while (n > 0) {
+        x = x * 10.0;
+        n = n - 1;
+    }
+    return x;
+}
+
+# What rounding does at the ends of the solvers' ranges.
+fn ends() {
+    test_group("the ends of the solvers' ranges");
+    var x: f64 = 7.0;
+    var residue: f64 = 0.3 - 0.1 - 0.2;            # −2.8·10⁻¹⁷, and 2π less that is 2π to an f64
+    assert(residue < 0.0, "a mean anomaly just below 0");
+    assert_eq(falak_solve_kepler_elliptic(&x, residue, 0.5, 0), FALAK_ERR_NONE, "... is solved");
+    assert(x == 0.0, "... for an E below 2π, as every E is");
+    var e: f64 = 8.9 * ten(307);
+    assert_eq(falak_solve_kepler_hyperbolic(&x, 1.0, e, 0), FALAK_ERR_NONE, "e = 8.9·10³⁰⁷");
+    assert(x > 0.0 && x * e < 1.1, "... has H = M/e");
+    x = 7.0;
+    e = 9.1 * ten(307);
+    assert_eq(falak_solve_kepler_hyperbolic(&x, 1.0, e, 0), FALAK_ERR_CONVERGENCE, "where 2e is no f64 it gives up");
+    return assert(x == 7.0, "... and gives no guess for an answer");
+}
+
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
@@ -250,6 +277,7 @@ fn main(): i64 {
     small_anomalies();
     anomalies();
     radius();
+    ends();
     return assert_summary();
 }
 

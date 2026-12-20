@@ -102,9 +102,14 @@ def elements(r):
     return sma(r), ecc(r), tilt(r), turn(r), turn(r), turn(r)
 
 
-def elements_open(r):
+def elements_open(r, beside=0.0):
+    """A parabola or a hyperbola. The part `beside` of them are beside an asymptote, as near as orbit.new lets an orbit be."""
     e = r.choice((1.0, ecc_open(r), ecc_open(r)))
     nu = r.uniform(-0.98, 0.98) * math.acos(-1.0 / e)
+    if beside and r.random() < beside:
+        nu = PI
+        while 1.0 + e * math.cos(nu) <= 0.0:
+            nu = sgn(r) * (1.0 - lg(r, 1e-13, 0.02)) * math.acos(-1.0 / e)
     return (sma(r) if e == 1.0 else -sma(r)), e, tilt(r), turn(r), turn(r), nu
 
 
@@ -181,12 +186,13 @@ def lambert_args(r):
     p, q = endpoints(r)
     mu = r.choice((EARTH, SUN))
     m = 0.5 * (math.dist(p, (0, 0, 0)) + math.dist(q, (0, 0, 0)))
-    return (*p, *q, lg(r, 0.05, 30.0) * math.sqrt(m ** 3 / mu), mu, r.random() < 0.5)
+    pace = lg(r, 0.05, 30.0) if r.random() < 0.8 else lg(r, 1e-8, 0.05)      # a fast one, at up to 10⁸ times the circular speed: small bodies have such
+    return (*p, *q, pace * math.sqrt(m ** 3 / mu), mu, r.random() < 0.5)
 
 
 def lambert_start(x1, y1, z1, x2, y2, z2, tof, mu, prograde):
     g = transfer.lambert_geometry((x1, y1, z1), (x2, y2, z2), prograde)
-    return g.short_way, v110.lambert_solve_z(g, transfer.sqrt(mu) * tof)
+    return g.short_way, transfer.lambert_solve_z(g, transfer.sqrt(mu) * tof)
 
 
 def lambert_model(x1, y1, z1, x2, y2, z2, tof, mu, prograde):
@@ -272,6 +278,9 @@ def mean_args(r):
 def eclipse_args(r):
     """A satellite anywhere about the Earth, half of them beside the shadow's edge."""
     sun = vec(r, 1.47e11, 1.52e11)
+    if r.random() < 0.05:                                                # from beyond the Sun, with the Earth behind it
+        k, off = r.uniform(1.01, 3.0), vec(r, 1e5, 1e9)
+        return (*(k * s + o for s, o in zip(sun, off)), *sun, BODY, 6.957e8)
     if r.random() < 0.4:
         return (*vec(r, 6.5e6, 4e8), *sun, BODY, 6.957e8)
     m, d = math.dist(sun, (0, 0, 0)), lg(r, 6.6e6, 4e8)
@@ -375,7 +384,7 @@ def observer(r):
 
 def place(r):
     """A point for the ellipsoid: any height, and as near a pole, the equator or the axis as a nanoradian."""
-    d = r.choice((lg(r, 6.357e6, 6.9e6), lg(r, 6.4e6, 1e9), lg(r, 3e6, 6.3e6)))
+    d = r.choice((lg(r, 6.357e6, 6.9e6), lg(r, 6.4e6, 1e9), lg(r, 3e6, 6.3e6), lg(r, 1.2e5, 3e6)))
     c = r.choice((math.acos(r.uniform(-1, 1)), lg(r, 1e-11, 0.1), PI - lg(r, 1e-11, 0.1), near(r, PI / 2)))
     t = r.uniform(-PI, PI)
     return d * math.sin(c) * math.cos(t), d * math.sin(c) * math.sin(t), d * math.cos(c)
@@ -398,7 +407,7 @@ def orbit_distances(a, e):
 
 
 def any_conic(r):
-    return r.choice((elements, elements_open))(r)
+    return elements(r) if r.random() < 0.5 else elements_open(r, 0.2)
 
 
 CASES = [
@@ -527,6 +536,8 @@ CASES = [
          lambda *v: S.turn_z(*v, -1), "vvv"),
     Case("frame.rotating_to_inertial", lambda r: (*vec(r, 0.1, 1e9), turn(r)), lambda *v: frame.rotating_to_inertial(v[:3], v[3]),
          lambda *v: S.turn_z(*v, 1), "vvv"),
+    Case("frame.deep_latitude", lambda r: (lambda d, c: (d * math.sin(c), d * math.cos(c)))(lg(r, 1.2e5, 8e5), r.uniform(1e-3, PI - 1e-3)), frame.deep_latitude,
+         lambda p, z: S.ecef_to_geodetic(p, 0.0, z)[0], "a", 3),
     Case("frame.ecef_to_geodetic", place, lambda *v: frame.ecef_to_geodetic(v), S.ecef_to_geodetic, "aar", 3),
     Case("frame.geodetic_to_ecef", lambda r: (r.choice((r.uniform(-PI / 2, PI / 2), sgn(r) * (PI / 2 - lg(r, 1e-11, 0.1)))), r.uniform(-PI, PI),
                                               r.choice((r.uniform(-1e4, 1e6), lg(r, 1.0, 1e9)))),
@@ -567,7 +578,8 @@ CASES = [
     Case("transfer.bi_elliptic", lambda r: (lambda a, b: (a, b, max(a, b) * (1.0 + r.choice((lg(r, 1e-6, 1.0), lg(r, 1.0, 100.0)))), mu_(r)))(*far_radii(r)),
          lambda *v: transfer.bi_elliptic(*v)[:5], R.bi_elliptic, "rrrrr"),
     Case("transfer.plane_change", lambda r: (lg(r, 1.0, 1e5), bend(r)), lambda *v: transfer.plane_change(*v)[:1], R.plane_change, "r"),
-    Case("transfer.phasing", lambda r: (lambda n: (sma(r), mu_(r), n * r.choice((r.uniform(-3.0, 3.9), sgn(r) * lg(r, 1e-9, 1.0))), n))(
+    Case("transfer.phasing", lambda r: (lambda n: (sma(r), mu_(r), n * r.choice((r.uniform(-3.0, 3.9), sgn(r) * lg(r, 1e-9, 1.0),
+        2.0 * PI * (1.0 - 2.0 ** -1.5) * (1.0 - lg(r, 1e-14, 1e-2)))), n))(                                # to where the ellipse ends
         r.choice((1, 2, 5, 100))), transfer.phasing, R.phasing, "rr"),
     Case("transfer.combined_maneuver", lambda r: (*far_radii(r), bend(r), mu_(r)), transfer.combined_maneuver, R.combined, "rrrrrrrrr"),
     Case("transfer.combined_maneuver_optimal", lambda r: (*far_radii(r), bend(r), mu_(r)), transfer.combined_maneuver_optimal,

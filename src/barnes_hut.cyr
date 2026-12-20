@@ -16,9 +16,9 @@ enum FalakOpeningCriterion {
     # When s/d < θ. A lopsided cell, whose mass is far off but for a little close by, can pass, and the pull of what is
     # close is lost: for θ above 1/√3 that can be tens of per cent for that body.
     FALAK_OPENING_CRITERION_GEOMETRIC = 0;
-    # When d > s/θ + δ, δ being how far the cell's centre of pull is from its middle (Barnes 1994). Every point of such
-    # a cell is more than s/θ − s·√3/2 away, which rules the lopsided ones out. It opens more cells at the same θ: for
-    # 15 to 40 % more time in 1.1.0, the error is 20 to 65 % lower in the mean.
+    # When d > s/θ + δ, δ being how far the cell's centre of pull is from its middle (Barnes 1994). Without softening
+    # every point of such a cell is more than s/θ − s·√3/2 away, which rules the lopsided ones out. It opens more cells
+    # at the same θ: for 15 to 40 % more time in 1.1.0, the error is 20 to 65 % lower in the mean.
     FALAK_OPENING_CRITERION_BARNES = 1;
 }
 
