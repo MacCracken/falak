@@ -35,9 +35,17 @@ def shapes():
 
 def refusal(e):
     """The tokens of an error: its variant and its Display text."""
+    return [G.err(e.kind), G.s(text(e))]
+
+
+def text(e):
+    """An error's Display text. One raised from another holds that one's `str`, where Rust writes its Display."""
     context, value = e.message if e.kind == "NonFinite" else (e.message, 0.0)
+    if isinstance(e.__cause__, N.FalakError):
+        assert context.endswith(str(e.__cause__)), context
+        context = context.removesuffix(str(e.__cause__)) + text(e.__cause__)
     fields = {"0": context, "message": context, "context": context, "iterations": str(e.iterations), "value": G.rust_display(value)}
-    return [G.err(e.kind), G.s(display(shapes(), e.kind, fields))]
+    return display(shapes(), e.kind, fields)
 
 
 def outcome(fn, *args):

@@ -1,0 +1,318 @@
+# state.tcyr — 1.1.0's tests of elements to state vectors and back, and the round trip over many orbits. Values are
+# parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+
+const MU_EARTH = 398600441800000.0;
+
+# Asserts that `got` is within `tol` of `want`.
+fn near(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(got - want) < tol, what);
+}
+
+# Makes `el` these elements, which must be valid.
+fn orbit(el: *FalakOrbitalElements, a: f64, e: f64, i: f64, raan: f64, argp: f64, nu: f64): i64 {
+    return assert_eq(falak_orbital_elements_new(el, a, e, i, raan, argp, nu, 0), FALAK_ERR_NONE, "valid elements");
+}
+
+# Makes `s` the state of these six components.
+fn state(s: *FalakStateVector, x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64): i64 {
+    var r: FalakVec3;
+    var v: FalakVec3;
+    _falak_vec3_set(&r, x, y, z);
+    _falak_vec3_set(&v, vx, vy, vz);
+    return falak_state_vector_new(s, &r, &v);
+}
+
+# The length of a vector.
+#must_use
+fn length(v: *FalakVec3): f64 {
+    return f64_sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+}
+
+# 1 when two states are the same place, to 1e-12 of its size, and the same velocity, to 1e-9 m/s.
+#must_use
+fn same_place(a: *FalakStateVector, b: *FalakStateVector): i64 {
+    var size: f64 = 0.0;
+    var p = a;
+    var q = b;
+    var k = 0;
+    while (k < 3) {
+        var c: f64 = load64(p + 8 * k);
+        size = _falak_max(size, f64_abs(c));
+        k = k + 1;
+    }
+    k = 0;
+    while (k < 6) {
+        var x: f64 = load64(p + 8 * k);
+        var y: f64 = load64(q + 8 * k);
+        var tol: f64 = 0.000000000001 * size;
+        if (k >= 3) { tol = 0.000000001; }
+        if (!(f64_abs(x - y) < tol)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# rust src/kepler.rs: elements_state_roundtrip, elements_state_circular_equatorial, elements_state_polar
+fn worked_examples() {
+    test_group("elements to a state and back");
+    var el: FalakOrbitalElements;
+    var back: FalakOrbitalElements;
+    var s: FalakStateVector;
+    orbit(&el, 7000000.0, 0.1, 0.5, 1.0, 0.5, 0.8);
+    assert_eq(falak_elements_to_state(&s, &el, MU_EARTH, 0), FALAK_ERR_NONE, "a state");
+    assert_eq(falak_state_to_elements(&back, &s, MU_EARTH, 0), FALAK_ERR_NONE, "... and its elements");
+    var tol: f64 = 0.0000000001;
+    near(back.semi_major_axis, el.semi_major_axis, 1.0, "a");
+    near(back.eccentricity, el.eccentricity, tol, "e");
+    near(back.inclination, el.inclination, tol, "i");
+    near(back.raan, el.raan, tol, "Ω");
+    near(back.argument_of_periapsis, el.argument_of_periapsis, tol, "ω");
+    near(back.true_anomaly, el.true_anomaly, tol, "ν");
+
+    orbit(&el, 7000000.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    falak_elements_to_state(&s, &el, MU_EARTH, 0);
+    near(s.position.x, 7000000.0, 1.0, "a circle in the equator starts along x");
+    near(s.position.y, 0.0, 0.000001, "... with no y");
+    near(s.position.z, 0.0, 0.000001, "... and no z");
+    near(s.velocity.x, 0.0, 0.000001, "it moves across x");
+    near(s.velocity.y, f64_sqrt(MU_EARTH / 7000000.0), 0.01, "... along y");
+
+    orbit(&el, 7000000.0, 0.0, _FALAK_FRAC_PI_2, 0.0, 0.0, 0.0);
+    falak_elements_to_state(&s, &el, MU_EARTH, 0);
+    near(s.position.x, 7000000.0, 1.0, "a polar orbit starts there too");
+    assert(f64_abs(s.velocity.z) > 1000.0, "... and moves along z");
+    return 0;
+}
+
+# rust src/kepler.rs: state_elements_roundtrip_equatorial
+fn equatorial() {
+    test_group("orbits in the equator, both ways round");
+    var el: FalakOrbitalElements;
+    var one: FalakStateVector;
+    var two: FalakStateVector;
+    var k = 0;
+    while (k < 5) {
+        var i: f64 = 0.0;
+        if (k == 1 || k == 3) { i = _FALAK_PI; }
+        if (k < 2) { orbit(&el, 7000000.0, 0.1, i, 0.0, 1.0, 0.5); }
+        if (k == 2 || k == 3) { orbit(&el, 7000000.0, 0.0, i, 0.0, 0.0, 2.0); }
+        if (k == 4) { orbit(&el, -20000000.0, 1.5, i, 0.0, 4.0, 0.7); }
+        falak_elements_to_state(&one, &el, MU_EARTH, 0);
+        assert_eq(falak_state_to_elements(&el, &one, MU_EARTH, 0), FALAK_ERR_NONE, "elements");
+        falak_elements_to_state(&two, &el, MU_EARTH, 0);
+        assert_eq(same_place(&one, &two), 1, "... of the same place");
+        k = k + 1;
+    }
+    # Retrograde and circular, made in the plane itself.
+    var r: f64 = 7000000.0;
+    var v: f64 = f64_sqrt(MU_EARTH / r);
+    var sn, cs = _falak_sin_cos(0.5);
+    state(&one, r * cs, r * sn, 0.0, v * sn, -v * cs, 0.0);
+    assert_eq(falak_state_to_elements(&el, &one, MU_EARTH, 0), FALAK_ERR_NONE, "a circle the other way round");
+    near(el.inclination, _FALAK_PI, 0.000000000001, "... is inclined by π");
+    falak_elements_to_state(&two, &el, MU_EARTH, 0);
+    assert_eq(same_place(&one, &two), 1, "... and comes back");
+    return 0;
+}
+
+# rust src/kepler.rs: parabolic_elements_use_semi_latus_rectum, state_to_elements_near_parabolic
+fn parabolic() {
+    test_group("parabolas");
+    var p: f64 = 14000000.0;
+    var el: FalakOrbitalElements;
+    var back: FalakOrbitalElements;
+    var s: FalakStateVector;
+    orbit(&el, p, 1.0, 0.3, 0.0, 0.0, 0.0);
+    near(falak_orbital_elements_semi_latus_rectum(&el), p, 0.000001, "p is what is stored");
+    near(falak_radius_at_true_anomaly(p, 1.0, 0.0), 7000000.0, 0.000001, "the periapsis is p/2");
+    falak_elements_to_state(&s, &el, MU_EARTH, 0);
+    var r: f64 = length(&s + offsetof(FalakStateVector, position));
+    var v: f64 = length(&s + offsetof(FalakStateVector, velocity));
+    near(r, 7000000.0, 0.000001, "... in the state too");
+    near(v, f64_sqrt(2.0 * MU_EARTH / r), 0.000000001, "at the speed of escape");
+    orbit(&el, p, 1.0, 0.3, 0.2, 0.1, 0.7);
+    falak_elements_to_state(&s, &el, MU_EARTH, 0);
+    r = length(&s + offsetof(FalakStateVector, position));
+    v = length(&s + offsetof(FalakStateVector, velocity));
+    var cs: f64 = _falak_cos(0.7);
+    near(r, p / (1.0 + cs), 0.000001, "the radius farther out");
+    near(v, f64_sqrt(2.0 * MU_EARTH / r), 0.000000001, "... still at the speed of escape");
+    assert_eq(falak_state_to_elements(&back, &s, MU_EARTH, 0), FALAK_ERR_NONE, "its elements");
+    assert(back.eccentricity == 1.0, "... are a parabola's, exactly");
+    near(back.semi_major_axis, p, 14.0, "... with its p");
+    # At the speed of escape to the last bit, where the energy and e disagree on the kind of orbit.
+    state(&s, -27200434.69954179, 30393822.385673143, 0.0, -3788.3544363823057, -2278.910278183557, 0.0);
+    assert_eq(falak_state_to_elements(&el, &s, MU_EARTH, 0), FALAK_ERR_NONE, "a state at that speed");
+    var h: f64 = s.position.x * s.velocity.y - s.position.y * s.velocity.x;
+    p = h * h / MU_EARTH;
+    assert_eq(falak_orbital_elements_is_parabolic(&el), 1, "... is on a parabola");
+    near(falak_orbital_elements_periapsis(&el), p / 2.0, 0.000001 * p, "... with its periapsis");
+    near(falak_orbital_elements_semi_latus_rectum(&el), p, 0.000001 * p, "... and its p");
+    return 0;
+}
+
+# rust src/kepler.rs: state_to_elements_invalid, state_to_elements_rejects_rectilinear_and_non_finite
+# rust src/kepler.rs: elements_to_state_rejects_beyond_asymptote
+fn refusals() {
+    test_group("what is refused");
+    var el: FalakOrbitalElements;
+    var s: FalakStateVector;
+    state(&s, 7000000.0, 0.0, 0.0, 0.0, 7500.0, 0.0);
+    assert_eq(falak_state_to_elements(&el, &s, -1.0, 0), FALAK_ERR_INVALID_PARAMETER, "a negative μ");
+    assert_eq(falak_state_to_elements(&el, &s, F64_NAN, 0), FALAK_ERR_NON_FINITE, "a NaN μ");
+    state(&s, 7000000.0, 0.0, 0.0, 1000.0, 0.0, 0.0);
+    assert_eq(falak_state_to_elements(&el, &s, MU_EARTH, 0), FALAK_ERR_INVALID_PARAMETER, "motion along the radius");
+    state(&s, 7000000.0, F64_NAN, 0.0, 0.0, 7500.0, 0.0);
+    assert_eq(falak_state_to_elements(&el, &s, MU_EARTH, 0), FALAK_ERR_NON_FINITE, "a NaN in the position");
+    state(&s, 7000000.0, 0.0, 0.0, 0.0, 7500.0, F64_INFINITY);
+    assert_eq(falak_state_to_elements(&el, &s, MU_EARTH, 0), FALAK_ERR_NON_FINITE, "an infinity in the velocity");
+    orbit(&el, -20000000.0, 2.0, 0.1, 0.0, 0.0, 0.5);
+    el.true_anomaly = 2.5;
+    assert_eq(falak_elements_to_state(&s, &el, MU_EARTH, 0), FALAK_ERR_INVALID_PARAMETER, "beyond the asymptote");
+    return 0;
+}
+
+# A state whose elements are refused says so, with the reason, and gives every block back; without memory it keeps its
+# code.
+fn invalid_elements() {
+    test_group("a state of invalid elements");
+    fl_poison_enable();
+    var live = fl_live_count();
+    var el: FalakOrbitalElements;
+    var s: FalakStateVector;
+    var err: FalakError;
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var tiny: f64 = ganita_f64_pow_cr(10.0, -20.0);
+    var mu: f64 = ganita_f64_pow_cr(10.0, 300.0);
+    falak_error_init(&err, 0);
+    el.eccentricity = 7.0;
+    state(&s, tiny, 0.0, 0.0, 0.0, tiny, 0.0);
+    assert_eq(falak_state_to_elements(&el, &s, mu, &err), bad, "a p too small for an f64");
+    var want = "state vector produced invalid elements (a=0, e=1): invalid parameter: ";
+    assert_eq(memeq(err.msg.ptr, want, strlen(want)), 1, "... are named");
+    want = "semi-latus rectum (stored as semi_major_axis) must be positive for parabolic orbits, got 0";
+    var tail = err.msg.len - strlen(want);
+    assert_eq(memeq(err.msg.ptr + tail, want, strlen(want)), 1, "... with the reason after them");
+    assert(el.eccentricity == 7.0, "... and the output is as it was");
+    assert_eq(falak_state_to_elements(&el, &s, mu, 0), bad, "with no record too");
+    var n = 0;
+    var wrong = 0;
+    while (n < 8) {
+        fl_fail_after(n);
+        if (falak_state_to_elements(&el, &s, mu, &err) != bad || err.code != bad) { wrong = wrong + 1; }
+        fl_fail_after(-1);
+        n = n + 1;
+    }
+    assert_eq(wrong, 0, "... and with memory refused at any point");
+    falak_error_drop(&err);
+    assert_eq(fl_live_count(), live, "every block was given back");
+    assert_eq(fl_poison_violations(), 0, "... and none overrun");
+    return 0;
+}
+
+var dice = 0x9E3779B97F4A7C15;
+
+# The next pseudo-random f64 in [0, 1) (xorshift64*).
+fn roll(): f64 {
+    dice = dice ^ (dice >> 12);
+    dice = dice ^ (dice << 25);
+    dice = dice ^ (dice >> 27);
+    var bits = dice * 0x2545F4914F6CDD1D;
+    return f64_from(bits >> 11) / 9007199254740992.0;
+}
+
+# Elements to a state, to elements, to a state: the same place, for orbits of every kind.
+fn round_trips() {
+    test_group("there and back over many orbits");
+    var el: FalakOrbitalElements;
+    var one: FalakStateVector;
+    var two: FalakStateVector;
+    var bad = 0;
+    var worst: f64 = 0.0;
+    var k = 0;
+    while (k < 4000) {
+        var e: f64 = roll() * 0.95;
+        var a: f64 = 7000000.0 * (1.0 + 5.0 * roll());
+        var nu: f64 = (roll() - 0.5) * _FALAK_TAU;
+        if (k % 4 == 3) {
+            e = 1.05 + 3.0 * roll();
+            a = -a;
+            var edge: f64 = _falak_acos(-1.0 / e);
+            nu = (roll() - 0.5) * 1.8 * edge;
+        }
+        var i: f64 = roll() * _FALAK_PI;
+        var code = falak_orbital_elements_new(&el, a, e, i, roll() * _FALAK_TAU, roll() * _FALAK_TAU, nu, 0);
+        code = code | falak_elements_to_state(&one, &el, MU_EARTH, 0) | falak_state_to_elements(&el, &one, MU_EARTH, 0);
+        code = code | falak_elements_to_state(&two, &el, MU_EARTH, 0);
+        if (code != FALAK_ERR_NONE) { bad = bad + 1; }
+        var dx: f64 = one.position.x - two.position.x;
+        var dy: f64 = one.position.y - two.position.y;
+        var dz: f64 = one.position.z - two.position.z;
+        var r: f64 = length(&one + offsetof(FalakStateVector, position));
+        worst = _falak_max(worst, f64_sqrt(dx * dx + dy * dy + dz * dz) / r);
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "4,000 ellipses and hyperbolas convert");
+    assert(worst < 0.00000000001, "... and come back to 1e-11 of their distance");
+    return 0;
+}
+
+# The record: made of two vectors, which may be its own; equal field by field; and its JSON.
+fn record() {
+    test_group("the state's record");
+    var a: FalakStateVector;
+    var b: FalakStateVector;
+    state(&a, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0);
+    var k = 0;
+    while (k < 6) {
+        memcpy(&b, &a, sizeof(FalakStateVector));
+        assert_eq(falak_state_vector_eq(&a, &b), 1, "a copy is equal");
+        var x: f64 = -1.0;
+        store64(&b + 8 * k, load64(&x));
+        assert_eq(falak_state_vector_eq(&a, &b), 0, "... and not with one component changed");
+        k = k + 1;
+    }
+    var r = &a + offsetof(FalakStateVector, position);
+    falak_state_vector_new(&a, &a + offsetof(FalakStateVector, velocity), r);
+    assert(a.position.x == 4.0 && a.position.z == 6.0, "a state made of its own velocity");
+    assert(a.velocity.x == 1.0 && a.velocity.z == 3.0, "... and position");
+    var out: FalakBuf;
+    falak_buf_init(&out, 0);
+    assert_eq(falak_state_vector_to_json(&a, &out), FALAK_ERR_NONE, "its JSON");
+    var want = "{\"position\":[4.0,5.0,6.0],\"velocity\":[1.0,2.0,3.0]}";
+    assert(out.len == strlen(want) && memeq(out.ptr, want, out.len) == 1, "... is two arrays");
+    assert_eq(falak_state_vector_from_json(&b, out.ptr, out.len, 0), FALAK_ERR_NONE, "... which read back");
+    assert_eq(falak_state_vector_eq(&a, &b), 1, "... the same");
+    falak_buf_drop(&out);
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    worked_examples();
+    equatorial();
+    parabolic();
+    refusals();
+    invalid_elements();
+    round_trips();
+    record();
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

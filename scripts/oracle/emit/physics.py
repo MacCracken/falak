@@ -1,7 +1,7 @@
 """The golden modules of the numeric functions, one a Rust file, and the dispatcher that replays them (tests/parity_fns.cyr).
 
 A function is one line of `FNS`: its Rust name, the port's, what it takes and gives, its class (port plan §6.1) and its model. `ins`
-has a letter an argument: f an f64, i an integer; and for a record passed by pointer, E the six elements. `outs` has a letter a cell of
+has a letter an argument: f an f64, i an integer; and for a record passed by pointer, E the six elements and S a state vector. `outs` has a letter a cell of
 the result: f or i. A name in `outs` after a `!` marks a function that can fail: it gives a code and fills an out-pointer, and a
 refusal's row holds the error's variant and its Display text.
 
@@ -57,8 +57,10 @@ FNS = [
     Fn("kepler::hyperbolic_to_true_anomaly", "falak_hyperbolic_to_true_anomaly", "ff", "f", "C", kepler.hyperbolic_to_true_anomaly),
     Fn("kepler::true_to_hyperbolic_anomaly", "falak_true_to_hyperbolic_anomaly", "ff", "f", "C", kepler.true_to_hyperbolic_anomaly),
     Fn("kepler::radius_at_true_anomaly", "falak_radius_at_true_anomaly", "fff", "f", "C", kepler.radius_at_true_anomaly),
+    Fn("kepler::elements_to_state", "falak_elements_to_state", "Ef", "!ffffff", "C", kepler.elements_to_state),
+    Fn("kepler::state_to_elements", "falak_state_to_elements", "Sf", "!ffffff", "C", kepler.state_to_elements),
 ]
-RECORDS = {"E": (6, orbit.OrbitalElements)}          # a record argument: its cells, and the model's type
+RECORDS = {"E": (6, orbit.OrbitalElements), "S": (6, lambda *c: T.SV(c))}          # a record argument: its cells, and the model's type
 
 
 # ── arguments ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -102,6 +104,34 @@ EDGES = {
     "kepler::eccentric_to_true_anomaly": [*itertools.product(ANGLE, ECC)],
     "kepler::radius_at_true_anomaly": [*itertools.product([7e6, -7e6, 0.0, INF], ECC, [0.0, *about(PI), 1.0, 2.0, NAN, INF])],
 }
+MU = 3.986004418e14
+
+
+def state_edges():
+    """States on both sides of every threshold of state_to_elements, at every orientation that has a convention, and what it refuses."""
+    out = []
+    for e in (0.0, 0.9e-10, 1.1e-10, 0.1, 1.0 - 1.1e-10, 1.0 - 0.9e-10, 1.0, 1.0 + 0.9e-10, 1.0 + 1.1e-10, 1.5):
+        for i in (0.0, 0.9e-12, 1.1e-12, 0.5, PI / 2, PI - 1.1e-12, PI - 0.9e-12, PI):
+            for raan, argp, nu in ((0.0, 0.0, 0.0), (1.0, 4.0, 2.0), (4.0, 1.0, -0.7)):
+                a = 7e6 if e == 1.0 else 7e6 / (1.0 - e)
+                s = kepler.elements_to_state(orbit.OrbitalElements(a, e, i, raan, argp, nu), MU)
+                out.append((*s.position, *s.velocity, MU))
+    good = (7e6, 1e5, -2e5, 10.0, 7500.0, 300.0)
+    out += [tuple(x if j == k else v for j, v in enumerate((*good, MU))) for k in range(7) for x in (NAN, INF, -INF)]
+    out += [(*good, 0.0), (*good, -1.0), (0.0, 0.0, 0.0, 1.0, 2.0, 3.0, MU), (1e-31, 0.0, 0.0, 0.0, 1.0, 0.0, MU), (2e-30, 0.0, 0.0, 0.0, 1.0, 0.0, MU)]
+    out += [(7e6, 0.0, 0.0, 1000.0, 0.0, 0.0, MU), (7e6, 0.0, 0.0, 0.0, 0.0, 0.0, MU), (7e6, 0.0, 0.0, 1000.0, 1e-11, 0.0, MU), (7e6, 0.0, 0.0, 1000.0, 2e-11, 0.0, MU)]
+    out += [(1e200, 0.0, 0.0, 0.0, 1e200, 0.0, MU), (7e6, 0.0, 0.0, 0.0, 1e150, 0.0, MU), (7e6, 0.0, 0.0, 0.0, 1e160, 1e160, 1e-300), (1e-20, 0.0, 0.0, 0.0, 1e-20, 0.0, 1e300)]
+    # sizes at which the energy underflows: the a it gives is an infinity, or of the other kind of orbit than e says
+    out += [(x, 0.0, 0.0, 0.0, vy, 0.0, mu) for x, vy, mu in (
+        (3.87556565058738e+95, 3.439390467863417e-163, 1.525198077456249e-229), (2.8416541715551046e+94, 6.124401305713543e-163, 4.791582976142641e-231),
+        (1.1260869022147235e+100, 4.944286922251503e-162, 1.3816733386648215e-223), (1.766535501656474e+116, 2.5009898700644097e-162, 5.408399605231998e-208))]
+    # escape speed to the last bit, where the energy's sign and e's disagree (1.0.1's regression)
+    return out + [(-27200434.69954179, 30393822.385673143, 0.0, -3788.3544363823057, -2278.910278183557, 0.0, MU)]
+
+
+ASYMPTOTE = ((10.52906270510444, 1.6659149090819014), (9.301195759169275, 1.6785175946762985), (1.0265089428867356, 2.913837136730227))     # 1 + e cos ν is 0
+EDGES["kepler::elements_to_state"] = [(*v, MU) for v in elements_edges()] + [(-7e6, e, 0.5, 1.0, 0.5, nu, MU) for e, nu in ASYMPTOTE] + [(7e6, 0.1, 0.5, 1.0, 0.5, 0.8, mu) for mu in (0.0, -1.0, NAN, INF, 5e-324)]
+EDGES["kepler::state_to_elements"] = state_edges()
 EDGES["kepler::mean_motion"] = EDGES["kepler::orbital_period"]
 EDGES["kepler::mean_to_true_anomaly"] = EDGES["kepler::solve_kepler_elliptic"][::3]
 EDGES["kepler::sinh_minus_x"] = EDGES["kepler::x_minus_sin"] + [(x,) for x in (*about(710.4758600739439), 5.0)]
@@ -129,8 +159,11 @@ def call(fn, flat):
         args.append(make(*flat[k:k + width]) if make else flat[k])
         k += width
     assert k == len(flat), (fn.rust, flat)
-    got = fn.model(*args)
-    return list(got) if isinstance(got, (tuple, list)) else [got]
+    return spread(fn.model(*args))
+
+
+def spread(x):
+    return [c for y in x for c in spread(y)] if isinstance(x, (tuple, list)) else [x]
 
 
 def token(kind, x):
@@ -164,7 +197,12 @@ MODULES = [lambda name=name: module(name) for name in dict.fromkeys(f.rust.split
 # ── tests/parity_fns.cyr ────────────────────────────────────────────────────────────────────────────────────────────
 
 def parity_fns(mark):
-    most = max(len(f.ins) for f in FNS if not set(f.ins) & RECORDS.keys())
+    most = 0                                                                         # the cells that an f64 argument comes from
+    for f in FNS:
+        k = 0
+        for kind in f.ins:
+            k += RECORDS.get(kind, (1,))[0]
+            most = max(most, k) if kind == "f" else most
     cells = max(len(f.outs.lstrip("!")) for f in FNS)
     lines = [mark, "#", "# The replay's calls of the numeric functions (scripts/oracle/emit/physics.py), for tests/parity.tcyr.", "",
              "# Calls the function that the `n` bytes at `p` name on the row's inputs and records what it gives: 1, or 0 for no such",

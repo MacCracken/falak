@@ -5,12 +5,12 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**53 of 403 tests, 7 of 42 benches, 0 of 5 examples accounted for**.
+**62 of 403 tests, 9 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
 | M1 | 10 of 10 |  |  |
-| M2 | 43 of 52 | 7 of 9 |  |
+| M2 | 52 of 52 | 9 of 9 |  |
 | M3 | 0 of 82 | 0 of 9 |  |
 | M4 | 0 of 73 | 0 of 5 |  |
 | M5 | 0 of 52 | 0 of 7 |  |
@@ -171,20 +171,20 @@
 | `src/kepler.rs` | `hyperbolic_true_roundtrip` | M2 | `tests/kepler.tcyr:201` |
 | `src/kepler.rs` | `radius_periapsis` | M2 | `tests/kepler.tcyr:236` |
 | `src/kepler.rs` | `radius_apoapsis` | M2 | `tests/kepler.tcyr:236` |
-| `src/kepler.rs` | `elements_state_roundtrip` | M2 | — |
-| `src/kepler.rs` | `elements_state_circular_equatorial` | M2 | — |
-| `src/kepler.rs` | `elements_state_polar` | M2 | — |
-| `src/kepler.rs` | `state_to_elements_invalid` | M2 | — |
+| `src/kepler.rs` | `elements_state_roundtrip` | M2 | `tests/state.tcyr:68` |
+| `src/kepler.rs` | `elements_state_circular_equatorial` | M2 | `tests/state.tcyr:68` |
+| `src/kepler.rs` | `elements_state_polar` | M2 | `tests/state.tcyr:68` |
+| `src/kepler.rs` | `state_to_elements_invalid` | M2 | `tests/state.tcyr:167` |
 | `src/kepler.rs` | `kepler_elliptic_high_eccentricity_small_m` | M2 | `tests/kepler.tcyr:74` |
 | `src/kepler.rs` | `kepler_elliptic_residual_sweep` | M2 | `tests/kepler.tcyr:74` |
 | `src/kepler.rs` | `kepler_hyperbolic_large_mean_anomaly` | M2 | `tests/kepler.tcyr:123` |
 | `src/kepler.rs` | `kepler_solvers_reject_non_finite` | M2 | `tests/kepler.tcyr:123` |
-| `src/kepler.rs` | `state_elements_roundtrip_equatorial` | M2 | — |
-| `src/kepler.rs` | `parabolic_elements_use_semi_latus_rectum` | M2 | — |
-| `src/kepler.rs` | `state_to_elements_near_parabolic` | M2 | — |
-| `src/kepler.rs` | `state_to_elements_rejects_rectilinear_and_non_finite` | M2 | — |
+| `src/kepler.rs` | `state_elements_roundtrip_equatorial` | M2 | `tests/state.tcyr:100` |
+| `src/kepler.rs` | `parabolic_elements_use_semi_latus_rectum` | M2 | `tests/state.tcyr:131` |
+| `src/kepler.rs` | `state_to_elements_near_parabolic` | M2 | `tests/state.tcyr:131` |
+| `src/kepler.rs` | `state_to_elements_rejects_rectilinear_and_non_finite` | M2 | `tests/state.tcyr:167` |
 | `src/kepler.rs` | `period_motion_vis_viva_reject_bad_input` | M2 | `tests/kepler.tcyr:37` |
-| `src/kepler.rs` | `elements_to_state_rejects_beyond_asymptote` | M2 | — |
+| `src/kepler.rs` | `elements_to_state_rejects_beyond_asymptote` | M2 | `tests/state.tcyr:168` |
 | `src/logging.rs` | `init_does_not_panic` | M1 | `tests/logging.tcyr:79` |
 | `src/maneuver.rs` | `burn_prograde` | M4 | — |
 | `src/maneuver.rs` | `burn_retrograde` | M4 | — |
@@ -424,13 +424,13 @@
 | `README.md` | `doc 70` | M9 | — |
 | `README.md` | `doc 84` | M9 | — |
 | `README.md` | `doc 102` | M9 | — |
-| `benches/benchmarks.rs` | `OrbitalElements::new` | M2 | `tests/kepler.bcyr:55` |
-| `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.5)` | M2 | `tests/kepler.bcyr:55` |
-| `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.99)` | M2 | `tests/kepler.bcyr:55` |
-| `benches/benchmarks.rs` | `solve_kepler_hyperbolic(e=1.5)` | M2 | `tests/kepler.bcyr:56` |
-| `benches/benchmarks.rs` | `mean_to_true_anomaly(e=0.3)` | M2 | `tests/kepler.bcyr:56` |
-| `benches/benchmarks.rs` | `elements_to_state` | M2 | — |
-| `benches/benchmarks.rs` | `state_to_elements` | M2 | — |
+| `benches/benchmarks.rs` | `OrbitalElements::new` | M2 | `tests/kepler.bcyr:62` |
+| `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.5)` | M2 | `tests/kepler.bcyr:62` |
+| `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.99)` | M2 | `tests/kepler.bcyr:62` |
+| `benches/benchmarks.rs` | `solve_kepler_hyperbolic(e=1.5)` | M2 | `tests/kepler.bcyr:63` |
+| `benches/benchmarks.rs` | `mean_to_true_anomaly(e=0.3)` | M2 | `tests/kepler.bcyr:63` |
+| `benches/benchmarks.rs` | `elements_to_state` | M2 | `tests/kepler.bcyr:65` |
+| `benches/benchmarks.rs` | `state_to_elements` | M2 | `tests/kepler.bcyr:65` |
 | `benches/benchmarks.rs` | `hohmann(LEO→GEO)` | M5 | — |
 | `benches/benchmarks.rs` | `bi_elliptic` | M5 | — |
 | `benches/benchmarks.rs` | `plane_change` | M5 | — |
@@ -448,8 +448,8 @@
 | `benches/benchmarks.rs` | `nbody_rk4_step(2)` | M6 | — |
 | `benches/benchmarks.rs` | `stellar_mass_to_mu` | M4 | — |
 | `benches/benchmarks.rs` | `orbital_to_gravity_force` | M4 | — |
-| `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.999;M=0.03)` | M2 | `tests/kepler.bcyr:57` |
-| `benches/benchmarks.rs` | `solve_kepler_hyperbolic(e=2;M=100)` | M2 | `tests/kepler.bcyr:57` |
+| `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.999;M=0.03)` | M2 | `tests/kepler.bcyr:64` |
+| `benches/benchmarks.rs` | `solve_kepler_hyperbolic(e=2;M=100)` | M2 | `tests/kepler.bcyr:64` |
 | `benches/benchmarks.rs` | `lambert(300d;heliocentric)` | M5 | — |
 | `benches/benchmarks.rs` | `precess_j2000_to_date` | M3 | — |
 | `benches/benchmarks.rs` | `nutation` | M3 | — |

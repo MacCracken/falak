@@ -88,7 +88,7 @@ worst, in the sweep or in the setup named; "port" is the same for the new form.
 
 A26 also changes one message: a stalled solve names h, the angle, where 1.1.0 names z.
 
-**A27 and A28 were found while M2 was ported, 2026-12-19, and wait for the maintainer's acceptance.** The golden rows' branch points
+**A27 and A28 were found while M2 was ported, and accepted by the maintainer on 2026-12-19.** The golden rows' branch points
 include the smallest f64s, which P4 had not sampled; the truth gate draws them now. Both are termination tests (D13). No orbit has
 anomalies this small.
 

@@ -8,7 +8,7 @@ plan §9). Speed is measured, never gated; a claim of a speedup carries its numb
 "folded" and a twin has nothing to be compared with.
 
 **Method for the twins**: the least of five runs on one pinned core, less a floor (the same loop with no call). A run counts only if
-other processes used under 3 % of the host while it ran. M2's first seven were taken on 2026-12-19 at cyrius 6.7.22; their minima spread by 1 to 4 %
+other processes used under 3 % of the host while it ran. M2's nine were taken on 2026-12-19 at cyrius 6.7.22; their minima spread by 1 to 4 %
 from run to run. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
 
 Figures are ns per call. "—" is a twin not yet landed.
@@ -20,8 +20,8 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `solve_kepler_elliptic(e=0.99)` | 115 | 1,168 (10.2×) |
 | `solve_kepler_hyperbolic(e=1.5)` | 122 | 1,499 (12.3×) |
 | `mean_to_true_anomaly(e=0.3)` | 106 | 1,103 (10.4×) |
-| `elements_to_state` | 48.2 | — |
-| `state_to_elements` | 53.5 | — |
+| `elements_to_state` | 48.2 | 683 (14.2×) |
+| `state_to_elements` | 53.5 | 714 (13.3×) |
 | `hohmann(LEO→GEO)` | 10.9 | — |
 | `bi_elliptic` | 16.2 | — |
 | `plane_change` | 9.0 | — |

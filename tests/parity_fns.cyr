@@ -18,6 +18,7 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
     var x3: f64 = load64(in_at + 24);
     var x4: f64 = load64(in_at + 32);
     var x5: f64 = load64(in_at + 40);
+    var x6: f64 = load64(in_at + 48);
     if (_par_eq(p, n, "orbit::OrbitalElements::new") == 1) {
         var code = falak_orbital_elements_new(&out, x0, x1, x2, x3, x4, x5, err);
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
@@ -93,6 +94,14 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
     }
     if (_par_eq(p, n, "kepler::radius_at_true_anomaly") == 1) {
         return 1 + _par_got_f(falak_radius_at_true_anomaly(x0, x1, x2));
+    }
+    if (_par_eq(p, n, "kepler::elements_to_state") == 1) {
+        var code = falak_elements_to_state(&out, in_at + 0, x6, err);
+        return 1 + _par_got_code(code, &out, "ffffff", err, text);
+    }
+    if (_par_eq(p, n, "kepler::state_to_elements") == 1) {
+        var code = falak_state_to_elements(&out, in_at + 0, x6, err);
+        return 1 + _par_got_code(code, &out, "ffffff", err, text);
     }
     return 0;
 }

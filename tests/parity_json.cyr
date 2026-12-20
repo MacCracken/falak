@@ -22,7 +22,6 @@ fn _par_planet_name(k): cstring {
 #must_use
 fn _par_shape(ty, n): i64 {
     if (_par_eq(ty, n, "Geodetic") == 1) { return "1latitude\01longitude\01altitude\0"; }
-    if (_par_eq(ty, n, "StateVector") == 1) { return "3position\03velocity\0"; }
     if (_par_eq(ty, n, "ImpulsiveBurn") == 1) { return "3delta_v\01magnitude\0"; }
     if (_par_eq(ty, n, "LagrangePoints") == 1) { return "3l1\03l2\03l3\03l4\03l5\0"; }
     if (_par_eq(ty, n, "CombinedManeuver") == 1) {
@@ -127,6 +126,12 @@ fn _par_codec(ty, n, p, len, err: *FalakError, out: *FalakBuf): (i64, i64) {
         var el: FalakOrbitalElements;
         e = falak_orbital_elements_from_json(&el, p, len, err);
         if (e == FALAK_ERR_NONE) { e = falak_orbital_elements_to_json(&el, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "StateVector") == 1) {
+        var state: FalakStateVector;
+        e = falak_state_vector_from_json(&state, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_state_vector_to_json(&state, out); }
         return (1, e);
     }
     if (_par_eq(ty, n, "Planet") == 1) {

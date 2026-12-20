@@ -481,3 +481,5 @@ entry built up by milestone with a **Breaking** section.
   argument, and D10's and D12's forms hold on three targets. The constants are generated only after P3 has checked them.
 - **2026-12-19, M0 and M1 are complete** ([`state.md`](state.md)). M1 took the three parts expected. The timings of P1 and P6 were
   taken the same evening, on a quiet host.
+- **2026-12-19, M2 is complete**, in two parts. It found two conflicts that P4 had not, A27 and A28, which the maintainer accepted the
+  same day.

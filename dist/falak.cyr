@@ -2450,7 +2450,7 @@ fn falak_orbital_elements_from_json(out: *FalakOrbitalElements, p, n, err: *Fala
 
 # --- kepler.cyr ---
 
-# kepler.cyr — Kepler's laws: period and speed, Kepler's equation, the anomalies, and the radius.
+# kepler.cyr — Kepler's laws: period and speed, Kepler's equation, the anomalies, the radius, and state vectors.
 # spec: kepler.rs
 #
 # For ellipses (e < 1), parabolas (e = 1) and hyperbolas (e > 1). Angles are in radians, distances in metres, times in
@@ -2762,4 +2762,224 @@ fn _falak_conic_denominator(e: f64, true_anomaly: f64): f64 {
 fn _falak_semi_latus_rectum_from(semi_major_axis: f64, eccentricity: f64): f64 {
     if (eccentricity == 1.0) { return semi_major_axis; }
     return semi_major_axis * ((1.0 - eccentricity) * (1.0 + eccentricity));
+}
+
+# ── state vectors ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Where a body is and how it moves, in an inertial frame: for the Earth x points to the vernal equinox and z to the
+# north celestial pole; for another body z is its spin axis. The position is in metres and the velocity in m/s.
+struct FalakStateVector { position: FalakVec3; velocity: FalakVec3; }
+
+# Makes `out` the state of this position and velocity.
+fn falak_state_vector_new(out: *FalakStateVector, position: *FalakVec3, velocity: *FalakVec3): i64 {
+    var read: f64[6];
+    memcpy(&read, position, 24);
+    memcpy(&read + 24, velocity, 24);
+    memcpy(out, &read, 48);
+    return FALAK_ERR_NONE;
+}
+
+# 1 when the two are equal component by component, as Rust's `==` has it.
+#must_use
+fn falak_state_vector_eq(a: *FalakStateVector, b: *FalakStateVector): i64 {
+    return _falak_same_f64s(a, b, 6);
+}
+
+# Appends the state as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_state_vector_to_json(state: *FalakStateVector, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, state, "3position\03velocity\0");
+}
+
+# Reads the `n` bytes at `p` as the JSON of a state into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_state_vector_from_json(out: *FalakStateVector, p, n, err: *FalakError): i64 {
+    return _falak_json_read_record(out, "3position\03velocity\0", p, n, err);
+}
+
+# Puts at `out` the state on an ellipse, a parabola or a hyperbola with these elements, for μ.
+# FALAK_ERR_INVALID_PARAMETER when μ or the semi-latus rectum is not positive, or the true anomaly is on or beyond an
+# asymptote; elements made by falak_orbital_elements_new have neither fault.
+fn falak_elements_to_state(out: *FalakStateVector, elements: *FalakOrbitalElements, mu: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::kepler::elements_to_state");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var code = _falak_require_positive(mu, "gravitational parameter", err);
+    if (code == FALAK_ERR_NONE) { code = falak_require_all_finite(elements, 6, "elements_to_state", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var a: f64 = elements.semi_major_axis;
+    var e: f64 = elements.eccentricity;
+    var nu: f64 = elements.true_anomaly;
+    var p: f64 = _falak_semi_latus_rectum_from(a, e);
+    if (p <= 0.0) {
+        var not_positive = "semi-latus rectum must be positive, got {} (a={}, e={})";
+        return _falak_fail4(err, FALAK_ERR_INVALID_PARAMETER, not_positive, p, a, e, 0);
+    }
+    # 1 + e cos ν and e + cos ν, each by cos²(ν/2) (ADR 007 row A15).
+    var half_cos: f64 = _falak_cos(0.5 * nu);                                # lit: ADR 007 row A15
+    var denom: f64 = (1.0 - e) + 2.0 * e * half_cos * half_cos;              # lit: ADR 007 row A15
+    if (denom <= 0.0) {
+        var beyond = "true anomaly {} is beyond the asymptotes for e={}";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, beyond, nu, e);
+    }
+    var r: f64 = p / denom;
+    var sin_nu, cos_nu = _falak_sin_cos(nu);
+    var speed: f64 = f64_sqrt(mu / p);
+    var along: f64 = (e - 1.0) + 2.0 * half_cos * half_cos;                  # lit: ADR 007 row A15
+    return _falak_from_perifocal(out, elements, r * cos_nu, r * sin_nu, -speed * sin_nu, speed * along);
+}
+
+# Puts at `out` the state whose position is (x, y) and velocity (vx, vy) in the plane of the orbit of `elements`, x
+# towards its periapsis: turned by the argument of periapsis, the inclination and the node.
+fn _falak_from_perifocal(out: *FalakStateVector, elements: *FalakOrbitalElements, x: f64, y: f64, vx: f64,
+  vy: f64): i64 {
+    var sin_o, cos_o = _falak_sin_cos(elements.raan);
+    var sin_w, cos_w = _falak_sin_cos(elements.argument_of_periapsis);
+    var sin_i, cos_i = _falak_sin_cos(elements.inclination);
+    var r11: f64 = cos_o * cos_w - sin_o * sin_w * cos_i;
+    var r12: f64 = -(cos_o * sin_w + sin_o * cos_w * cos_i);
+    var r21: f64 = sin_o * cos_w + cos_o * sin_w * cos_i;
+    var r22: f64 = -(sin_o * sin_w - cos_o * cos_w * cos_i);
+    var r31: f64 = sin_w * sin_i;
+    var r32: f64 = cos_w * sin_i;
+    out.position.x = r11 * x + r12 * y;
+    out.position.y = r21 * x + r22 * y;
+    out.position.z = r31 * x + r32 * y;
+    out.velocity.x = r11 * vx + r12 * vy;
+    out.velocity.y = r21 * vx + r22 * vy;
+    out.velocity.z = r31 * vx + r32 * vy;
+    return FALAK_ERR_NONE;
+}
+
+# The angle in [0, 2π) whose sine and cosine are these, of any common size. It is as good near 0 and π as elsewhere,
+# where the arccosine that 1.1.0 takes is not (ADR 007 row A13).
+#must_use
+fn _falak_turn(sine: f64, cosine: f64): f64 {
+    var lon: f64 = _falak_rem_euclid(_falak_atan2(sine, cosine), _FALAK_TAU);
+    if (lon >= _FALAK_TAU) { return 0.0; }
+    return lon;
+}
+
+# Puts at `out` the elements of the orbit that a state is on, for μ. FALAK_ERR_INVALID_PARAMETER when μ is not positive,
+# the position is 0, or the motion is along the radius, which has no elements. Where one is undefined it follows
+# Vallado's RV2COE:
+# - an equatorial orbit (i = 0 or π) has Ω = 0, and ω is the longitude of the periapsis in the direction of motion;
+# - a circular inclined one has ω = 0, and ν is the argument of latitude;
+# - a circular equatorial one has Ω = ω = 0, and ν is the true longitude;
+# - one with |e − 1| < 1e-10 is a parabola: e is 1 and the semi-major axis's field holds p = h²/μ.
+fn falak_state_to_elements(out: *FalakOrbitalElements, state: *FalakStateVector, mu: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::kepler::state_to_elements");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var at = state;          # untyped, so that a sum with it is in bytes
+    var code = _falak_require_positive(mu, "gravitational parameter", err);
+    if (code == FALAK_ERR_NONE) {
+        code = falak_require_finite_vec3(at + offsetof(FalakStateVector, position), "state_to_elements: position", err);
+    }
+    if (code == FALAK_ERR_NONE) {
+        code = falak_require_finite_vec3(at + offsetof(FalakStateVector, velocity), "state_to_elements: velocity", err);
+    }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var x: f64 = state.position.x;
+    var y: f64 = state.position.y;
+    var z: f64 = state.position.z;
+    var vx: f64 = state.velocity.x;
+    var vy: f64 = state.velocity.y;
+    var vz: f64 = state.velocity.z;
+    var r_mag: f64 = f64_sqrt(x * x + y * y + z * z);
+    if (r_mag < 0.000000000000000000000000000001) {
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "position vector has zero magnitude", 0, 0);
+    }
+    var v_mag: f64 = f64_sqrt(vx * vx + vy * vy + vz * vz);
+
+    # The angular momentum h = r × v.
+    var hx: f64 = y * vz - z * vy;
+    var hy: f64 = z * vx - x * vz;
+    var hz: f64 = x * vy - y * vx;
+    var h_mag: f64 = f64_sqrt(hx * hx + hy * hy + hz * hz);
+    if (h_mag <= 0.00000000000001 * r_mag * v_mag) {
+        var radial = "angular momentum is zero (rectilinear motion): orbital elements are undefined";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, radial, 0, 0);
+    }
+
+    # The node n = ẑ × h, whose size is |h| sin i.
+    var nx: f64 = -hy;
+    var ny: f64 = hx;
+    var n_mag: f64 = f64_sqrt(nx * nx + ny * ny);
+    var equatorial = n_mag <= 0.000000000001 * h_mag;
+    var retrograde = hz < 0.0;
+
+    # The eccentricity vector e = (v × h)/μ − r̂.
+    var ex: f64 = (vy * hz - vz * hy) / mu - x / r_mag;
+    var ey: f64 = (vz * hx - vx * hz) / mu - y / r_mag;
+    var ez: f64 = (vx * hy - vy * hx) / mu - z / r_mag;
+    var ecc: f64 = f64_sqrt(ex * ex + ey * ey + ez * ez);
+    var circular = ecc <= 0.0000000001;
+
+    var p: f64 = h_mag * h_mag / mu;
+    var eccentricity: f64 = 1.0;
+    var semi_major_axis: f64 = p;
+    if (!(f64_abs(ecc - 1.0) < _FALAK_PARABOLIC_TOLERANCE)) {
+        # a = −μ/(2ε), ε = v²/2 − μ/r. Beside e = 1 the last bits of ε and of e can disagree on the kind of orbit, and
+        # then a = p/(1 − e²) keeps to e's.
+        var energy: f64 = 0.5 * v_mag * v_mag - mu / r_mag;
+        eccentricity = ecc;
+        semi_major_axis = -mu / (2.0 * energy);
+        if (_falak_is_finite(semi_major_axis) == 0 || (ecc < 1.0) != (semi_major_axis > 0.0)) {
+            semi_major_axis = p / (1.0 - ecc * ecc);
+        }
+    }
+    var inclination: f64 = _falak_atan2(n_mag, hz);
+
+    var raan: f64 = 0.0;
+    if (equatorial == 0) { raan = _falak_turn(ny, nx); }
+
+    var argument_of_periapsis: f64 = 0.0;
+    if (circular == 0) {
+        if (equatorial) {
+            var sine: f64 = ey;
+            if (retrograde) { sine = -ey; }
+            argument_of_periapsis = _falak_turn(sine, ex);
+        } else {
+            # ĥ × n = |h| ẑ − …, so its part along e is |h| e_z.
+            argument_of_periapsis = _falak_turn(h_mag * ez, nx * ex + ny * ey);
+        }
+    }
+
+    var true_anomaly: f64 = 0.0;
+    if (circular == 0) {
+        # ĥ · (e × r) = |h| (r · v)/μ
+        var e_dot_r: f64 = ex * x + ey * y + ez * z;
+        var r_dot_v: f64 = x * vx + y * vy + z * vz;
+        true_anomaly = _falak_turn(h_mag * r_dot_v / mu, e_dot_r);
+    } elif (equatorial == 0) {
+        true_anomaly = _falak_turn(h_mag * z, nx * x + ny * y);
+    } else {
+        var across: f64 = y;
+        if (retrograde) { across = -y; }
+        true_anomaly = _falak_turn(across, x);
+    }
+
+    code = falak_orbital_elements_new(out, semi_major_axis, eccentricity, inclination, raan, argument_of_periapsis,
+      true_anomaly, err);
+    if (code == FALAK_ERR_NONE) { return code; }
+    return _falak_invalid_state(err, semi_major_axis, eccentricity);
+}
+
+# Makes `err`, which holds why a state's elements are not valid, the FALAK_ERR_INVALID_PARAMETER of the state, with that
+# error's text at the end of its message. `err` may be 0. Returns that code.
+fn _falak_invalid_state(err: *FalakError, semi_major_axis: f64, eccentricity: f64): i64 {
+    var why: FalakBuf;
+    falak_buf_init(&why, 0);
+    var e = FALAK_ERR_NONE;
+    if (err != 0) { e = falak_error_display(err, &why) | _falak_buf_append(&why, "\0", 1, 1); }
+    if (err == 0 || e != FALAK_ERR_NONE) {
+        falak_buf_drop(&why);
+        return falak_error_set(err, FALAK_ERR_INVALID_PARAMETER, 0, 0);
+    }
+    var text = "state vector produced invalid elements (a={}, e={}): {s}";
+    _falak_fail4(err, FALAK_ERR_INVALID_PARAMETER, text, semi_major_axis, eccentricity, why.ptr, 0);
+    falak_buf_drop(&why);
+    return FALAK_ERR_INVALID_PARAMETER;
 }
