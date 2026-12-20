@@ -3,7 +3,7 @@
 # The corpus is generated, never committed: run `python3 -I -B scripts/oracle/gen.py --write .` first. Its values are
 # the accurate ones (ADR 008). The reader and the comparison are tests/parity_core.cyr; tests/parity_const.cyr,
 # generated, reads the constants back; tests/parity_json.cyr has the JSON; this file holds the other dispatchers, and
-# replays every module that modules.txt lists.
+# replays every module that modules.txt lists but `logging`, which tests/logging.tcyr does.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -210,11 +210,11 @@ fn main(): i64 {
     var at = 0;
     while (list > 0 && at < size) {
         var end = _par_field(list + at, list + size, 10) - list;
-        _par_replay(list + at, end - at);
+        if (_par_eq(list + at, end - at, "logging") == 0) { _par_replay(list + at, end - at); }
         modules = modules + 1;
         at = end + 1;
     }
-    assert(modules >= 5, "modules.txt lists the golden modules");
+    assert(modules >= 6, "modules.txt lists the golden modules");
     assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
     _par_summary();
     assert_eq(_par_failed, 0, "every golden row is bit-identical");

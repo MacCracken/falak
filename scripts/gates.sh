@@ -169,7 +169,17 @@ if grep -q 'undefined' "$OUT/steps/distlib-check.out"; then # it only warns, and
     fail "distlib-check (the bundle uses a name nothing defines)" "$OUT/steps/distlib-check.out"
 fi
 # The bundle as a consumer takes it: included alone, built without a warning, and run on each target, with events and without.
-printf 'include "dist/falak.cyr"\n\nalloc_init();\nprintln("falak bundle ready");\nsys_exit_group(0);\n' > "$OUT/consumer.cyr"
+cat > "$OUT/consumer.cyr" << 'EOF'
+include "dist/falak.cyr"
+
+alloc_init();
+#ifdef FALAK_LOGGING
+print_num(falak_log_init());
+println(" is the level");
+#endif
+println("falak bundle ready");
+sys_exit_group(0);
+EOF
 for t in elf aarch64 pe; do
     case $t in
         elf) flag=() how=() ;;
@@ -180,7 +190,10 @@ for t in elf aarch64 pe; do
         [ $d = plain ] && define=() || define=(-D FALAK_LOGGING)
         run "consumer-$t-$d-build" 'OK \(' cyrius build "${flag[@]}" "${define[@]}" build/gates/consumer.cyr "build/gates/consumer-$t-$d"
         clean "consumer-$t-$d-build"
-        run "consumer-$t-$d" '^falak bundle ready' "${how[@]}" "build/gates/consumer-$t-$d"
+        run "consumer-$t-$d" '^falak bundle ready' env FALAK_LOG=warn,falak=debug "${how[@]}" "build/gates/consumer-$t-$d"
+        if [ $d = logging ] && ! grep -q '^4 is the level' "$OUT/steps/consumer-$t-$d.out"; then
+            fail "consumer-$t-$d (FALAK_LOG did not reach falak)" "$OUT/steps/consumer-$t-$d.out"
+        fi
     done
 done
 

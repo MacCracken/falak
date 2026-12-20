@@ -20,6 +20,7 @@ The port to Cyrius, which ships as 2.0.0 ([port plan](docs/development/falak-por
   - **error** — the `FALAK_ERR_*` codes, `FalakError` with 1.1.0's text byte for byte, and `falak_require_finite`, `falak_require_all_finite`, `falak_require_finite_vec3` and `falak_ensure_finite`.
   - **owned** — `FalakBuf`, an owned growable array. A refused allocation is a code, where Rust aborts.
   - **json** — the parts of the 32 codecs, byte-compatible with 1.x in both directions ([ADR 010](docs/adr/010-json-byte-compatible-with-1x.md)).
+- **M1 part 3, logging** under `-D FALAK_LOGGING`: `falak_log_init` and `falak_log_init_with_level`, which read `FALAK_LOG`, and the spans and the event that the modules will trace. One level holds for the whole library ([ADR 007](docs/adr/007-port-api-divergences.md), rows 21 to 23).
 - **crmath_ext** — correctly rounded `sinh`, `cosh`, `asinh` and `atanh`, which ganita does not have yet ([ADR 009](docs/adr/009-correct-rounding-and-rust-float-semantics.md)).
 - **numtext** — Rust's text of an f64 in 1.1.0's messages: `{}`, `{:.N}` and `{:.Ne}`.
 - ADRs 006–011: the port and its decisions, the divergence register, the two accuracy gates, correct rounding, JSON compatibility, and the perturbation callback's shape.

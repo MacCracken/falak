@@ -17,8 +17,8 @@ The spec is read from its recorded facts, so this runs without rust-old/. D5's n
 - `Default`                               -> `fn falak_<t>_default(`
 - a type that owns a Vec or a String      -> `fn falak_<t>_init(`, `_drop(` and `_clone(` (D11)
 - `pub const X`                           -> `FALAK_X`
-- an `#[instrument]` span                 -> its level, target and name, given to sakshi (D14): `SK_TRACE, "falak::kepler", "f"`
-- a tracing event                         -> the same level, target and message
+- an `#[instrument]` span                 -> `_falak_span(SK_TRACE, "falak::kepler::f");` (D14), and on the next line the `defer` that closes it
+- a tracing event                         -> the same level, target and message: `SK_DEBUG, "falak::propagate", "…"`
 
 RENAMED gives the names these rules do not, and NOT_CARRIED the items an ADR 007 row drops; an entry that matches nothing is
 an error. Milestones and landed modules are scripts/oracle/milestones.py's. (tara 2.1.0's script, for falak's surface.)
@@ -87,7 +87,7 @@ def items():
         out += [(f"type {f}::{a[0]}", f, "no rule") for a in R.aliases(f) if a[1] == "pub"]
         out += [(f"const {f}::{c[1]}", f, f"FALAK_{c[1]} ") for c in R.consts(f) if c[0] == "" and c[2] == "pub"]
         target = "falak::" + f.removesuffix(".rs").replace("/", "::")
-        out += [(f"span {f}::{fn}", f, f'SK_{level.upper()}, "{target}", "{fn.rpartition("::")[2]}"') for fn, level, _ in R.spans(f)]
+        out += [(f"span {f}::{fn}", f, f'_falak_span(SK_{level.upper()}, "{target}::{fn.rpartition("::")[2]}");') for fn, level, _ in R.spans(f)]
         out += [(f"event {f}::{fn}: {msg}", f, f'SK_{level.upper()}, "{target}", "{msg}"') for fn, level, msg, _ in R.events(f)]
     return [(what, f, None if what in NOT_CARRIED else RENAMED.get(what, want)) for what, f, want in out]
 
@@ -96,7 +96,8 @@ def check(src, landed, complete=False):
     """(problems, {milestone: [carried, all]}) against the Cyrius text `src`, for the landed modules."""
     problems, tally, taken = [], {}, {}
     every = items()
-    flat = re.sub(r"\s+", " ", src)
+    code = re.sub(r"(?m)^\s*#.*$", "", src)                  # an example in a comment is no span
+    flat = re.sub(r"\s+", " ", code)
 
     def has(what, want):
         if not what.startswith(("event ", "span ")):
@@ -117,6 +118,10 @@ def check(src, landed, complete=False):
             problems.append(f"MISSING: {what}: no `{want.strip()}` in src/")
         elif complete:
             problems.append(f"NOT LANDED ({ms}): {what}")
+    # sakshi holds 16 open spans, so one that is never closed takes a place for good
+    for m in re.finditer(r'_falak_span\((SK_\w+), "([^"]*)"\);(.*\n\s*)(.*)', code):
+        if m[4].strip() != f"defer {{ sakshi_span_exit_at({m[1]}); }}":
+            problems.append(f"NOT CLOSED: the span {m[2]} has no `defer {{ sakshi_span_exit_at({m[1]}); }}` on the next line")
     whats = {w for w, *_ in every}
     problems += [f"STALE: {k} names no item of the spec" for k in (*RENAMED, *NOT_CARRIED) if k not in whats]
     names = [w for what, _, w in every if w and not what.startswith(("event ", "span "))]
@@ -126,24 +131,33 @@ def check(src, landed, complete=False):
 
 def self_test():
     """The gate on made-up libraries: all of it, one name short, and nothing landed."""
-    full = "\n".join(f"{w} x" if w and not w.endswith("(") else f"{w})" for _, _, w in items() if w)
+    close = {f"_falak_span({lv}": f"\n    defer {{ sakshi_span_exit_at({lv}); }}" for lv in ("SK_TRACE", "SK_DEBUG")}
+    full = "\n".join(w + close[w.split(",")[0]] if w.startswith("_falak_span(") else f"{w} x" if not w.endswith("(") else f"{w})"
+                     for _, _, w in items() if w)
     assert check(full, lambda f: True, complete=True)[0] == [], check(full, lambda f: True)[0][:5]
     cases = 1
     for drop in ("fn falak_propagate_kepler(", "FALAK_PLANET_MARS ", "fn falak_system_from_json(", "fn falak_ground_track_drop(",
                  "FALAK_MU_SUN ", "FALAK_ERR_MATH ", "fn falak_log_init(", "fn falak_orbital_elements_apoapsis(",
-                 "struct FalakSynodicState ", "fn falak_maneuver_plan_default(", 'SK_TRACE, "falak::kepler", "solve_kepler_elliptic"',
+                 "struct FalakSynodicState ", "fn falak_maneuver_plan_default(", '_falak_span(SK_TRACE, "falak::kepler::solve_kepler_elliptic");',
                  'SK_DEBUG, "falak::propagate", "encke_rectified finished"'):
         assert drop in full, drop
         line = next(ln for ln in full.split("\n") if ln.startswith(drop))
         got = check(full.replace(line + "\n", "", 1), lambda f: True)[0]
         assert len(got) == 1 and got[0].startswith("MISSING"), (drop, got)
         cases += 1
+    one = '_falak_span(SK_TRACE, "falak::orbit::new");\n    '
+    for wrong in (one + "return 0;", one + "defer { sakshi_span_exit_at(SK_DEBUG); }", one + "# defer { sakshi_span_exit_at(SK_TRACE); }"):
+        got = check(wrong + "\n", lambda f: False)[0]
+        assert len(got) == 1 and got[0].startswith("NOT CLOSED"), (wrong, got)
+        cases += 1
+    quoted = "# " + one.strip()                             # a span in a comment is none: the count stays at the aliases' rows
+    assert check(quoted, lambda f: False)[1]["M2"][0] == check("", lambda f: False)[1]["M2"][0]
     assert check("", lambda f: False)[0] == []
     assert len(check("", lambda f: f == "cr3bp.rs")[0]) == sum(f == "cr3bp.rs" and w is not None for _, f, w in items())
     spans = sum(w.startswith("span ") for w, *_ in items())
     assert spans == 41 and sum(w.startswith("derive PartialEq") for w, *_ in items()) == 32, spans
     assert sum(w.startswith(("fn ",)) or re.match(r"\w+::[a-z]", w) is not None for w, *_ in items()) == 154
-    print(f"surface_parity --self-test: ok ({cases + 4} cases)")
+    print(f"surface_parity --self-test: ok ({cases + 5} cases)")
     return 0
 
 

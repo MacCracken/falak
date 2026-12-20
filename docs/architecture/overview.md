@@ -15,7 +15,9 @@ One bundle, `dist/falak.cyr`. The order is the dependency order in `cyrius.cyml`
 | `vec3` | M1 | the vector and synodic-state records |
 | `numtext` | M1 | Rust's `{}`, `{:.N}` and `{:.Ne}` text of an f64 |
 | `owned` | M1 | `FalakBuf`, an owned growable array, and `FalakRegion`, scratch memory given back at once |
-| `error`, `json`, `logging` | M1 | `FALAK_ERR_*` and `FalakError`; the JSON parts ([ADR 010](../adr/010-json-byte-compatible-with-1x.md)); spans under `-D FALAK_LOGGING` |
+| `error` | M1 | `FALAK_ERR_*` and `FalakError`, with 1.1.0's text |
+| `logging` | M1 | `FALAK_LOG`, the spans and the event, under `-D FALAK_LOGGING` |
+| `json` | M1 | the parts of every type's JSON codec ([ADR 010](../adr/010-json-byte-compatible-with-1x.md)) |
 | `orbit`, `kepler` | M2 | elements, Kepler's equation, anomalies, state vectors |
 | `nutation_data`, `frame`, `ephemeris` | M3 | the generated 106-term series; frames, precession and nutation; time, planets, Moon, eclipses, rise and set |
 | `perturbation`, `cr3bp`, `maneuver`, `bridge` | M4 | one per Rust module |

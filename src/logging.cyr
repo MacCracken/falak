@@ -1,0 +1,150 @@
+# logging.cyr — falak's log level, and the spans and the event that 1.1.0 traces (D14, ADR 007 rows 14 and 21), on
+# lib/sakshi.cyr. The whole file is compiled only with `-D FALAK_LOGGING`, 1.1.0's `logging` feature.
+#
+# Levels are Rust's numbers, which are sakshi's: 0 off, 1 error, 2 warn, 3 info, 4 debug, 5 trace. The level is
+# sakshi's, so it is the whole process's, as Rust's subscriber is; a program that sets sakshi up itself needs nothing
+# from here. A consumer that defines FALAK_LOGGING adds `sakshi` to its own stdlib leaves.
+
+#ifdef FALAK_LOGGING
+# The level already set by falak_log_init or falak_log_init_with_level, or -1.
+var _falak_log_level = -1;
+
+# falak_log_init_with_level with `info`.
+fn falak_log_init(): i64 {
+    return falak_log_init_with_level("info");
+}
+
+# Sets the log level from the environment variable FALAK_LOG, or from `default_level` when it is unset or not
+# understood. The first call of this or falak_log_init decides; a later one changes nothing. Returns the level in force.
+#
+# FALAK_LOG is a comma-separated list. An item is a level, `trace` `debug` `info` `warn` `error` `off` in any case or 5
+# to 0, or `falak=<level>`, where `falak` alone means trace. The last `falak` item wins, then the last level; a list
+# with no item is off. Anything else, such as one module's level or another library's, is refused with a warning.
+#
+# `default_level` is such a list too. In it an item that is not understood is passed over, and with none left the level
+# is error, 1.1.0's own for a list with nothing valid in it.
+#
+# Call it before starting threads: it sets a level the whole process shares.
+fn falak_log_init_with_level(default_level: cstring): i64 {
+    if (_falak_log_level >= 0) { return _falak_log_level; }
+    var text = getenv("FALAK_LOG");
+    var level = -1;
+    if (text != 0) { level = _falak_log_list(text, strlen(text), 0); }
+    var refused = text != 0 && level < 0;
+    if (level < 0) { level = _falak_log_list(default_level, strlen(default_level), 1); }
+    _falak_log_level = level;
+    sakshi_set_level(level);
+    if (refused) {
+        var said = "falak::logging: FALAK_LOG not understood, using the default";
+        sakshi_warn(said, strlen(said));
+    }
+    return level;
+}
+
+# The level that the `n` bytes at `p` ask for. An item that is not understood makes it -1, or with `lenient` is passed
+# over, and then a list with nothing in it is SK_ERROR and not off.
+#must_use
+fn _falak_log_list(p, n, lenient): i64 {
+    var all = 0;                 # the last level on its own: off until one comes
+    if (lenient == 1) { all = SK_ERROR; }
+    var own = -1;                # the last `falak` item's
+    var at = 0;
+    while (at < n) {
+        var end = at;
+        while (end < n && load8(p + end) != 44) { end = end + 1; }
+        var q = p + at;
+        var len = end - at;
+        var level = 0;
+        if (len >= 5 && memeq(q, "falak", 5) == 1 && (len == 5 || load8(q + 5) == 61)) {
+            level = SK_TRACE;
+            if (len > 6) { level = _falak_log_word(q + 6, len - 6, 1); }
+            if (level >= 0) { own = level; }
+        } elif (len > 0) {
+            level = _falak_log_word(q, len, 0);
+            if (level >= 0) { all = level; }
+        }
+        if (level < 0 && lenient == 0) { return -1; }
+        at = end + 1;
+    }
+    if (own >= 0) { return own; }
+    return all;
+}
+
+# The level the `n` bytes at `p`, at least one, name: a number, with `plus` after an optional `+` as Rust parses one, or
+# a word in any ASCII case. -1 for anything else.
+#must_use
+fn _falak_log_word(p, n, plus): i64 {
+    var k = 0;
+    if (plus == 1 && n > 1 && load8(p) == 43) { k = 1; }
+    var v = 0;
+    while (k < n && load8(p + k) >= 48 && load8(p + k) <= 57) {
+        if (v <= SK_TRACE) { v = v * 10 + load8(p + k) - 48; }
+        k = k + 1;
+    }
+    if (k == n) {
+        if (v > SK_TRACE) { return -1; }
+        return v;
+    }
+    v = 0;
+    while (v <= SK_TRACE) {
+        if (_falak_log_same(p, n, _falak_log_name(v)) == 1) { return v; }
+        v = v + 1;
+    }
+    return -1;
+}
+
+# 1 when the `n` bytes at `p` are the lowercase word `w` in any ASCII case.
+#must_use
+fn _falak_log_same(p, n, w: cstring): i64 {
+    if (strlen(w) != n) { return 0; }
+    var k = 0;
+    while (k < n) {
+        var c = load8(p + k);
+        if (c >= 65 && c <= 90) { c = c + 32; }
+        if (c != load8(w + k)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The word for a level, 0 to 5.
+#must_use
+#pure
+fn _falak_log_name(level): cstring {
+    match level {
+        SK_ERROR => { return "error"; }
+        SK_WARN => { return "warn"; }
+        SK_INFO => { return "info"; }
+        SK_DEBUG => { return "debug"; }
+        SK_TRACE => { return "trace"; }
+        _ => { return "off"; }
+    }
+    return "off";
+}
+
+# Opens the span of a function that 1.1.0 marks `#[instrument]`, at its level, under its module's and its own name. The
+# function closes it on every way out with a `defer` on the next line, at the same level:
+#
+#     #ifdef FALAK_LOGGING
+#     _falak_span(SK_TRACE, "falak::orbit::new");
+#     defer { sakshi_span_exit_at(SK_TRACE); }
+#     #endif
+#
+# sakshi keeps the name's address until then, so it is a literal. A level that is filtered out costs two compares.
+fn _falak_span(level, name: cstring): i64 {
+    var n = 0;
+    if (level <= sakshi_get_level()) { n = strlen(name); }
+    return sakshi_span_enter_at(level, name, n);
+}
+
+# 1.1.0's one event: "<target>: <message> <key>=<count>" at `level`, when the level lets it through. Text that memory
+# refuses is left out.
+fn _falak_event(level, target: cstring, message: cstring, key: cstring, count): i64 {
+    if (level > sakshi_get_level()) { return 0; }
+    var ev: FalakBuf;
+    falak_buf_init(&ev, 0);
+    if (_falak_buf_format(&ev, "{s}: {s} {s}={i}", target, message, key, count) != FALAK_ERR_NONE) { ev.len = 0; }
+    if (level == SK_DEBUG) { sakshi_debug(ev.ptr, ev.len); } else { sakshi_trace(ev.ptr, ev.len); }
+    return falak_buf_drop(&ev);
+}
+#endif

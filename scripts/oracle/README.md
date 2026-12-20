@@ -67,5 +67,7 @@ bash scripts/gates.sh                                  # all of the above that g
 | `text` | 2,946 | A | `{}`, `{:.4}` and `{:.3e}` of an f64. P7 prints more values on every target |
 | `error` | 648 | A | `FalakError`'s text by the spec's own attributes, the four checks of `error.rs`, and a message's placeholders |
 | `json` | 3,377 | A | what serde_json writes, and what it reads and refuses, for every kind of field and nine whole types |
+| `logging` | 548 | A | the level that each `FALAK_LOG` value and each default gives |
 
-`tests/parity.tcyr` replays every module that `tests/golden/modules.txt` lists, on the three targets.
+`tests/parity.tcyr` replays every module that `tests/golden/modules.txt` lists, on the three targets, but `logging`, which
+`tests/logging.tcyr` replays with the logging compiled in.

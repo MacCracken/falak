@@ -37,6 +37,9 @@ nor a row fails the surface gate. `docs/guides/migration-2.0.md` (M9) is written
 | 18 | building an error's message aborts the process when memory runs out | the code stands and the message is empty | `tests/foundation.tcyr` |
 | 19 | in a JSON member the type does not have, serde_json passes over a lone surrogate escape and nesting of any depth | such a document is refused when a string in it holds a lone surrogate escape, or past 128 open containers (bayan's limits) | golden rows, class A |
 | 20 | a `usize` read from JSON (`TransferTrajectory.burns`' indices) goes up to 2⁶⁴ − 1 | up to 2⁶³ − 1; a larger one is refused as out of range (row 10). No array is that long | golden rows, class A |
+| 21 | `FALAK_LOG` and `init_with_level`'s default are tracing-subscriber filters: levels by module, library, span and field | one level for the whole process, as sakshi has. An item is a level or `falak=<level>`. A `FALAK_LOG` that names anything else is refused with a warning, and the default holds; in a default such an item is passed over, and with none left the level is `error`. On Windows an empty variable reads as unset, where 1.1.0 is off | golden rows, class A |
+| 22 | `logging::init` and `init_with_level` return nothing | `falak_log_init` and `falak_log_init_with_level` return the level in force, 0 (off) to 5 (trace). As in 1.1.0, the first call decides | `tests/logging.tcyr` |
+| 23 | a span carries its function's arguments as fields, and tracing prints it only around an event | a span carries its name, `falak::kepler::orbital_period`, and sakshi writes a line where it opens and one with its time where it closes | each span's level and name, and that it closes, by `surface_parity.py` |
 
 ### Accuracy
 

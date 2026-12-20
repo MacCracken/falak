@@ -1,0 +1,242 @@
+# logging.tcyr — FALAK_LOG, the spans and the event (D14, ADR 007 rows 14 and 21). It compiles them in whatever the
+# command line says.
+#
+# The golden rows are the level that each FALAK_LOG value and each default gives, from the model of tracing-subscriber's
+# filter (scripts/oracle/emit/logfilter.py); tests/parity_core.cyr replays them.
+
+#ifndef FALAK_LOGGING
+#define FALAK_LOGGING
+#endif
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "tests/parity_core.cyr"
+
+# What sakshi passed on since the last forget(): how many, the last one's level and text, and the text of all, each
+# after its level and a colon.
+var seen = 0;
+var seen_level = 0;
+var seen_text: i64[64];
+var trail: i64[256];
+var trail_len = 0;
+
+# sakshi's hook: keeps the event.
+fn on_event(ts, level, category, msg, n, sixth): i64 {
+    seen = seen + 1;
+    seen_level = level;
+    if (n > 500) { n = 500; }
+    memcpy(&seen_text, msg, n);
+    store8(&seen_text + n, 0);
+    if (trail_len + n + 24 < 2048) {
+        trail_len = trail_len + fmt_int_buf(level, &trail + trail_len);
+        store8(&trail + trail_len, 58);
+        memcpy(&trail + trail_len + 1, msg, n);
+        trail_len = trail_len + n + 2;
+        store8(&trail + trail_len - 1, 32);
+        store8(&trail + trail_len, 0);
+    }
+    return 0;
+}
+
+# Forgets what was seen, and sets the level for what comes.
+fn forget(level): i64 {
+    seen = 0;
+    seen_level = -1;
+    trail_len = 0;
+    store8(&trail, 0);
+    store8(&seen_text, 0);
+    return sakshi_set_level(level);
+}
+
+# logging: the level from a default and the variable's value, as falak_log_init_with_level puts them together.
+fn _par_dispatch(fp, n): i64 {
+    var at = 0;
+    var len = 4;
+    var otherwise = "info";
+    if (_par_eq(fp, n, "logging::init_with_level") == 1) {
+        at = 1;
+        otherwise = _par_in_text(0, &len);
+    } elif (_par_eq(fp, n, "logging::init") == 0) {
+        return 0;
+    }
+    var level = -1;
+    var text_len = 0;
+    var text = _par_in_text(at, &text_len);
+    if (text != 0) { level = _falak_log_list(text, text_len, 0); }
+    if (level < 0) { level = _falak_log_list(otherwise, len, 1); }
+    _par_got(105, level);
+    return 1;
+}
+
+# The first call sets sakshi's level, from this process's own FALAK_LOG if it has one; a later one leaves it.
+# rust src/logging.rs: init_does_not_panic
+fn first_call_decides() {
+    test_group("falak_log_init");
+    var asked = -1;
+    var text = getenv("FALAK_LOG");
+    if (text != 0) { asked = _falak_log_list(text, strlen(text), 0); }
+    var want = SK_INFO;
+    if (asked >= 0) { want = asked; }
+    assert_eq(falak_log_init(), want, "info, or what FALAK_LOG asks for");
+    assert_eq(sakshi_get_level(), want, "... is sakshi's level");
+    assert_eq(falak_log_init(), want, "a second call answers the same");
+    assert_eq(falak_log_init_with_level("off"), want, "... and so does one with another default");
+    assert_eq(sakshi_get_level(), want, "... and changes nothing in sakshi either");
+    var levels: i64[6];
+    levels[0] = "off";
+    levels[1] = "error";
+    levels[2] = "warn";
+    levels[3] = "info";
+    levels[4] = "debug";
+    levels[5] = "trace";
+    var k = 0;
+    while (k < 6) {
+        _falak_log_level = -1;                  # as in a process that has not called it yet
+        want = k;
+        if (asked >= 0) { want = asked; }
+        assert_eq(falak_log_init_with_level(levels[k]), want, levels[k]);
+        assert_eq(sakshi_get_level(), want, "... is sakshi's level");
+        k = k + 1;
+    }
+    _falak_log_level = -1;
+    want = SK_DEBUG;
+    if (asked >= 0) { want = asked; }
+    assert_eq(falak_log_init_with_level("verbose,debug"), want, "a default is read past what it gets wrong");
+    _falak_log_level = -1;
+    want = SK_ERROR;
+    if (asked >= 0) { want = asked; }
+    assert_eq(falak_log_init_with_level("verbose"), want, "... and is error with nothing left");
+    return 0;
+}
+
+# A function with three ways out, the shape of 1.1.0's `#[instrument(level = "trace")]` functions: a value, a call's
+# value, and one worked out after a nested span.
+fn traced(which, out): f64 {
+    _falak_span(SK_TRACE, "falak::orbit::new");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    if (which == 0) { return -1.5; }
+    if (which == 1) { return _falak_max(2.5, 1.0); }
+    var x: f64 = traced(1, out);
+    store64(out, load64(&x));
+    return x + 1.0;
+}
+
+# One at debug, with a pair for a result.
+fn debugged(): (i64, f64) {
+    _falak_span(SK_DEBUG, "falak::propagate::cowell");
+    defer { sakshi_span_exit_at(SK_DEBUG); }
+    return (3, traced(0, 0));
+}
+
+# A span opens and closes once on every way out, its name on both sides, and the result is untouched.
+fn spans() {
+    test_group("spans");
+    var x: f64 = 0.0;
+    forget(SK_TRACE);
+    assert(traced(0, 0) == -1.5, "an early return's value");
+    assert_streq(&trail, "10:falak::orbit::new 11:falak::orbit::new ", "... inside one ENTER and one EXIT");
+    forget(SK_TRACE);
+    assert(traced(1, 0) == 2.5, "a call's value returned");
+    assert_eq(seen, 2, "... the same");
+    forget(SK_TRACE);
+    assert(traced(2, &x) == 3.5 && x == 2.5, "a nested call's");
+    var want = "10:falak::orbit::new 10:falak::orbit::new 11:falak::orbit::new 11:falak::orbit::new ";
+    assert_streq(&trail, want, "... closed inside out");
+    forget(SK_TRACE);
+    var n, y = debugged();
+    assert(n == 3 && y == -1.5, "a pair comes through whole");
+    want = "10:falak::propagate::cowell 10:falak::orbit::new 11:falak::orbit::new 11:falak::propagate::cowell ";
+    assert_streq(&trail, want, "a trace span inside a debug one");
+    forget(SK_DEBUG);
+    n, y = debugged();
+    want = "10:falak::propagate::cowell 11:falak::propagate::cowell ";
+    assert_streq(&trail, want, "at debug the trace span is left out");
+    forget(SK_INFO);
+    n, y = debugged();
+    assert_eq(seen, 0, "at info there is none");
+    assert(n == 3 && y == -1.5, "... and the results are the same");
+    assert_eq(sakshi_span_depth(), 0, "every span was closed");
+    return 0;
+}
+
+# Many more calls than sakshi's stack has places leave it empty, whatever the level.
+fn spans_balance() {
+    test_group("spans over many calls");
+    var bad = 0;
+    var level = SK_FATAL;
+    while (level <= SK_TRACE) {
+        forget(level);
+        var k = 0;
+        while (k < 200) {
+            var out: f64 = 0.0;
+            var x: f64 = traced(k % 3, &out);
+            k = k + 1;
+        }
+        if (sakshi_span_depth() != 0) { bad = bad + 1; }
+        level = level + 1;
+    }
+    assert_eq(bad, 0, "no span is left open at any level");
+    assert_eq(sakshi_spans_dropped_count(), 0, "... and none was dropped");
+    return 0;
+}
+
+# The one event, with its count, at its level.
+fn event() {
+    test_group("the event");
+    fl_poison_enable();
+    var live = fl_live_count();
+    forget(SK_DEBUG);
+    _falak_event(SK_DEBUG, "falak::propagate", "encke_rectified finished", "rectifications", 12);
+    assert_eq(seen, 1, "one event");
+    assert_eq(seen_level, SK_DEBUG, "at debug");
+    assert_streq(&seen_text, "falak::propagate: encke_rectified finished rectifications=12", "its text");
+    forget(SK_INFO);
+    _falak_event(SK_DEBUG, "falak::propagate", "encke_rectified finished", "rectifications", 12);
+    assert_eq(seen, 0, "filtered out, it is not sent");
+    fl_fail_after(1);                       # one more allocation is granted, and the event must not take it
+    _falak_event(SK_DEBUG, "falak::propagate", "encke_rectified finished", "rectifications", 12);
+    var p = fl_alloc(16);
+    fl_fail_after(-1);
+    assert(p != 0, "... and takes no memory");
+    fl_free(p);
+    forget(SK_TRACE);
+    _falak_event(SK_TRACE, "falak::nbody", "x", "n", -1);
+    assert_eq(seen_level, SK_TRACE, "one at trace goes at trace");
+    assert_streq(&seen_text, "falak::nbody: x n=-1", "... with its own text");
+    forget(SK_DEBUG);
+    fl_fail_after(1);
+    _falak_event(SK_DEBUG, "falak::propagate", "encke_rectified finished", "rectifications", 12);
+    fl_fail_after(-1);
+    assert_eq(seen, 1, "without memory it is still sent");
+    assert_streq(&seen_text, "", "... with no half of its text");
+    assert_eq(fl_live_count(), live, "every event was freed");
+    assert_eq(fl_poison_violations(), 0, "... and none overrun");
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    assert_eq(sakshi_set_emit_hook(&on_event), 0, "the suite's own hook");
+    first_call_decides();
+    spans();
+    spans_balance();
+    event();
+    test_group("golden levels");
+    assert_eq(_par_file("tests/golden/logging.tsv") > 0, 1, "tests/golden/logging.tsv");
+    _par_summary();
+    assert_eq(_par_failed, 0, "every golden row is identical");
+    assert_eq(_par_ok, _par_rows, "every golden row was judged");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

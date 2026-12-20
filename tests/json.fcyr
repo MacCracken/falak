@@ -1,8 +1,11 @@
-# json.fcyr — damaged JSON through the parts of src/json.cyr, under `cyrius fuzz --poison=ab --bounds`.
+# json.fcyr — damaged JSON through the parts of src/json.cyr, and damaged FALAK_LOG lists through src/logging.cyr, under
+# `cyrius fuzz --poison=ab --bounds`.
 #
 # Each input is a document with a few bytes changed, cut short, or random bytes. A document that is read is written back
 # and read again to the same bytes; a refused one gives a reason and leaves the output as it was; and neither leaves a
 # block behind. One input in four is read with memory that runs out. Values are parity.tcyr's.
+
+#define FALAK_LOGGING
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -12,6 +15,7 @@ include "src/vec3.cyr"
 include "src/numtext.cyr"
 include "src/owned.cyr"
 include "src/error.cyr"
+include "src/logging.cyr"
 include "src/json.cyr"
 
 const ROUNDS = 60000;
@@ -22,6 +26,7 @@ var state = 0x2545F4914F6CDD1D;
 var bad = 0;
 var read = 0;
 var short_of = 0;
+var logs = 0;
 
 # The next pseudo-random integer in 0 to n - 1 (xorshift64*).
 fn below(n): i64 {
@@ -54,7 +59,9 @@ fn seed(k): cstring {
         6 => { return "[[1.5,2.5],[3.5,4.5],[1e-7,1e21]]"; }
         7 => { return "[[0,-0]]"; }
         8 => { return "\"MathError\""; }
-        _ => { return " {\"Io\" : null} "; }
+        9 => { return " {\"Io\" : null} "; }
+        10 => { return "debug,falak=warn,,05"; }
+        _ => { return ",falak,Off,falak=+3,falak="; }
     }
     return "";
 }
@@ -146,6 +153,23 @@ fn through(form, p, n, err: *FalakError, out: *FalakBuf): i64 {
     return wrote;
 }
 
+# FALAK_LOG's reader on the `n` bytes at `p`: a level or a refusal, which an empty item before or after does not change.
+# The lenient reading always gives a level, and the strict one's when that has an item.
+fn round_log(p, n): i64 {
+    var level = _falak_log_list(p, n, 0);
+    expect(level >= -1 && level <= SK_TRACE, "a level or a refusal");
+    var more[ROOM + 8];
+    store8(&more, 44);
+    memcpy(&more + 1, p, n);
+    store8(&more + 1 + n, 44);
+    expect(_falak_log_list(&more, n + 2, 0) == level, "the same with commas around it");
+    var lenient = _falak_log_list(p, n, 1);
+    expect(lenient >= 0 && lenient <= SK_TRACE, "a default always gives a level");
+    expect(level < 1 || lenient == level, "... and the same one where the list is understood");
+    if (level > 0) { logs = logs + 1; }
+    return 0;
+}
+
 # One input: read, written, read again and written again.
 fn round(form, p, n, starve): i64 {
     var err: FalakError;
@@ -188,9 +212,11 @@ fn main(): i64 {
         var starve = -1;
         if (below(4) == 0) { starve = below(12); }
         round(form, &buf, n, starve);
+        n = input(&buf, ROOM, FORMS);
+        round_log(&buf, n);
         k = k + 1;
     }
-    expect(read > ROUNDS / 10 && short_of > ROUNDS / 100, "every way through was taken");
+    expect(read > ROUNDS / 10 && short_of > ROUNDS / 100 && logs > ROUNDS / 10, "every way through was taken");
     expect(fl_poison_violations() == 0, "nothing was written outside a block or after its free");
     print("fuzz: ", 6);
     print_num(ROUNDS);

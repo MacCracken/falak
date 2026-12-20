@@ -5,11 +5,11 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**9 of 403 tests, 0 of 42 benches, 0 of 5 examples accounted for**.
+**10 of 403 tests, 0 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
-| M1 | 9 of 10 |  |  |
+| M1 | 10 of 10 |  |  |
 | M2 | 0 of 52 | 0 of 9 |  |
 | M3 | 0 of 82 | 0 of 9 |  |
 | M4 | 0 of 73 | 0 of 5 |  |
@@ -185,7 +185,7 @@
 | `src/kepler.rs` | `state_to_elements_rejects_rectilinear_and_non_finite` | M2 | — |
 | `src/kepler.rs` | `period_motion_vis_viva_reject_bad_input` | M2 | — |
 | `src/kepler.rs` | `elements_to_state_rejects_beyond_asymptote` | M2 | — |
-| `src/logging.rs` | `init_does_not_panic` | M1 | — |
+| `src/logging.rs` | `init_does_not_panic` | M1 | `tests/logging.tcyr:79` |
 | `src/maneuver.rs` | `burn_prograde` | M4 | — |
 | `src/maneuver.rs` | `burn_retrograde` | M4 | — |
 | `src/maneuver.rs` | `burn_combined` | M4 | — |

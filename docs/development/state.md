@@ -21,12 +21,29 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M0 part 4: the truth model and the conflict sweep P4, which fixes K; P5, P6 | done 2026-12-19 (7c05e81); A13–A26 accepted; the timings wait for a quiet host |
 | M0 part 5: `gates.sh`, the ledgers, the upstream review; CI runs the gates | done 2026-12-19 (c1f2be6). **M0 is complete** |
 | M1 part 1: the constants, the math primitives, the vector records and a number's text; the first bundle; the golden replay | done 2026-12-19 (1076261) |
-| M1 part 2: owned arrays, the errors with Rust's text, the JSON parts | done 2026-12-19, to be committed |
-| M1 part 3: logging, and the milestone's close | next |
-| M2–M9 | — |
+| M1 part 2: owned arrays, the errors with Rust's text, the JSON parts | done 2026-12-19 (e50d52f) |
+| M1 part 3: logging, and the milestone's close | done 2026-12-19, to be committed. **M1 is complete** |
+| M2 Elements and Kepler | next |
+| M3–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M1 part 3, 2026-12-19
+
+- **`src/logging.cyr`**, under `-D FALAK_LOGGING`: `falak_log_init` and `falak_log_init_with_level`, which read `FALAK_LOG`, and what the
+  later modules call for 1.1.0's 41 spans and its one event. A span is three lines at the top of its function, closed by a `defer` on
+  every way out.
+- **One level for the whole library**, where tracing's filters take one for each module, span or field. A `FALAK_LOG` that asks for more is refused
+  with a warning (rows 21 to 23 of [ADR 007](../adr/007-port-api-divergences.md)).
+- **The golden module `logging`**: 548 rows, the level that each value and each default gives, by the rules of tracing-subscriber 0.3.23's own
+  source. The gate's consumer program also reads `FALAK_LOG` from its environment on each target.
+- **The surface gate** checks that every span is closed at its level on the next line, since sakshi holds 16 and one left open takes a place for
+  good. It no longer reads comments: an example in one had counted as a span.
+- **Planted faults**: 30. The first run missed five: three were gaps, closed with new tests, and two change only how `Z`, `@` and `[` are
+  lower-cased, which are in no level's name.
+- **The gate**: all 56 steps pass in 297 s, none skipped.
+- **M1 closes** with its surface at 15 of 15 and its 10 Rust tests ported. It has none of 1.1.0's benches.
 
 ### M1 part 2, 2026-12-19
 
@@ -179,17 +196,17 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: nine modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
-  `owned`, `error` and `json`.
+- **Cyrius port**: ten modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+  `owned`, `error`, `logging` and `json`.
 
 ## Tests
 
-403 assertions in five suites, the same on the three targets: `crmath` 192, `foundation` 126, `mathx` 16, `numtext` 60, `parity` 9 over 18,154 golden
-rows. Two fuzz harnesses. The Rust test ledger stands at 9 of 403 (389 unit, 5 integration, 9 doc).
+451 assertions in six suites, the same on the three targets: `crmath` 192, `foundation` 126, `logging` 48, `mathx` 16, `numtext` 60, `parity` 9. They
+replay 18,702 golden rows. Two fuzz harnesses. The Rust test ledger stands at 10 of 403 (389 unit, 5 integration, 9 doc).
 
 ## Dependencies
 
-stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita, bayan, freelist; for tests, assert and bench.
+stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita, bayan, freelist, sakshi; for tests, assert and bench.
 
 ## Consumers
 
@@ -198,6 +215,6 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M1 part 3**: logging, under `-D FALAK_LOGGING` (D14): `falak_log_init`, `falak_log_init_with_level`, `FALAK_LOG`, and the spans and events the
-modules will call. Then the milestone closes. The timings of P1 and P6 are repeated before M2 records the first twin, when the host is
-quiet.
+**M2 Elements and Kepler** (plan §7): `FalakOrbitalElements`, the elliptic and hyperbolic solvers, every anomaly, and elements to state and
+back, with A13, A15 and A16 of [ADR 007](../adr/007-port-api-divergences.md): 52 Rust tests and the first bench twins. The timings of P1 and P6 are
+repeated before the first twin is recorded, when the host is quiet.
