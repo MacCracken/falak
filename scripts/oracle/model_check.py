@@ -93,6 +93,8 @@ ALLOWED = {
         "the second half of the turn is solved from its end"),
     ('transfer.rs', 'LambertGeometry::new'): ({'0.5': -1, 'sqrt()': -1},
         "sin(θ/2), for the velocities"),
+    ('integration/soorat.rs', 'GroundTrack::from_elements'): ({'elements_to_state()': 1, 'kepler()': 1, 'kepler_to_state()': -1},
+        "1.1.0 writes kepler_to_state's two steps out here; the port calls it, and so has A17's repair"),
     ('propagate.rs', 'kepler_to_state'): ({'kepler()': 1},
         "it calls propagate_kepler, kepler's name in v110"),
     ('propagate.rs', 'rk4_step'): ({'add3()': -1},

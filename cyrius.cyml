@@ -58,6 +58,7 @@ modules = [
     "src/barnes_hut.cyr",
     "src/propagate.cyr",
     "src/mean_elements.cyr",
+    "src/soorat.cyr",
     "src/bridge.cyr",
 ]
 

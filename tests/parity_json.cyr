@@ -74,6 +74,46 @@ fn _par_codec(ty, n, p, len, err: *FalakError, out: *FalakBuf): (i64, i64) {
         if (e == FALAK_ERR_NONE) { e = falak_eclipse_state_to_json(k, out); }
         return (1, e);
     }
+    if (_par_eq(ty, n, "OrbitPath") == 1) {
+        var orbit_path: FalakOrbitPath;
+        falak_orbit_path_init(&orbit_path, 0);
+        e = falak_orbit_path_from_json(&orbit_path, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_orbit_path_to_json(&orbit_path, out); }
+        falak_orbit_path_drop(&orbit_path);
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "CelestialBody") == 1) {
+        var celestial_body: FalakCelestialBody;
+        falak_celestial_body_init(&celestial_body, 0);
+        e = falak_celestial_body_from_json(&celestial_body, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_celestial_body_to_json(&celestial_body, out); }
+        falak_celestial_body_drop(&celestial_body);
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "PlanetaryPositions") == 1) {
+        var planetary_positions: FalakPlanetaryPositions;
+        falak_planetary_positions_init(&planetary_positions, 0);
+        e = falak_planetary_positions_from_json(&planetary_positions, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_planetary_positions_to_json(&planetary_positions, out); }
+        falak_planetary_positions_drop(&planetary_positions);
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "TransferTrajectory") == 1) {
+        var transfer_trajectory: FalakTransferTrajectory;
+        falak_transfer_trajectory_init(&transfer_trajectory, 0);
+        e = falak_transfer_trajectory_from_json(&transfer_trajectory, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_transfer_trajectory_to_json(&transfer_trajectory, out); }
+        falak_transfer_trajectory_drop(&transfer_trajectory);
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "GroundTrack") == 1) {
+        var ground_track: FalakGroundTrack;
+        falak_ground_track_init(&ground_track, 0);
+        e = falak_ground_track_from_json(&ground_track, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_ground_track_to_json(&ground_track, out); }
+        falak_ground_track_drop(&ground_track);
+        return (1, e);
+    }
     if (_par_eq(ty, n, "MeanElements") == 1) {
         var mean: FalakMeanElements;
         e = falak_mean_elements_from_json(&mean, p, len, err);

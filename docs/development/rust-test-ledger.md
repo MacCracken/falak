@@ -5,7 +5,7 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**376 of 403 tests, 42 of 42 benches, 0 of 5 examples accounted for**.
+**389 of 403 tests, 42 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
@@ -16,7 +16,7 @@
 | M5 | 52 of 52 | 7 of 7 |  |
 | M6 | 48 of 48 | 5 of 5 |  |
 | M7 | 59 of 59 | 7 of 7 |  |
-| M8 | 0 of 13 |  |  |
+| M8 | 13 of 13 |  |  |
 | M9 | 0 of 14 |  | 0 of 5 |
 
 | File | Name | Milestone | Ported by |
@@ -138,19 +138,19 @@
 | `src/frame.rs` | `true_obliquity_differs_from_mean` | M3 | `tests/frame.tcyr:233` |
 | `src/frame.rs` | `equation_of_equinoxes_magnitude` | M3 | `tests/frame.tcyr:233` |
 | `src/frame.rs` | `geodetic_rejects_non_finite` | M3 | `tests/frame.tcyr:121` |
-| `src/integration/soorat.rs` | `orbit_path_circular` | M8 | — |
-| `src/integration/soorat.rs` | `orbit_path_elliptical` | M8 | — |
-| `src/integration/soorat.rs` | `orbit_path_eci_inclined` | M8 | — |
-| `src/integration/soorat.rs` | `orbit_path_eci_equatorial_matches_perifocal` | M8 | — |
-| `src/integration/soorat.rs` | `ground_track_iss_like` | M8 | — |
-| `src/integration/soorat.rs` | `ground_track_two_orbits` | M8 | — |
-| `src/integration/soorat.rs` | `planetary_positions_serializes` | M8 | — |
-| `src/integration/soorat.rs` | `transfer_trajectory_manual` | M8 | — |
-| `src/integration/soorat.rs` | `ground_track_manual` | M8 | — |
-| `src/integration/soorat.rs` | `transfer_trajectory_from_lambert` | M8 | — |
-| `src/integration/soorat.rs` | `departure_dv_is_orientation_independent` | M8 | — |
-| `src/integration/soorat.rs` | `ground_track_orbit_numbers_at_boundaries` | M8 | — |
-| `src/integration/soorat.rs` | `orbit_path_rejects_open_orbits` | M8 | — |
+| `src/integration/soorat.rs` | `orbit_path_circular` | M8 | `tests/soorat.tcyr:58` |
+| `src/integration/soorat.rs` | `orbit_path_elliptical` | M8 | `tests/soorat.tcyr:58` |
+| `src/integration/soorat.rs` | `orbit_path_eci_inclined` | M8 | `tests/soorat.tcyr:58` |
+| `src/integration/soorat.rs` | `orbit_path_eci_equatorial_matches_perifocal` | M8 | `tests/soorat.tcyr:59` |
+| `src/integration/soorat.rs` | `ground_track_iss_like` | M8 | `tests/soorat.tcyr:139` |
+| `src/integration/soorat.rs` | `ground_track_two_orbits` | M8 | `tests/soorat.tcyr:139` |
+| `src/integration/soorat.rs` | `planetary_positions_serializes` | M8 | `tests/soorat.tcyr:369` |
+| `src/integration/soorat.rs` | `transfer_trajectory_manual` | M8 | `tests/soorat.tcyr:369` |
+| `src/integration/soorat.rs` | `ground_track_manual` | M8 | `tests/soorat.tcyr:369` |
+| `src/integration/soorat.rs` | `transfer_trajectory_from_lambert` | M8 | `tests/soorat.tcyr:202` |
+| `src/integration/soorat.rs` | `departure_dv_is_orientation_independent` | M8 | `tests/soorat.tcyr:202` |
+| `src/integration/soorat.rs` | `ground_track_orbit_numbers_at_boundaries` | M8 | `tests/soorat.tcyr:140` |
+| `src/integration/soorat.rs` | `orbit_path_rejects_open_orbits` | M8 | `tests/soorat.tcyr:59` |
 | `src/kepler.rs` | `period_leo` | M2 | `tests/kepler.tcyr:36` |
 | `src/kepler.rs` | `period_geo` | M2 | `tests/kepler.tcyr:36` |
 | `src/kepler.rs` | `period_invalid` | M2 | `tests/kepler.tcyr:36` |

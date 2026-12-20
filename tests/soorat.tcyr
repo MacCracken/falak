@@ -1,0 +1,514 @@
+# soorat.tcyr — 1.1.0's tests of what soorat draws: paths, tracks over the ground and transfers; and the memory, the
+# JSON and the equality of the five records that hold them. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+include "src/nutation_data.cyr"
+include "src/frame.cyr"
+include "src/ephemeris_data.cyr"
+include "src/ephemeris.cyr"
+include "src/transfer.cyr"
+include "src/lambert_data.cyr"
+include "src/lambert.cyr"
+include "src/propagate.cyr"
+include "src/soorat.cyr"
+
+const MU = 398600000000000.0;
+const MU_EARTH = 398600441800000.0;
+
+# Asserts that the text in `out` is `want`, and empties it.
+fn text_is(out: *FalakBuf, want: cstring, what: cstring): i64 {
+    assert(out.len == strlen(want) && memeq(out.ptr, want, out.len) == 1, what);
+    out.len = 0;
+    return 0;
+}
+
+# Asserts that `err` holds `want`, and empties it.
+fn says(err: *FalakError, want: cstring, what: cstring): i64 {
+    var text: FalakBuf;
+    falak_buf_init(&text, 0);
+    var e = falak_error_display(err, &text);
+    assert(e == FALAK_ERR_NONE && text.len == strlen(want) && memeq(text.ptr, want, text.len) == 1, what);
+    falak_buf_drop(&text);
+    return falak_error_drop(err);
+}
+
+# Makes `out` these elements, which are valid.
+fn orbit(out: *FalakOrbitalElements, a: f64, e: f64, i: f64, raan: f64, argp: f64, nu: f64): i64 {
+    return assert_eq(falak_orbital_elements_new(out, a, e, i, raan, argp, nu, 0), FALAK_ERR_NONE, "an orbit");
+}
+
+# Number k of a list of f64s.
+fn number(list: *FalakBuf, k): f64 {
+    return load64(list.ptr + 8 * k);
+}
+
+# ── lines ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# rust src/integration/soorat.rs: orbit_path_circular, orbit_path_elliptical, orbit_path_eci_inclined
+# rust src/integration/soorat.rs: orbit_path_eci_equatorial_matches_perifocal, orbit_path_rejects_open_orbits
+fn paths() {
+    test_group("the path of an orbit");
+    var el: FalakOrbitalElements;
+    var path: FalakOrbitPath;
+    var turned: FalakOrbitPath;
+    falak_orbit_path_init(&path, 0);
+    falak_orbit_path_init(&turned, 0);
+    var speeds: *FalakBuf = _falak_list(&path, 1);
+    var points: *FalakBuf = _falak_list(&turned, 0);
+    var flat: *FalakBuf = _falak_list(&path, 0);
+    orbit(&el, 7000000.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    assert_eq(falak_orbit_path_from_elements(&path, &el, MU, 36, 0), FALAK_ERR_NONE, "a circle");
+    assert(path.points.len == 36 && path.speeds.len == 36 && path.period > 0.0, "... in 36 points, with a speed each");
+    var sum: f64 = 0.0;
+    var k = 0;
+    while (k < 36) {
+        sum = sum + number(speeds, k);
+        k = k + 1;
+    }
+    var uneven = 0;
+    k = 0;
+    while (k < 36) {
+        if (f64_abs(number(speeds, k) / (sum / 36.0) - 1.0) >= 0.01) { uneven = uneven + 1; }
+        k = k + 1;
+    }
+    assert_eq(uneven, 0, "... which are all the same");
+    falak_orbit_path_from_elements(&path, &el, MU, 12, 0);
+    assert_eq(falak_orbit_path_from_elements_eci(&turned, &el, MU, 12, 0), FALAK_ERR_NONE, "over the equator");
+    var moved = 0;
+    k = 0;
+    while (k < 36) {
+        if (f64_abs(number(flat, k) - number(points, k)) >= 1.0) { moved = moved + 1; }
+        k = k + 1;
+    }
+    assert(path.points.len == 12 && moved == 0, "... the inertial frame is the orbit's own plane");
+    orbit(&el, 7000000.0, 0.0, 0.5, 1.0, 0.5, 0.0);
+    falak_orbit_path_from_elements_eci(&turned, &el, MU, 36, 0);
+    var high = 0;
+    k = 0;
+    while (k < 36) {
+        if (f64_abs(number(points, 3 * k + 2)) > 1000.0) { high = high + 1; }
+        k = k + 1;
+    }
+    assert(turned.points.len == 36 && high > 0, "a tilted orbit leaves the equator");
+    orbit(&el, 10000000.0, 0.5, 0.0, 0.0, 0.0, 0.0);
+    falak_orbit_path_from_elements(&path, &el, MU, 72, 0);
+    var low: f64 = number(speeds, 0);
+    var most: f64 = low;
+    k = 1;
+    while (k < 72) {
+        low = _falak_min(low, number(speeds, k));
+        most = _falak_max(most, number(speeds, k));
+        k = k + 1;
+    }
+    assert(path.points.len == 72 && path.eccentricity == 0.5 && most > 1.5 * low, "an ellipse is drawn at its speeds");
+
+    var err: FalakError;
+    falak_error_init(&err, 0);
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    falak_orbit_path_drop(&turned);
+    falak_orbit_path_clone(&turned, &path);
+    orbit(&el, 14000000.0, 1.0, 0.0, 0.0, 0.0, 0.0);
+    assert_eq(falak_orbit_path_from_elements(&path, &el, MU, 16, &err), bad, "a parabola has no such path");
+    says(&err, "invalid parameter: orbit path needs an elliptical orbit (e < 1), got e = 1", "... says so");
+    orbit(&el, -14000000.0, 1.5, 0.0, 0.0, 0.0, 0.0);
+    assert_eq(falak_orbit_path_from_elements_eci(&path, &el, MU, 16, 0), bad, "nor has a hyperbola");
+    orbit(&el, 7000000.0, 0.1, 0.0, 0.0, 0.0, 0.0);
+    assert_eq(falak_orbit_path_from_elements(&path, &el, MU, -1, &err), bad, "fewer than no points");
+    says(&err, "invalid parameter: orbit path: the number of points must not be negative, got -1", "... says so");
+    var most_points = 4611686018427387904;
+    assert_eq(falak_orbit_path_from_elements(&path, &el, MU, most_points, &err), FALAK_ERR_OUT_OF_MEMORY, "2⁶² points");
+    says(&err, "out of memory: 4611686018427387904 points", "... say so");
+    assert_eq(falak_orbit_path_eq(&path, &turned), 1, "... and each leaves the path there was");
+    assert_eq(falak_orbit_path_from_elements(&path, &el, MU, 0, 0), FALAK_ERR_NONE, "no points");
+    assert(path.points.len == 0 && path.period > 0.0, "... are a path with a period");
+    falak_orbit_path_drop(&turned);
+    return falak_orbit_path_drop(&path);
+}
+
+# rust src/integration/soorat.rs: ground_track_iss_like, ground_track_two_orbits
+# rust src/integration/soorat.rs: ground_track_orbit_numbers_at_boundaries
+fn tracks() {
+    test_group("a track over the ground");
+    var el: FalakOrbitalElements;
+    var track: FalakGroundTrack;
+    var before: FalakGroundTrack;
+    falak_ground_track_init(&track, 0);
+    var points: *FalakBuf = _falak_list(&track, 0);
+    var heights: *FalakBuf = _falak_list(&track, 1);
+    var turns: *FalakBuf = _falak_list(&track, 2);
+    orbit(&el, 6771000.0, 0.0005, 0.9, 0.0, 0.0, 0.0);
+    var code = falak_ground_track_from_elements(&track, &el, MU, FALAK_J2000_JD, 1, 36, 0);
+    assert(code == FALAK_ERR_NONE && points.len == 36 && heights.len == 36 && turns.len == 36, "a station's turn");
+    var wrong = 0;
+    var k = 0;
+    while (k < 36) {
+        if (f64_abs(number(points, 2 * k)) >= 60.0 || f64_abs(number(points, 2 * k + 1)) > 180.0) { wrong = wrong + 1; }
+        if (f64_abs(number(heights, k) - 400.0) >= 50.0 || load64(turns.ptr + 8 * k) != 0) { wrong = wrong + 1; }
+        k = k + 1;
+    }
+    assert_eq(wrong, 0, "... is within its inclination, 400 km up, and the first");
+    orbit(&el, 7000000.0, 0.0, 0.5, 0.0, 0.0, 0.0);
+    falak_ground_track_from_elements(&track, &el, MU, FALAK_J2000_JD, 2, 18, 0);
+    assert(points.len == 36 && load64(turns.ptr) == 0 && load64(turns.ptr + 280) == 1, "two turns");
+    orbit(&el, 6600000.0, 0.001, 0.9, 0.0, 0.0, 0.0);
+    falak_ground_track_from_elements(&track, &el, MU_EARTH, FALAK_J2000_JD, 5, 18, 0);
+    wrong = 0;
+    k = 0;
+    while (k < 90) {
+        if (load64(turns.ptr + 8 * k) != k / 18) { wrong = wrong + 1; }
+        k = k + 1;
+    }
+    assert(turns.len == 90 && wrong == 0, "each turn begins where the last one ends");
+
+    var err: FalakError;
+    falak_error_init(&err, 0);
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    falak_ground_track_clone(&before, &track);
+    assert_eq(falak_ground_track_from_elements(&track, &el, MU, 0.0, -1, 18, &err), bad, "fewer than no turns");
+    says(&err, "invalid parameter: ground track: the number of orbits must not be negative, got -1", "... says so");
+    assert_eq(falak_ground_track_from_elements(&track, &el, MU, 0.0, 1, -2, &err), bad, "fewer than no points");
+    says(&err, "invalid parameter: ground track: the points per orbit must not be negative, got -2", "... says so");
+    assert_eq(falak_ground_track_from_elements(&track, &el, MU, 0.0, 4294967296, 0, &err), bad, "2³² turns");
+    says(&err, "invalid parameter: ground track: the number of orbits must fit a u32, got 4294967296", "... say so");
+    assert_eq(falak_ground_track_from_elements(&track, &el, MU, 0.0, 4294967295, 0, 0), FALAK_ERR_NONE, "one fewer");
+    assert_eq(points.len, 0, "... with no points, are none");
+    falak_ground_track_drop(&track);
+    falak_ground_track_clone(&track, &before);
+    var far = 4611686018427387904;
+    code = falak_ground_track_from_elements(&track, &el, MU, 0.0, 4294967295, far, &err);
+    assert_eq(code, FALAK_ERR_OUT_OF_MEMORY, "more points than a number counts");
+    says(&err, "out of memory: ground track: 4611686018427387904 points a turn, 4294967295 turns", "... say so");
+    code = falak_ground_track_from_elements(&track, &el, MU, 0.0, 16777216, 1099511627776, &err);
+    assert_eq(code, FALAK_ERR_OUT_OF_MEMORY, "2²⁴ turns of 2⁴⁰ points, whose product is 0 in a word");
+    falak_error_drop(&err);
+    el.inclination = 4.0;
+    assert_eq(falak_ground_track_from_elements(&track, &el, MU, 0.0, 1, 4, 0), bad, "an orbit that is none");
+    assert_eq(falak_ground_track_eq(&track, &before), 1, "... and each leaves the track there was");
+    falak_ground_track_drop(&before);
+    return falak_ground_track_drop(&track);
+}
+
+# rust src/integration/soorat.rs: transfer_trajectory_from_lambert, departure_dv_is_orientation_independent
+fn transfers() {
+    test_group("a transfer");
+    var r1: FalakVec3;
+    var r2: FalakVec3;
+    var sol: FalakLambertSolution;
+    var line: FalakTransferTrajectory;
+    var before: FalakTransferTrajectory;
+    falak_transfer_trajectory_init(&line, 0);
+    _falak_vec3_set(&r1, 7000000.0, 0.0, 0.0);
+    _falak_vec3_set(&r2, 0.0, 7000000.0, 0.0);
+    var tof: f64 = 0.0;
+    falak_orbital_period(&tof, 7000000.0, MU_EARTH, 0);
+    tof = tof / 4.0;
+    falak_lambert(&sol, &r1, &r2, tof, MU_EARTH, 1, 0);
+    var code = falak_transfer_trajectory_from_lambert(&line, &r1, &r2, &sol, tof, MU_EARTH, 50, 0);
+    assert(code == FALAK_ERR_NONE && line.points.len == 50 && line.burns.len == 2, "a quarter of a turn");
+    assert(line.total_delta_v > 0.0 && line.transfer_time == tof, "... with its Δv and its time");
+    var first: *FalakVec3 = _falak_vec3_at(line.points.ptr);
+    var last: *FalakVec3 = first + 49;
+    assert(first.x == r1.x, "... from the one place");
+    var d: FalakVec3;
+    _falak_vec3_set(&d, last.x - r2.x, last.y - r2.y, last.z - r2.z);
+    assert(f64_sqrt(_falak_dot(&d, &d)) < 10000.0, "... to the other");
+    assert(load64(line.burns.ptr) == 0 && load64(line.burns.ptr + 16) == 49, "... burning at both ends");
+    falak_transfer_trajectory_clone(&before, &line);
+    falak_transfer_trajectory_from_lambert(&line, &r1, &r2, &sol, 100.0, MU_EARTH, 0, 0);
+    assert_eq(line.points.len, 2, "of no points there are two");
+    var err: FalakError;
+    falak_error_init(&err, 0);
+    falak_transfer_trajectory_drop(&line);
+    falak_transfer_trajectory_clone(&line, &before);
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    assert_eq(falak_transfer_trajectory_from_lambert(&line, &r1, &r2, &sol, tof, MU_EARTH, -1, &err), bad, "of fewer");
+    var fewer = "invalid parameter: transfer trajectory: the number of points must not be negative, got -1";
+    says(&err, fewer, "... none, and it says so");
+    assert_eq(falak_transfer_trajectory_from_lambert(&line, &r1, &r2, &sol, -1.0, MU_EARTH, 5, 0), bad, "back in time");
+    assert_eq(falak_transfer_trajectory_eq(&line, &before), 1, "... and each leaves the transfer there was");
+    falak_transfer_trajectory_drop(&before);
+    falak_transfer_trajectory_drop(&line);
+
+    # At the periapsis of a 7000 by 14000 km ellipse the burn is v − √(μ/r), however the orbit lies.
+    var rp: f64 = 7000000.0;
+    var v: f64 = f64_sqrt(2.0 * MU_EARTH * 14000000.0 / (rp * (rp + 14000000.0)));
+    var want: f64 = v - f64_sqrt(MU_EARTH / rp);
+    assert(f64_abs(want - 1167.4) < 0.1, "1167.4 m/s at the periapsis");
+    var speed: FalakVec3;
+    var k = 0;
+    while (k < 8) {
+        var angle: f64 = 0.0;
+        if (k / 2 == 1) { angle = _falak_to_radians(51.6); }
+        if (k / 2 == 2) { angle = _FALAK_FRAC_PI_2; }
+        if (k / 2 == 3) { angle = 2.5; }
+        var sense: f64 = 1.0;
+        if (k % 2 == 1) { sense = -1.0; }
+        var s, c = _falak_sin_cos(angle);
+        _falak_vec3_set(&speed, 0.0, c * sense * v, s * sense * v);
+        var dv: f64 = _falak_circular_departure_dv(&r1, rp, &speed, MU_EARTH);
+        assert(f64_abs(dv - want) < 0.000001, "... whichever way it goes round");
+        k = k + 1;
+    }
+    return 0;
+}
+
+# ── the five records ────────────────────────────────────────────────────────────────────────────────────────────────
+# Each test runs over the five, by number: a path, a body, a set of bodies, a transfer and a track.
+
+const KINDS = 5;
+const ROOM = 128;         # bytes, more than the largest of the five has
+
+# Makes record `p` of kind `k` a new one.
+fn make(k, p, owner): i64 {
+    if (k == 0) { return falak_orbit_path_init(p, owner); }
+    if (k == 1) { return falak_celestial_body_init(p, owner); }
+    if (k == 2) { return falak_planetary_positions_init(p, owner); }
+    if (k == 3) { return falak_transfer_trajectory_init(p, owner); }
+    return falak_ground_track_init(p, owner);
+}
+
+# Drops one.
+fn toss(k, p): i64 {
+    if (k == 0) { return falak_orbit_path_drop(p); }
+    if (k == 1) { return falak_celestial_body_drop(p); }
+    if (k == 2) { return falak_planetary_positions_drop(p); }
+    if (k == 3) { return falak_transfer_trajectory_drop(p); }
+    return falak_ground_track_drop(p);
+}
+
+# Copies one.
+fn copy(k, dst, src): i64 {
+    if (k == 0) { return falak_orbit_path_clone(dst, src); }
+    if (k == 1) { return falak_celestial_body_clone(dst, src); }
+    if (k == 2) { return falak_planetary_positions_clone(dst, src); }
+    if (k == 3) { return falak_transfer_trajectory_clone(dst, src); }
+    return falak_ground_track_clone(dst, src);
+}
+
+# 1 when two are equal.
+fn same(k, a, b): i64 {
+    if (k == 0) { return falak_orbit_path_eq(a, b); }
+    if (k == 1) { return falak_celestial_body_eq(a, b); }
+    if (k == 2) { return falak_planetary_positions_eq(a, b); }
+    if (k == 3) { return falak_transfer_trajectory_eq(a, b); }
+    return falak_ground_track_eq(a, b);
+}
+
+# Writes one as JSON.
+fn write(k, p, out: *FalakBuf): i64 {
+    if (k == 0) { return falak_orbit_path_to_json(p, out); }
+    if (k == 1) { return falak_celestial_body_to_json(p, out); }
+    if (k == 2) { return falak_planetary_positions_to_json(p, out); }
+    if (k == 3) { return falak_transfer_trajectory_to_json(p, out); }
+    return falak_ground_track_to_json(p, out);
+}
+
+# Reads one from a document.
+fn read(k, p, document: cstring, n): i64 {
+    if (k == 0) { return falak_orbit_path_from_json(p, document, n, 0); }
+    if (k == 1) { return falak_celestial_body_from_json(p, document, n, 0); }
+    if (k == 2) { return falak_planetary_positions_from_json(p, document, n, 0); }
+    if (k == 3) { return falak_transfer_trajectory_from_json(p, document, n, 0); }
+    return falak_ground_track_from_json(p, document, n, 0);
+}
+
+# A document of each kind, as 1.1.0 writes it. The bodies, the transfer and the track are those of its tests.
+fn sample(k): cstring {
+    if (k == 0) {
+        return "{\"points\":[[1.0,2.0,3.0],[-4.5,0.0,-0.0]],\"speeds\":[7.5,8.0],\"period\":5400.0,"
+            + "\"semi_major_axis\":7000000.0,\"eccentricity\":0.25}";
+    }
+    if (k == 1) {
+        return "{\"name\":\"Earth \\\"★\\\"\",\"position\":[1.0,0.0,0.0],\"radius\":6371000.0,\"mass\":5.972e+24}";
+    }
+    if (k == 2) {
+        return "{\"bodies\":[{\"name\":\"Earth\",\"position\":[1.0,0.0,0.0],\"radius\":6371000.0,\"mass\":5.972e+24},"
+            + "{\"name\":\"\",\"position\":[0.0,-1.5,0.0],\"radius\":1.0,\"mass\":2.0}]}";
+    }
+    if (k == 3) {
+        return "{\"points\":[[7000000.0,0.0,0.0],[0.0,42000000.0,0.0]],\"burns\":[[0,2450.0],[1,1680.0]],"
+            + "\"total_delta_v\":4130.0,\"transfer_time\":15768000.0}";
+    }
+    return "{\"points\":[[28.5,-80.6],[30.0,-75.0]],\"altitudes\":[400.0,400.5],\"orbit_numbers\":[1,2]}";
+}
+
+# Asserts that the sample of kind `k` with its first `was` made `is` reads as another record.
+fn differs(k, was: cstring, is: cstring): i64 {
+    var text: FalakBuf;
+    var a: i64[16];
+    var b: i64[16];
+    falak_buf_init(&text, 0);
+    make(k, &a, 0);
+    make(k, &b, 0);
+    var all = sample(k);
+    var n = strlen(all);
+    var m = strlen(was);
+    var at = 0;
+    while (at + m < n && memeq(all + at, was, m) == 0) { at = at + 1; }
+    var e = _falak_buf_append(&text, all, at, 1) | _falak_buf_cstr(&text, is);
+    e = e | _falak_buf_append(&text, all + at + m, n - at - m, 1);
+    e = e | read(k, &a, all, n) | read(k, &b, text.ptr, text.len);
+    assert(e == FALAK_ERR_NONE && at + m < n && same(k, &a, &a) == 1, "two records");
+    assert_eq(same(k, &a, &b) | same(k, &b, &a), 0, is);
+    toss(k, &a);
+    toss(k, &b);
+    return falak_buf_drop(&text);
+}
+
+# rust src/integration/soorat.rs: planetary_positions_serializes, transfer_trajectory_manual, ground_track_manual
+fn records() {
+    test_group("the five records");
+    var a: i64[16];
+    var b: i64[16];
+    var out: FalakBuf;
+    falak_buf_init(&out, 0);
+    var owner = fl_allocator();               # named, where 0 would mean the same one
+    var k = 0;
+    while (k < KINDS) {
+        var n = strlen(sample(k));
+        memset(&a, 9, ROOM);
+        make(k, &a, owner);
+        var first: *FalakBuf = _falak_list(&a, 0);
+        assert(first.len == 0 && first.owner == owner, "a new one holds nothing and knows where its memory is from");
+        make(k, &b, 0);
+        assert_eq(same(k, &a, &b), 1, "... and is as any other");
+        assert_eq(read(k, &a, sample(k), n), FALAK_ERR_NONE, "it is read over");
+        assert_eq(first.owner, owner, "... with memory from there");
+        assert_eq(same(k, &a, &b), 0, "... and is another then");
+        assert_eq(write(k, &a, &out), FALAK_ERR_NONE, "it is written");
+        text_is(&out, sample(k), "... as it was read");
+        assert_eq(read(k, &a, sample(k), n - 1), FALAK_ERR_DESERIALIZE, "cut short");
+        write(k, &a, &out);
+        text_is(&out, sample(k), "... it leaves what was there");
+        assert_eq(copy(k, &b, &a), FALAK_ERR_NONE, "a copy");
+        var second: *FalakBuf = _falak_list(&b, 0);
+        assert(same(k, &a, &b) == 1 && second.ptr != first.ptr && second.owner == owner, "... has memory of its own");
+        toss(k, &a);
+        write(k, &b, &out);
+        text_is(&out, sample(k), "... and outlives the other");
+        assert(first.len == 0 && first.owner == owner, "a dropped one is new, of the same owner");
+        toss(k, &b);
+        k = k + 1;
+    }
+    falak_buf_drop(&out);
+    differs(0, "3.0]", "3.5]");
+    differs(0, "7.5", "7.25");
+    differs(0, ",8.0]", "]");
+    differs(0, ",[-4.5,0.0,-0.0]", "");
+    differs(0, "5400.0", "5401.0");
+    differs(0, "7000000.0", "7000001.0");
+    differs(0, "0.25", "0.5");
+    differs(1, "Earth", "Earch");
+    differs(1, "Earth", "Earths");
+    differs(1, "1.0", "1.5");
+    differs(1, "6371000.0", "6371001.0");
+    differs(1, "5.972e+24", "5.973e+24");
+    differs(2, "Earth", "Mars");
+    differs(2, "2.0}", "2.5}");
+    differs(2, ",{\"name\":\"\",\"position\":[0.0,-1.5,0.0],\"radius\":1.0,\"mass\":2.0}", "");
+    differs(3, "42000000.0", "42000001.0");
+    differs(3, "[1,", "[2,");
+    differs(3, "1680.0", "1681.0");
+    differs(3, ",[1,1680.0]", "");
+    differs(3, "4130.0", "4131.0");
+    differs(3, "15768000.0", "15768001.0");
+    differs(4, "-75.0", "-76.0");
+    differs(4, "400.5", "400.0");
+    differs(4, ",2]", ",3]");
+    return differs(4, ",2]", "]");
+}
+
+# What is asked of record `p` of kind `k` when memory runs out: to be copied to `to`, written to `out`, read over, or,
+# of the three that are drawn, drawn again.
+fn ask(which, k, p, to, out: *FalakBuf): i64 {
+    var el: FalakOrbitalElements;
+    var flat: f64[6];
+    if (which == 0) { return copy(k, to, p); }
+    if (which == 1) { return write(k, p, out); }
+    if (which == 2) { return read(k, p, sample(k), strlen(sample(k))); }
+    falak_orbital_elements_new(&el, 7000000.0, 0.1, 0.5, 0.0, 0.0, 0.0, 0);
+    if (k == 0) { return falak_orbit_path_from_elements(p, &el, MU, 5, 0); }
+    if (k == 4) { return falak_ground_track_from_elements(p, &el, MU, 0.0, 1, 5, 0); }
+    _falak_vec3_set(&flat, 7000000.0, 0.0, 0.0);
+    _falak_vec3_set(&flat + 24, 0.0, 7546.0, 0.0);
+    return falak_transfer_trajectory_from_lambert(p, &flat, &flat, &flat, 100.0, MU, 5, 0);
+}
+
+# With memory that runs out at each allocation in turn, every function says so and leaves what was there.
+fn starved() {
+    test_group("out of memory");
+    var live = fl_live_count();
+    var k = 0;
+    while (k < KINDS) {
+        var which = 0;
+        while (which < 4) {
+            if (which == 3 && (k == 1 || k == 2)) { break; }
+            var refused = 0;
+            var broken = 0;
+            var code = FALAK_ERR_OUT_OF_MEMORY;
+            while (code != FALAK_ERR_NONE && refused < 60) {
+                var a: i64[16];
+                var b: i64[16];
+                var before: i64[16];
+                var fresh: i64[16];
+                var out: FalakBuf;
+                falak_buf_init(&out, 0);
+                make(k, &a, 0);
+                make(k, &fresh, 0);
+                var e = read(k, &a, sample(k), strlen(sample(k))) | copy(k, &before, &a);
+                memset(&b, 9, ROOM);
+                fl_fail_after(refused);
+                code = ask(which, k, &a, &b, &out);
+                fl_fail_after(-1);
+                if (code != FALAK_ERR_NONE) {
+                    refused = refused + 1;
+                    if (e != FALAK_ERR_NONE || code != FALAK_ERR_OUT_OF_MEMORY || out.len != 0) { broken = broken + 1; }
+                    if (same(k, &a, &before) == 0) { broken = broken + 1; }
+                    if (which == 0 && same(k, &b, &fresh) == 0) { broken = broken + 1; }
+                } elif (which == 0 && same(k, &b, &a) == 0) {
+                    broken = broken + 1;
+                }
+                if (which == 0) { toss(k, &b); }
+                toss(k, &a);
+                toss(k, &before);
+                toss(k, &fresh);
+                falak_buf_drop(&out);
+            }
+            assert(refused > 0 && code == FALAK_ERR_NONE, "each is refused until there is enough");
+            assert_eq(broken, 0, "... and leaves what was there");
+            which = which + 1;
+        }
+        k = k + 1;
+    }
+    return assert_eq(fl_live_count(), live, "no block is left behind");
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();          # so that fl_live_count counts
+    var live = fl_live_count();
+    paths();
+    tracks();
+    transfers();
+    records();
+    starved();
+    assert_eq(fl_live_count(), live, "nothing is left behind");
+    assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

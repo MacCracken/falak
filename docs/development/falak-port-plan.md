@@ -490,4 +490,5 @@ entry built up by milestone with a **Breaking** section.
 - **2026-12-19, M5 is complete**, in two parts, with no new conflict.
 - **2026-12-19, M6 is complete**, in two parts, with no new conflict. §9's speed risk did not come true: the tree takes 2.5 times Rust's time, the least of any
   bench over 100 ns.
-- **2026-12-19, M7 is complete**, in two parts. It found one conflict that P4 had not, A30. Every bench of 1.1.0's has its twin.
+- **2026-12-19, M7 is complete**, in two parts. It found one conflict that P4 had not, A30, which the maintainer accepted the same day. Every bench of 1.1.0's has its twin.
+- **2026-12-19, M8 is complete**, in one part, with no new conflict; A17 also covers the ground track, which writes the same two steps out. The surface stands at 390 of 390.

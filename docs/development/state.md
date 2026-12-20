@@ -35,17 +35,30 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M6 part 1: bodies and systems, direct gravity, the integrators | done 2026-12-19 (c541952) |
 | M6 part 2: the Barnes–Hut tree, and the milestone's close | done 2026-12-19 (b849475). **M6 is complete** |
 | M7 part 1: propagation by Kepler's, Cowell's and Encke's methods | done 2026-12-19 (b79c051) |
-| M7 part 2: the Brouwer–Lyddane mean elements, and the milestone's close | done 2026-12-19, to be committed. **M7 is complete**; A30 waits for the maintainer |
-| M8: the soorat structs | next |
-| M9 | — |
+| M7 part 2: the Brouwer–Lyddane mean elements, and the milestone's close | done 2026-12-19 (9295eb4). **M7 is complete**; A30 accepted |
+| M8: the soorat structs | done 2026-12-19, to be committed. **M8 is complete**, and with it the surface: 390 of 390 items |
+| M9: the release | next |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
 
+### M8, 2026-12-19
+
+- **`src/soorat.cyr`**: an orbit's path with its speeds, in its plane or in the inertial frame; a transfer with its burns; a track over the ground; bodies with their names. Each of the five
+  records has its memory, its equality and its JSON, and a function that fails leaves the one it was given as it was.
+- **A17 reaches the ground track.** 1.1.0 writes the two steps of `kepler_to_state` out there, so the loss that A17 repairs is in it too. The port calls the repaired function. Over 20,000 drawn
+  orbits the two differ by 1.3·10⁻¹⁵ of the distance up to e = 0.8, and by 3·10⁻¹³ at most past it. The row in [ADR 007](../adr/007-port-api-divergences.md) names both functions now.
+- **Measured, and ported as it is**: 500 draws a kind against exact values. A path's speeds by vis-viva are at worst 9.4 of K = 16, at e to 1 − 10⁻⁸; its points 0.9; the Δv to the circular
+  orbit 3.2, also for a velocity almost the circle's own or almost along the radius.
+- **1,523 more golden rows**: 916 of paths, tracks, transfers and that Δv, the long ones by a digest of every number, and 607 of the five types' JSON.
+- **Planted faults**: 71. Six were missed at first. Four change no result. The other two are caught now: a burn with three numbers in its JSON, and counts whose product is 0 in a word.
+- **The gate**: all 56 steps pass in 385 s, none skipped; 100 % of the 279 public functions run.
+- **M8 closes** with its surface at 39 of 39 and its 13 Rust tests. 1.1.0 has no bench of these.
+
 ### M7 part 2, 2026-12-19
 
 - **`src/mean_elements.cyr`**: mean elements and their JSON, the first-order map of Brouwer and Lyddane from an orbit to them, with and without the slow terms, their drift under J2, and the way back.
-- **A new conflict, A30, which waits for the maintainer.** `mean_to_osculating` takes a small negative mean anomaly to (−π, π] by way of 2π, which leaves it only the digits that 2π has: 6·10⁻¹² rad
+- **A new conflict, A30, accepted by the maintainer.** `mean_to_osculating` takes a small negative mean anomaly to (−π, π] by way of 2π, which leaves it only the digits that 2π has: 6·10⁻¹² rad
   of the true anomaly just before the periapsis of an ellipse of e = 0.998, 10⁴ times what the inputs leave open. It is what A16 repairs in `propagate::kepler`. And ω is the rest of a sum
   that rounds at the size of the angles given. An angle already in (−π, π] stays as it is now, and Ω and ω are taken there first.
 - **The truth gate draws more**: ellipses to e = 0.999, and angles of any turn and near 0. At worst 6.4 of K = 16 over 2,868 rows of the four functions. Its own test ran again: 574 literals, none
@@ -432,15 +445,15 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: twenty-seven modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+- **Cyrius port**: twenty-eight modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
   `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated), `ephemeris`, `perturbation`,
-  `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert`, `nbody`, `barnes_hut`, `propagate`, `mean_elements` and `bridge`.
+  `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert`, `nbody`, `barnes_hut`, `propagate`, `mean_elements`, `soorat` and `bridge`.
 
 ## Tests
 
-4,802 assertions in twenty-one suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
-`frame` 66, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `mean_elements` 572, `nbody` 288, `numtext` 60, `orbit` 60, `parity` 20, `perturbation` 48, `propagate` 1,844,
-`state` 86, `transfer` 143. They replay 61,503 golden rows. Two fuzz harnesses. The Rust test ledger stands at 376 of 403 (389 unit, 5 integration,
+5,019 assertions in twenty-two suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
+`frame` 66, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `mean_elements` 572, `nbody` 288, `numtext` 60, `orbit` 60, `parity` 21, `perturbation` 48, `propagate` 1,844,
+`soorat` 216, `state` 86, `transfer` 143. They replay 63,026 golden rows. Two fuzz harnesses. The Rust test ledger stands at 389 of 403 (389 unit, 5 integration,
 9 doc).
 
 ## Dependencies
@@ -454,4 +467,5 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M8**: the structs that soorat draws from: orbit paths, ground tracks and transfer trajectories, with their JSON: 39 items of the surface and 13 tests.
+**M9**, the release: the pin at the current cyrius release, the last 14 tests of the ledger (5 integration, 9 doc), the 5 examples, the migration guide from ADR 007, the release workflow,
+the zugot recipe and the agnosticos page. `VERSION` waits for the maintainer's word.

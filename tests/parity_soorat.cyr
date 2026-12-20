@@ -1,0 +1,154 @@
+# parity_soorat.cyr — how tests/parity.tcyr replays the golden module `soorat` (scripts/oracle/emit/soorat.py).
+#
+# Every line is drawn over one that has a point already, so a refusal has something to leave alone.
+
+# Records the `n` f64s at `p`, or with `whole` at 0 nothing, their digest being the row's.
+fn _par_got_f64s(p, n, whole): i64 {
+    var k = 0;
+    while (k < n && whole == 1) {
+        _par_got_f(load64(p + 8 * k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# An orbit's path, in its plane or with `eci` turned: whole, or with `whole` at 0 its digest and how many points it has.
+fn _par_path_row(eci, whole, err: *FalakError, text: *FalakBuf): i64 {
+    var at = &_par_in_val;
+    var path: FalakOrbitPath;
+    var before: FalakOrbitPath;
+    var one: FalakOrbitalElements;
+    falak_orbit_path_init(&path, 0);
+    falak_orbital_elements_new(&one, 7000000.0, 0.5, 0.5, 0.0, 0.0, 0.0, 0);
+    falak_orbit_path_from_elements(&path, &one, 1.0, 1, 0);
+    falak_orbit_path_clone(&before, &path);
+    var mu: f64 = load64(at + 48);
+    var code = 0;
+    if (eci == 1) { code = falak_orbit_path_from_elements_eci(&path, at, mu, load64(at + 56), err); }
+    if (eci == 0) { code = falak_orbit_path_from_elements(&path, at, mu, load64(at + 56), err); }
+    if (code != FALAK_ERR_NONE) {
+        if (falak_orbit_path_eq(&path, &before) == 0) { _par_got(105, 0); }
+        _par_got_check(code, 0, 0.0, err, text);
+    } else {
+        var n = path.points.len;
+        if (whole == 0) {
+            var every: FalakBuf;
+            falak_buf_init(&every, 0);
+            var e = _falak_buf_append(&every, &path + offsetof(FalakOrbitPath, period), 1, 24);
+            e = e | _falak_buf_reserve(&every, 1 + n + n, 24);
+            e = e | _falak_buf_append(&every, path.points.ptr, n, 24);
+            var speeds = every.ptr + 24 * (n + 1);
+            memcpy(speeds, path.speeds.ptr, 8 * n);
+            if (e != FALAK_ERR_NONE) { _par_got(105, 0); }
+            _par_got(105, digest_of(every.ptr, 3 + 4 * n));
+            _par_got(105, n);
+            falak_buf_drop(&every);
+        } else {
+            _par_got_f(path.period);
+            _par_got_f(path.semi_major_axis);
+            _par_got_f(path.eccentricity);
+        }
+        _par_got_f64s(path.points.ptr, 3 * n, whole);
+        _par_got_f64s(path.speeds.ptr, path.speeds.len, whole);
+    }
+    falak_orbit_path_drop(&before);
+    return falak_orbit_path_drop(&path);
+}
+
+# A track over the ground, the same way; the turns of its points are the row's, or their sum.
+fn _par_track_row(whole, err: *FalakError, text: *FalakBuf): i64 {
+    var at = &_par_in_val;
+    var track: FalakGroundTrack;
+    var before: FalakGroundTrack;
+    var one: FalakOrbitalElements;
+    falak_ground_track_init(&track, 0);
+    falak_orbital_elements_new(&one, 7000000.0, 0.01, 0.5, 0.0, 0.0, 0.0, 0);
+    falak_ground_track_from_elements(&track, &one, 398600441800000.0, FALAK_J2000_JD, 1, 1, 0);
+    falak_ground_track_clone(&before, &track);
+    var code = falak_ground_track_from_elements(&track, at, load64(at + 48), load64(at + 56), load64(at + 64),
+      load64(at + 72), err);
+    if (code != FALAK_ERR_NONE) {
+        if (falak_ground_track_eq(&track, &before) == 0) { _par_got(105, 0); }
+        _par_got_check(code, 0, 0.0, err, text);
+    } else {
+        var n = track.points.len;
+        _par_got_f64s(track.points.ptr, 2 * n, whole);
+        _par_got_f64s(track.altitudes.ptr, track.altitudes.len, whole);
+        if (whole == 0) {
+            var every: FalakBuf;
+            falak_buf_init(&every, 0);
+            var e = _falak_buf_append(&every, track.points.ptr, 2 * n, 8);
+            e = e | _falak_buf_append(&every, track.altitudes.ptr, track.altitudes.len, 8);
+            if (e != FALAK_ERR_NONE) { _par_got(105, 0); }
+            _par_got(105, digest_of(every.ptr, every.len));
+            falak_buf_drop(&every);
+        }
+        var sum = 0;
+        var k = 0;
+        while (k < track.orbit_numbers.len) {
+            var turn = load64(track.orbit_numbers.ptr + 8 * k);
+            if (whole == 1) { _par_got(105, turn); }
+            sum = sum + turn;
+            k = k + 1;
+        }
+        if (whole == 0) { _par_got(105, sum); }
+        _par_got(105, n);
+    }
+    falak_ground_track_drop(&before);
+    return falak_ground_track_drop(&track);
+}
+
+# A transfer flown from a solution of Lambert's problem.
+fn _par_transfer_row(err: *FalakError, text: *FalakBuf): i64 {
+    var at = &_par_in_val;
+    var line: FalakTransferTrajectory;
+    var before: FalakTransferTrajectory;
+    var flat: f64[6];
+    flat[0] = 7000000.0;
+    flat[1] = 0.0;
+    flat[2] = 0.0;
+    flat[3] = 0.0;
+    flat[4] = 7546.0;
+    flat[5] = 0.0;
+    falak_transfer_trajectory_init(&line, 0);
+    falak_transfer_trajectory_from_lambert(&line, &flat, &flat, &flat, 1.0, 398600441800000.0, 2, 0);
+    falak_transfer_trajectory_clone(&before, &line);
+    var code = falak_transfer_trajectory_from_lambert(&line, at, at + 24, at + 48, load64(at + 96), load64(at + 104),
+      load64(at + 112), err);
+    if (code != FALAK_ERR_NONE) {
+        if (falak_transfer_trajectory_eq(&line, &before) == 0) { _par_got(105, 0); }
+        _par_got_check(code, 0, 0.0, err, text);
+    } else {
+        _par_got_f64s(line.points.ptr, 3 * line.points.len, 1);
+        var k = 0;
+        while (k < line.burns.len) {
+            _par_got(105, load64(line.burns.ptr + 16 * k));
+            _par_got_f(load64(line.burns.ptr + 16 * k + 8));
+            k = k + 1;
+        }
+        _par_got_f(line.total_delta_v);
+        _par_got_f(line.transfer_time);
+    }
+    falak_transfer_trajectory_drop(&before);
+    return falak_transfer_trajectory_drop(&line);
+}
+
+# soorat: one row's function, 1, or 0 for another.
+fn _par_soorat(fp, n, err: *FalakError, text: *FalakBuf): i64 {
+    if (n < 8 || memeq(fp, "soorat::", 8) == 0) { return 0; }
+    if (_par_eq(fp, n, "soorat::OrbitPath::from_elements") == 1) { return 1 | _par_path_row(0, 1, err, text); }
+    if (_par_eq(fp, n, "soorat::OrbitPath::from_elements(digest)") == 1) { return 1 | _par_path_row(0, 0, err, text); }
+    if (_par_eq(fp, n, "soorat::OrbitPath::from_elements_eci") == 1) { return 1 | _par_path_row(1, 1, err, text); }
+    if (_par_eq(fp, n, "soorat::OrbitPath::from_elements_eci(digest)") == 1) {
+        return 1 | _par_path_row(1, 0, err, text);
+    }
+    if (_par_eq(fp, n, "soorat::GroundTrack::from_elements") == 1) { return 1 | _par_track_row(1, err, text); }
+    if (_par_eq(fp, n, "soorat::GroundTrack::from_elements(digest)") == 1) { return 1 | _par_track_row(0, err, text); }
+    if (_par_eq(fp, n, "soorat::TransferTrajectory::from_lambert") == 1) { return 1 | _par_transfer_row(err, text); }
+    if (_par_eq(fp, n, "soorat::circular_departure_dv") == 1) {
+        var at = &_par_in_val;
+        _par_got_f(_falak_circular_departure_dv(at, load64(at + 24), at + 32, load64(at + 56)));
+        return 1;
+    }
+    return 0;
+}

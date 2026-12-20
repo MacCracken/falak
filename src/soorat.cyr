@@ -1,0 +1,711 @@
+# soorat.cyr — orbits as soorat draws them: paths with their speeds, transfers with their burns, tracks over the ground,
+# and bodies in their places.
+# spec: integration/soorat.rs
+#
+# These records own memory. `_init` and `_clone` make a new one and free nothing. Every other function takes one so
+# made, and replaces what it held, from the same owner, or leaves it as it was when it fails. `_drop` frees what it
+# holds. A program may read a list's `ptr` and `len`; what its elements are is said beside it.
+
+# ── records whose lists come first ──────────────────────────────────────────────────────────────────────────────────
+
+# List `k` of a record that begins with its lists.
+#must_use
+fn _falak_list(record, k): *FalakBuf {
+    return record + k * sizeof(FalakBuf);
+}
+
+# Makes a record of `size` bytes, `lists` of them lists, a new one: no list holds anything, and every number is 0.
+fn _falak_record_init(record, lists, size, owner): i64 {
+    memset(record, 0, size);
+    var k = 0;
+    while (k < lists) {
+        falak_buf_init(_falak_list(record, k), owner);
+        k = k + 1;
+    }
+    return FALAK_ERR_NONE;
+}
+
+# Frees the lists of a record and makes it a new one of the same owner.
+fn _falak_record_drop(record, lists, size): i64 {
+    var first: *FalakBuf = _falak_list(record, 0);
+    var owner = first.owner;
+    var k = 0;
+    while (k < lists) {
+        falak_buf_drop(_falak_list(record, k));
+        k = k + 1;
+    }
+    return _falak_record_init(record, lists, size, owner);
+}
+
+# Makes `dst`, a new record, a copy of `src`, whose lists have elements of these sizes. FALAK_ERR_OUT_OF_MEMORY leaves
+# it a new one.
+fn _falak_record_clone(dst, src, lists, size, size0, size1, size2): i64 {
+    var sizes: i64[3];
+    sizes[0] = size0;
+    sizes[1] = size1;
+    sizes[2] = size2;
+    var first: *FalakBuf = _falak_list(src, 0);
+    _falak_record_init(dst, lists, size, first.owner);
+    var k = 0;
+    while (k < lists) {
+        if (_falak_buf_clone(_falak_list(dst, k), _falak_list(src, k), sizes[k]) != FALAK_ERR_NONE) {
+            _falak_record_drop(dst, lists, size);
+            return FALAK_ERR_OUT_OF_MEMORY;
+        }
+        k = k + 1;
+    }
+    var numbers = lists * sizeof(FalakBuf);
+    memcpy(dst + numbers, src + numbers, size - numbers);
+    return FALAK_ERR_NONE;
+}
+
+# Puts `fresh` in the place of what `out` held, when `code` says it is whole, and frees the other of the two. Returns
+# `code`.
+fn _falak_record_replace(out, fresh, lists, size, code): i64 {
+    if (code != FALAK_ERR_NONE) {
+        _falak_record_drop(fresh, lists, size);
+        return code;
+    }
+    _falak_record_drop(out, lists, size);
+    memcpy(out, fresh, size);
+    return FALAK_ERR_NONE;
+}
+
+# The Allocator that a record draws from, as it was given.
+#must_use
+fn _falak_record_owner(record): i64 {
+    var first: *FalakBuf = _falak_list(record, 0);
+    return first.owner;
+}
+
+# 1 when list `k` of both holds equal f64s, `width` to an element.
+#must_use
+fn _falak_same_list(a, b, k, width): i64 {
+    var p: *FalakBuf = _falak_list(a, k);
+    var q: *FalakBuf = _falak_list(b, k);
+    return p.len == q.len && _falak_same_f64s(p.ptr, q.ptr, p.len * width) == 1;
+}
+
+# Refuses a count below 0, which a Rust count cannot be.
+fn _falak_check_count(n, what: cstring, err: *FalakError): i64 {
+    if (n >= 0) { return FALAK_ERR_NONE; }
+    return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "{s} must not be negative, got {i}", what, n);
+}
+
+# Makes room in list `k` of a record for `n` elements of `size` bytes.
+fn _falak_list_room(record, k, n, size, err: *FalakError): i64 {
+    var code = _falak_buf_reserve(_falak_list(record, k), n, size);
+    if (code != FALAK_ERR_NONE) { return _falak_fail(err, code, "{i} points", n, 0); }
+    return code;
+}
+
+# ── the path of an orbit ────────────────────────────────────────────────────────────────────────────────────────────
+
+# An ellipse as a line to draw.
+struct FalakOrbitPath {
+    # FalakVec3s along it, in the unit of the semi-major axis.
+    points: FalakBuf;
+    # The speed at each, f64s, to colour it by.
+    speeds: FalakBuf;
+    # In seconds.
+    period: f64;
+    semi_major_axis: f64;
+    eccentricity: f64;
+}
+
+# Makes `path` a new one with no point, whose memory comes from the Allocator `owner` (0: the freelist).
+fn falak_orbit_path_init(path: *FalakOrbitPath, owner): i64 {
+    return _falak_record_init(path, 2, sizeof(FalakOrbitPath), owner);
+}
+
+# Frees what `path` holds and leaves it with no point, with the same owner.
+fn falak_orbit_path_drop(path: *FalakOrbitPath): i64 {
+    return _falak_record_drop(path, 2, sizeof(FalakOrbitPath));
+}
+
+# Makes `dst`, a new path, a copy of `src` with memory of its own from the same owner. FALAK_ERR_OUT_OF_MEMORY leaves it
+# with no point.
+fn falak_orbit_path_clone(dst: *FalakOrbitPath, src: *FalakOrbitPath): i64 {
+    return _falak_record_clone(dst, src, 2, sizeof(FalakOrbitPath), sizeof(FalakVec3), 8, 0);
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_orbit_path_eq(a: *FalakOrbitPath, b: *FalakOrbitPath): i64 {
+    if (_falak_same_list(a, b, 0, 3) == 0 || _falak_same_list(a, b, 1, 1) == 0) { return 0; }
+    return a.period == b.period && a.semi_major_axis == b.semi_major_axis && a.eccentricity == b.eccentricity;
+}
+
+# Appends the path as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_orbit_path_to_json(path: *FalakOrbitPath, out: *FalakBuf): i64 {
+    var before = out.len;
+    var points: *FalakBuf = _falak_list(path, 0);
+    var speeds: *FalakBuf = _falak_list(path, 1);
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "points");
+    e = e | _falak_json_put_rows(out, points.ptr, points.len, 3) | _falak_json_put_key(out, "speeds");
+    e = e | _falak_json_put_f64_array(out, speeds.ptr, speeds.len);
+    e = e | _falak_json_put_key(out, "period") | _falak_json_put_f64(out, path.period);
+    e = e | _falak_json_put_key(out, "semi_major_axis") | _falak_json_put_f64(out, path.semi_major_axis);
+    e = e | _falak_json_put_key(out, "eccentricity") | _falak_json_put_f64(out, path.eccentricity);
+    e = e | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Reads the `n` bytes at `p` as the JSON of a path into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_orbit_path_from_json(out: *FalakOrbitPath, p, n, err: *FalakError): i64 {
+    var fresh: FalakOrbitPath;
+    falak_orbit_path_init(&fresh, _falak_record_owner(out));
+    var r: FalakJson;
+    var v = _falak_json_struct(&r, _falak_json_open(&r, p, n, err), 5);
+    _falak_json_f64_array(&r, _falak_json_field(&r, v, 0, "points"), 3, _falak_list(&fresh, 0));
+    _falak_json_f64_array(&r, _falak_json_field(&r, v, 1, "speeds"), 1, _falak_list(&fresh, 1));
+    fresh.period = _falak_json_f64(&r, _falak_json_field(&r, v, 2, "period"));
+    fresh.semi_major_axis = _falak_json_f64(&r, _falak_json_field(&r, v, 3, "semi_major_axis"));
+    fresh.eccentricity = _falak_json_f64(&r, _falak_json_field(&r, v, 4, "eccentricity"));
+    return _falak_record_replace(out, &fresh, 2, sizeof(FalakOrbitPath), _falak_json_close(&r));
+}
+
+# Fills `path`, a new one, with `n` points of the orbit: in its own plane, or with `eci` in the inertial frame.
+fn _falak_orbit_path_fill(path: *FalakOrbitPath, elements: *FalakOrbitalElements, mu: f64, n, eci,
+  err: *FalakError): i64 {
+    var a: f64 = elements.semi_major_axis;
+    var e: f64 = elements.eccentricity;
+    if (!(e < 1.0)) {
+        var open = "orbit path needs an elliptical orbit (e < 1), got e = {}";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, open, e, 0);
+    }
+    var period: f64 = 0.0;
+    var code = falak_orbital_period(&period, a, mu, err);
+    if (code == FALAK_ERR_NONE) { code = _falak_check_count(n, "orbit path: the number of points", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_list_room(path, 0, n, sizeof(FalakVec3), err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_list_room(path, 1, n, 8, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    path.period = period;
+    path.semi_major_axis = a;
+    path.eccentricity = e;
+    var points: *FalakBuf = _falak_list(path, 0);
+    var speeds: *FalakBuf = _falak_list(path, 1);
+    var plane: FalakVec3;
+    var k = 0;
+    while (k < n) {
+        var nu: f64 = _FALAK_TAU * f64_from(k) / f64_from(n);
+        var r: f64 = falak_radius_at_true_anomaly(a, e, nu);
+        var s, c = _falak_sin_cos(nu);
+        _falak_vec3_set(&plane, r * c, r * s, 0.0);
+        var at = points.ptr + k * sizeof(FalakVec3);
+        memcpy(at, &plane, sizeof(FalakVec3));
+        if (eci == 1) {
+            falak_perifocal_to_eci(at, &plane, elements.raan, elements.inclination, elements.argument_of_periapsis);
+        }
+        code = falak_vis_viva(speeds.ptr + 8 * k, r, a, mu, err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        k = k + 1;
+        points.len = k;
+        speeds.len = k;
+    }
+    return FALAK_ERR_NONE;
+}
+
+# Makes `out` the path of an ellipse in its own plane, x towards the periapsis: `num_points` points at even steps of the
+# true anomaly, all the way round, the last one short of the first. With μ in m³/s² and a in metres the speeds are in
+# m/s. Returns FALAK_ERR_NONE; or, with `out` as it was, FALAK_ERR_INVALID_PARAMETER for an orbit that is no ellipse, a
+# μ or a semi-major axis that is not positive or a negative count, FALAK_ERR_NON_FINITE, or FALAK_ERR_OUT_OF_MEMORY.
+fn falak_orbit_path_from_elements(out: *FalakOrbitPath, elements: *FalakOrbitalElements, mu: f64, num_points,
+  err: *FalakError): i64 {
+    var fresh: FalakOrbitPath;
+    falak_orbit_path_init(&fresh, _falak_record_owner(out));
+    var code = _falak_orbit_path_fill(&fresh, elements, mu, num_points, 0, err);
+    return _falak_record_replace(out, &fresh, 2, sizeof(FalakOrbitPath), code);
+}
+
+# The same in the inertial frame, turned by the orbit's node, inclination and periapsis.
+fn falak_orbit_path_from_elements_eci(out: *FalakOrbitPath, elements: *FalakOrbitalElements, mu: f64, num_points,
+  err: *FalakError): i64 {
+    var fresh: FalakOrbitPath;
+    falak_orbit_path_init(&fresh, _falak_record_owner(out));
+    var code = _falak_orbit_path_fill(&fresh, elements, mu, num_points, 1, err);
+    return _falak_record_replace(out, &fresh, 2, sizeof(FalakOrbitPath), code);
+}
+
+# ── bodies ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# A body to draw as a sphere.
+struct FalakCelestialBody {
+    # The bytes of its name, UTF-8.
+    name: FalakBuf;
+    # In au or in metres.
+    position: FalakVec3;
+    # In the same unit.
+    radius: f64;
+    # In kg.
+    mass: f64;
+}
+
+# Bodies to draw.
+struct FalakPlanetaryPositions {
+    # FalakCelestialBodys, each with a name of its own.
+    bodies: FalakBuf;
+}
+
+# Makes `body` a new one with no name, whose memory comes from the Allocator `owner` (0: the freelist).
+fn falak_celestial_body_init(body: *FalakCelestialBody, owner): i64 {
+    return _falak_record_init(body, 1, sizeof(FalakCelestialBody), owner);
+}
+
+# Frees the name of `body` and makes it a new one, with the same owner.
+fn falak_celestial_body_drop(body: *FalakCelestialBody): i64 {
+    return _falak_record_drop(body, 1, sizeof(FalakCelestialBody));
+}
+
+# Makes `dst`, a new body, a copy of `src` with a name of its own from the same owner. FALAK_ERR_OUT_OF_MEMORY leaves it
+# new.
+fn falak_celestial_body_clone(dst: *FalakCelestialBody, src: *FalakCelestialBody): i64 {
+    return _falak_record_clone(dst, src, 1, sizeof(FalakCelestialBody), 1, 0, 0);
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_celestial_body_eq(a: *FalakCelestialBody, b: *FalakCelestialBody): i64 {
+    var p: *FalakBuf = _falak_list(a, 0);
+    var q: *FalakBuf = _falak_list(b, 0);
+    if (p.len != q.len) { return 0; }
+    if (p.len > 0 && memeq(p.ptr, q.ptr, p.len) == 0) { return 0; }
+    return _falak_same_f64s(_falak_body_numbers(a), _falak_body_numbers(b), 5);
+}
+
+# The address of a body's five f64s, which come after its name.
+#must_use
+fn _falak_body_numbers(body): i64 {
+    return body + offsetof(FalakCelestialBody, position);
+}
+
+# Appends the body as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_celestial_body_to_json(body: *FalakCelestialBody, out: *FalakBuf): i64 {
+    var before = out.len;
+    var name: *FalakBuf = _falak_list(body, 0);
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "name");
+    e = e | _falak_json_put_text(out, name.ptr, name.len);
+    e = e | _falak_json_put_key(out, "position") | _falak_json_put_f64_array(out, _falak_body_numbers(body), 3);
+    e = e | _falak_json_put_key(out, "radius") | _falak_json_put_f64(out, body.radius);
+    e = e | _falak_json_put_key(out, "mass") | _falak_json_put_f64(out, body.mass);
+    e = e | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Puts the body that the node `v` is at `body`, a new one.
+fn _falak_json_celestial_body(r: *FalakJson, v, body: *FalakCelestialBody): i64 {
+    v = _falak_json_struct(r, v, 4);
+    _falak_json_text_into(r, _falak_json_field(r, v, 0, "name"), _falak_list(body, 0));
+    _falak_json_vec3(r, _falak_json_field(r, v, 1, "position"), _falak_body_numbers(body));
+    body.radius = _falak_json_f64(r, _falak_json_field(r, v, 2, "radius"));
+    body.mass = _falak_json_f64(r, _falak_json_field(r, v, 3, "mass"));
+    return 0;
+}
+
+# Reads the `n` bytes at `p` as the JSON of a body into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_celestial_body_from_json(out: *FalakCelestialBody, p, n, err: *FalakError): i64 {
+    var fresh: FalakCelestialBody;
+    falak_celestial_body_init(&fresh, _falak_record_owner(out));
+    var r: FalakJson;
+    _falak_json_celestial_body(&r, _falak_json_open(&r, p, n, err), &fresh);
+    return _falak_record_replace(out, &fresh, 1, sizeof(FalakCelestialBody), _falak_json_close(&r));
+}
+
+# The address of body k of a set, which has it.
+#must_use
+fn _falak_positions_body(set: *FalakPlanetaryPositions, k): *FalakCelestialBody {
+    var b: *FalakBuf = _falak_list(set, 0);
+    return b.ptr + k * sizeof(FalakCelestialBody);
+}
+
+# Makes `set` a new one with no body, whose memory comes from the Allocator `owner` (0: the freelist).
+fn falak_planetary_positions_init(set: *FalakPlanetaryPositions, owner): i64 {
+    return falak_buf_init(_falak_list(set, 0), owner);
+}
+
+# Frees the bodies of `set` with their names and leaves it with none, with the same owner.
+fn falak_planetary_positions_drop(set: *FalakPlanetaryPositions): i64 {
+    var b: *FalakBuf = _falak_list(set, 0);
+    var k = 0;
+    while (k < b.len) {
+        falak_celestial_body_drop(_falak_positions_body(set, k));
+        k = k + 1;
+    }
+    return falak_buf_drop(b);
+}
+
+# Makes `dst`, a new set, a copy of `src` with bodies and names of its own from the same owner. FALAK_ERR_OUT_OF_MEMORY
+# leaves it with no body.
+fn falak_planetary_positions_clone(dst: *FalakPlanetaryPositions, src: *FalakPlanetaryPositions): i64 {
+    var from: *FalakBuf = _falak_list(src, 0);
+    var to: *FalakBuf = _falak_list(dst, 0);
+    falak_planetary_positions_init(dst, from.owner);
+    var code = _falak_buf_reserve(to, from.len, sizeof(FalakCelestialBody));
+    while (to.len < from.len && code == FALAK_ERR_NONE) {
+        code = falak_celestial_body_clone(_falak_positions_body(dst, to.len), _falak_positions_body(src, to.len));
+        to.len = to.len + 1;
+    }
+    if (code != FALAK_ERR_NONE) { falak_planetary_positions_drop(dst); }
+    return code;
+}
+
+# 1 when the two have equal bodies in the same order, as Rust's `==` has it.
+#must_use
+fn falak_planetary_positions_eq(a: *FalakPlanetaryPositions, b: *FalakPlanetaryPositions): i64 {
+    var p: *FalakBuf = _falak_list(a, 0);
+    var q: *FalakBuf = _falak_list(b, 0);
+    if (p.len != q.len) { return 0; }
+    var k = 0;
+    while (k < p.len) {
+        if (falak_celestial_body_eq(_falak_positions_body(a, k), _falak_positions_body(b, k)) == 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Appends the set as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_planetary_positions_to_json(set: *FalakPlanetaryPositions, out: *FalakBuf): i64 {
+    var before = out.len;
+    var b: *FalakBuf = _falak_list(set, 0);
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "bodies");
+    e = e | _falak_json_put_list(out, b, &falak_celestial_body_to_json, sizeof(FalakCelestialBody));
+    e = e | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Reads the `n` bytes at `p` as the JSON of a set into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_planetary_positions_from_json(out: *FalakPlanetaryPositions, p, n, err: *FalakError): i64 {
+    var fresh: FalakPlanetaryPositions;
+    var owner = _falak_record_owner(out);
+    falak_planetary_positions_init(&fresh, owner);
+    var r: FalakJson;
+    var v = _falak_json_struct(&r, _falak_json_open(&r, p, n, err), 1);
+    var list = _falak_json_field(&r, v, 0, "bodies");
+    _falak_json_array(&r, list, 0 - 1);
+    var count = bayan_json_v_arr_len(list);
+    var b: *FalakBuf = _falak_list(&fresh, 0);
+    if (r.code == FALAK_ERR_NONE && _falak_buf_reserve(b, count, sizeof(FalakCelestialBody)) != FALAK_ERR_NONE) {
+        _falak_json_no_room(&r);
+    }
+    while (b.len < count && r.code == FALAK_ERR_NONE) {
+        var k = b.len;
+        falak_celestial_body_init(_falak_positions_body(&fresh, k), owner);
+        b.len = k + 1;                          # it is dropped with the others now, whatever it comes to hold
+        _falak_json_celestial_body(&r, bayan_json_v_arr_get(list, k), _falak_positions_body(&fresh, k));
+    }
+    var e = _falak_json_close(&r);
+    if (e != FALAK_ERR_NONE) {
+        falak_planetary_positions_drop(&fresh);
+        return e;
+    }
+    falak_planetary_positions_drop(out);
+    memcpy(out, &fresh, sizeof(FalakPlanetaryPositions));
+    return FALAK_ERR_NONE;
+}
+
+# ── a transfer ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Where a transfer burns: the point, by its number in the line, and the Δv there (m/s).
+struct FalakBurnMarker { point; delta_v: f64; }
+
+# A transfer as a line to draw.
+struct FalakTransferTrajectory {
+    # FalakVec3s along it.
+    points: FalakBuf;
+    # FalakBurnMarkers.
+    burns: FalakBuf;
+    # In m/s.
+    total_delta_v: f64;
+    # In seconds.
+    transfer_time: f64;
+}
+
+# Makes `t` a new one with no point, whose memory comes from the Allocator `owner` (0: the freelist).
+fn falak_transfer_trajectory_init(t: *FalakTransferTrajectory, owner): i64 {
+    return _falak_record_init(t, 2, sizeof(FalakTransferTrajectory), owner);
+}
+
+# Frees what `t` holds and leaves it with no point, with the same owner.
+fn falak_transfer_trajectory_drop(t: *FalakTransferTrajectory): i64 {
+    return _falak_record_drop(t, 2, sizeof(FalakTransferTrajectory));
+}
+
+# Makes `dst`, a new transfer, a copy of `src` with memory of its own from the same owner. FALAK_ERR_OUT_OF_MEMORY
+# leaves it with no point.
+fn falak_transfer_trajectory_clone(dst: *FalakTransferTrajectory, src: *FalakTransferTrajectory): i64 {
+    return _falak_record_clone(dst, src, 2, sizeof(FalakTransferTrajectory), sizeof(FalakVec3), sizeof(FalakBurnMarker),
+      0);
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_transfer_trajectory_eq(a: *FalakTransferTrajectory, b: *FalakTransferTrajectory): i64 {
+    var p: *FalakBuf = _falak_list(a, 1);
+    var q: *FalakBuf = _falak_list(b, 1);
+    if (_falak_same_list(a, b, 0, 3) == 0 || p.len != q.len) { return 0; }
+    var k = 0;
+    while (k < 16 * p.len) {
+        if (load64(p.ptr + k) != load64(q.ptr + k)) { return 0; }
+        if (_falak_same_f64s(p.ptr + k + 8, q.ptr + k + 8, 1) == 0) { return 0; }
+        k = k + sizeof(FalakBurnMarker);
+    }
+    return a.total_delta_v == b.total_delta_v && a.transfer_time == b.transfer_time;
+}
+
+# Appends a burn's mark as JSON, `[point,delta_v]`, to `out`.
+fn _falak_burn_marker_to_json(burn: *FalakBurnMarker, out: *FalakBuf): i64 {
+    var e = _falak_buf_cstr(out, "[") | _falak_buf_int(out, burn.point) | _falak_buf_cstr(out, ",");
+    return e | _falak_json_put_f64(out, burn.delta_v) | _falak_buf_cstr(out, "]");
+}
+
+# Puts the burn's mark that the node `v` is at `burn`.
+fn _falak_json_burn_marker(r: *FalakJson, v, burn: *FalakBurnMarker): i64 {
+    _falak_json_array(r, v, 2);
+    if (r.code != FALAK_ERR_NONE) { return 0; }
+    burn.point = _falak_json_int(r, bayan_json_v_arr_get(v, 0), 0, _FALAK_USIZE_MAX);
+    burn.delta_v = _falak_json_f64(r, bayan_json_v_arr_get(v, 1));
+    return 0;
+}
+
+# Appends the transfer as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_transfer_trajectory_to_json(t: *FalakTransferTrajectory, out: *FalakBuf): i64 {
+    var before = out.len;
+    var points: *FalakBuf = _falak_list(t, 0);
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "points");
+    e = e | _falak_json_put_rows(out, points.ptr, points.len, 3) | _falak_json_put_key(out, "burns");
+    e = e | _falak_json_put_list(out, _falak_list(t, 1), &_falak_burn_marker_to_json, sizeof(FalakBurnMarker));
+    e = e | _falak_json_put_key(out, "total_delta_v") | _falak_json_put_f64(out, t.total_delta_v);
+    e = e | _falak_json_put_key(out, "transfer_time") | _falak_json_put_f64(out, t.transfer_time);
+    e = e | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Reads the `n` bytes at `p` as the JSON of a transfer into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_transfer_trajectory_from_json(out: *FalakTransferTrajectory, p, n, err: *FalakError): i64 {
+    var fresh: FalakTransferTrajectory;
+    falak_transfer_trajectory_init(&fresh, _falak_record_owner(out));
+    var r: FalakJson;
+    var v = _falak_json_struct(&r, _falak_json_open(&r, p, n, err), 4);
+    _falak_json_f64_array(&r, _falak_json_field(&r, v, 0, "points"), 3, _falak_list(&fresh, 0));
+    var burns = _falak_json_field(&r, v, 1, "burns");
+    _falak_json_list(&r, burns, &_falak_json_burn_marker, sizeof(FalakBurnMarker), _falak_list(&fresh, 1));
+    fresh.total_delta_v = _falak_json_f64(&r, _falak_json_field(&r, v, 2, "total_delta_v"));
+    fresh.transfer_time = _falak_json_f64(&r, _falak_json_field(&r, v, 3, "transfer_time"));
+    return _falak_record_replace(out, &fresh, 2, sizeof(FalakTransferTrajectory), _falak_json_close(&r));
+}
+
+# The Δv (m/s) between the velocity `v` at a place, `r` from the centre, and that of the circular orbit there which goes
+# round in the same plane and sense: √(μ/r) along ĥ × r̂, h = r × v. Where v is along the radius there is no such plane,
+# and it is the difference of the speeds, the least it can be.
+#must_use
+fn _falak_circular_departure_dv(pos: *FalakVec3, r: f64, v: *FalakVec3, mu: f64): f64 {
+    var circular: f64 = f64_sqrt(mu / r);
+    var x: f64 = pos.x / r;
+    var y: f64 = pos.y / r;
+    var z: f64 = pos.z / r;
+    var hx: f64 = pos.y * v.z - pos.z * v.y;
+    var hy: f64 = pos.z * v.x - pos.x * v.z;
+    var hz: f64 = pos.x * v.y - pos.y * v.x;
+    var h: f64 = f64_sqrt(hx * hx + hy * hy + hz * hz);
+    var speed: f64 = f64_sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    if (h != h || h <= 0.000000000001 * r * speed) { return f64_abs(speed - circular); }
+    var dx: f64 = v.x - circular * ((hy * z - hz * y) / h);
+    var dy: f64 = v.y - circular * ((hz * x - hx * z) / h);
+    var dz: f64 = v.z - circular * ((hx * y - hy * x) / h);
+    return f64_sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+# Fills `t`, a new transfer, with `n` points, 2 at least, flown from r1 with the velocity v1.
+fn _falak_transfer_fill(t: *FalakTransferTrajectory, r1: *FalakVec3, r2: *FalakVec3, v1: *FalakVec3, v2: *FalakVec3,
+  tof: f64, mu: f64, n, err: *FalakError): i64 {
+    var code = _falak_list_room(t, 0, n, sizeof(FalakVec3), err);
+    if (code == FALAK_ERR_NONE) { code = _falak_list_room(t, 1, 2, sizeof(FalakBurnMarker), err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var points: *FalakBuf = _falak_list(t, 0);
+    var burns: *FalakBuf = _falak_list(t, 1);
+    var part: f64 = tof / f64_from(n - 1);
+    var step: f64 = _falak_min(part, 10.0);
+    var state: FalakStateVector;
+    falak_state_vector_new(&state, r1, v1);
+    memcpy(points.ptr, &state, sizeof(FalakVec3));
+    var k = 1;
+    while (k < n) {
+        var left: f64 = tof - f64_from(k - 1) * part;
+        code = falak_propagate_two_body(&state, &state, mu, _falak_min(part, left), step, err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        memcpy(points.ptr + k * sizeof(FalakVec3), &state, sizeof(FalakVec3));
+        k = k + 1;
+    }
+    points.len = n;
+    var far1: f64 = f64_sqrt(r1.x * r1.x + r1.y * r1.y + r1.z * r1.z);
+    var far2: f64 = f64_sqrt(r2.x * r2.x + r2.y * r2.y + r2.z * r2.z);
+    var dv1: f64 = _falak_circular_departure_dv(r1, far1, v1, mu);
+    var dv2: f64 = _falak_circular_departure_dv(r2, far2, v2, mu);
+    store64(burns.ptr, 0);
+    store64(burns.ptr + 8, load64(&dv1));
+    store64(burns.ptr + 16, n - 1);
+    store64(burns.ptr + 24, load64(&dv2));
+    burns.len = 2;
+    t.total_delta_v = dv1 + dv2;
+    t.transfer_time = tof;
+    return FALAK_ERR_NONE;
+}
+
+# Makes `out` the transfer from r1 to r2 that this solution of Lambert's problem is, with the time of flight and the μ
+# it was solved for: `num_points` points, 2 at least, flown by falak_propagate_two_body in steps of 10 s at most, and a
+# burn at either end, from and to the circular orbit there. Returns FALAK_ERR_NONE; or, with `out` as it was,
+# FALAK_ERR_INVALID_PARAMETER for a negative count or what that function refuses, FALAK_ERR_NON_FINITE, FALAK_ERR_MATH,
+# or FALAK_ERR_OUT_OF_MEMORY.
+fn falak_transfer_trajectory_from_lambert(out: *FalakTransferTrajectory, r1: *FalakVec3, r2: *FalakVec3,
+  solution: *FalakLambertSolution, tof: f64, mu: f64, num_points, err: *FalakError): i64 {
+    var code = _falak_check_count(num_points, "transfer trajectory: the number of points", err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var n = num_points;
+    if (n < 2) { n = 2; }
+    var fresh: FalakTransferTrajectory;
+    falak_transfer_trajectory_init(&fresh, _falak_record_owner(out));
+    var at = solution;
+    var v1: *FalakVec3 = _falak_vec3_at(at);
+    var v2: *FalakVec3 = _falak_vec3_at(at + offsetof(FalakLambertSolution, v2));
+    code = _falak_transfer_fill(&fresh, r1, r2, v1, v2, tof, mu, n, err);
+    return _falak_record_replace(out, &fresh, 2, sizeof(FalakTransferTrajectory), code);
+}
+
+# ── a track over the ground ─────────────────────────────────────────────────────────────────────────────────────────
+
+# A point of a map, in degrees.
+struct FalakMapPoint { latitude: f64; longitude: f64; }
+
+# Where a satellite is overhead, as a line on a map.
+struct FalakGroundTrack {
+    # FalakMapPoints along it.
+    points: FalakBuf;
+    # The height over each (km), f64s.
+    altitudes: FalakBuf;
+    # The turn that each is of, from 0, words.
+    orbit_numbers: FalakBuf;
+}
+
+# Makes `track` a new one with no point, whose memory comes from the Allocator `owner` (0: the freelist).
+fn falak_ground_track_init(track: *FalakGroundTrack, owner): i64 {
+    return _falak_record_init(track, 3, sizeof(FalakGroundTrack), owner);
+}
+
+# Frees what `track` holds and leaves it with no point, with the same owner.
+fn falak_ground_track_drop(track: *FalakGroundTrack): i64 {
+    return _falak_record_drop(track, 3, sizeof(FalakGroundTrack));
+}
+
+# Makes `dst`, a new track, a copy of `src` with memory of its own from the same owner. FALAK_ERR_OUT_OF_MEMORY leaves
+# it with no point.
+fn falak_ground_track_clone(dst: *FalakGroundTrack, src: *FalakGroundTrack): i64 {
+    return _falak_record_clone(dst, src, 3, sizeof(FalakGroundTrack), sizeof(FalakMapPoint), 8, 8);
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_ground_track_eq(a: *FalakGroundTrack, b: *FalakGroundTrack): i64 {
+    if (_falak_same_list(a, b, 0, 2) == 0 || _falak_same_list(a, b, 1, 1) == 0) { return 0; }
+    var p: *FalakBuf = _falak_list(a, 2);
+    var q: *FalakBuf = _falak_list(b, 2);
+    if (p.len != q.len) { return 0; }
+    return p.len == 0 || memeq(p.ptr, q.ptr, 8 * p.len) == 1;
+}
+
+# Appends the track as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_ground_track_to_json(track: *FalakGroundTrack, out: *FalakBuf): i64 {
+    var before = out.len;
+    var points: *FalakBuf = _falak_list(track, 0);
+    var heights: *FalakBuf = _falak_list(track, 1);
+    var turns: *FalakBuf = _falak_list(track, 2);
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "points");
+    e = e | _falak_json_put_rows(out, points.ptr, points.len, 2) | _falak_json_put_key(out, "altitudes");
+    e = e | _falak_json_put_f64_array(out, heights.ptr, heights.len) | _falak_json_put_key(out, "orbit_numbers");
+    e = e | _falak_json_put_int_array(out, turns.ptr, turns.len) | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Reads the `n` bytes at `p` as the JSON of a track into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_ground_track_from_json(out: *FalakGroundTrack, p, n, err: *FalakError): i64 {
+    var fresh: FalakGroundTrack;
+    falak_ground_track_init(&fresh, _falak_record_owner(out));
+    var r: FalakJson;
+    var v = _falak_json_struct(&r, _falak_json_open(&r, p, n, err), 3);
+    _falak_json_f64_array(&r, _falak_json_field(&r, v, 0, "points"), 2, _falak_list(&fresh, 0));
+    _falak_json_f64_array(&r, _falak_json_field(&r, v, 1, "altitudes"), 1, _falak_list(&fresh, 1));
+    _falak_json_int_array(&r, _falak_json_field(&r, v, 2, "orbit_numbers"), 0, _FALAK_U32_MAX, _falak_list(&fresh, 2));
+    return _falak_record_replace(out, &fresh, 3, sizeof(FalakGroundTrack), _falak_json_close(&r));
+}
+
+# Fills `track`, a new one, with `turns` turns of the orbit at `each` points a turn.
+fn _falak_ground_track_fill(track: *FalakGroundTrack, elements: *FalakOrbitalElements, mu: f64, epoch_jd: f64, turns,
+  each, err: *FalakError): i64 {
+    var period: f64 = 0.0;
+    var code = falak_orbital_period(&period, elements.semi_major_axis, mu, err);
+    if (code == FALAK_ERR_NONE) { code = _falak_check_count(turns, "ground track: the number of orbits", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_check_count(each, "ground track: the points per orbit", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (turns > _FALAK_U32_MAX) {
+        var many = "ground track: the number of orbits must fit a u32, got {i}";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, many, turns, 0);
+    }
+    if (turns > 0 && each > _FALAK_BUF_MAX / turns) {
+        return _falak_fail(err, FALAK_ERR_OUT_OF_MEMORY, "ground track: {i} points a turn, {i} turns", each, turns);
+    }
+    var n = turns * each;
+    code = _falak_list_room(track, 0, n, sizeof(FalakMapPoint), err);
+    if (code == FALAK_ERR_NONE) { code = _falak_list_room(track, 1, n, 8, err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_list_room(track, 2, n, 8, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var points: *FalakBuf = _falak_list(track, 0);
+    var heights: *FalakBuf = _falak_list(track, 1);
+    var numbers: *FalakBuf = _falak_list(track, 2);
+    var dt: f64 = period * f64_from(turns) / f64_from(n);
+    var gmst: f64 = falak_gmst(epoch_jd);
+    var state: FalakStateVector;
+    var fixed: FalakVec3;
+    var place: FalakGeodetic;
+    var k = 0;
+    while (k < n) {
+        var t: f64 = dt * f64_from(k);
+        code = falak_propagate_kepler_to_state(&state, elements, mu, t, err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        falak_eci_to_ecef(&fixed, _falak_position(&state), gmst + FALAK_EARTH_ROTATION_RATE * t);
+        code = falak_ecef_to_geodetic(&place, &fixed, err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        var latitude: f64 = _falak_to_degrees(place.latitude);
+        var longitude: f64 = _falak_to_degrees(place.longitude);
+        var height: f64 = place.altitude / 1000.0;
+        store64(points.ptr + 16 * k, load64(&latitude));
+        store64(points.ptr + 16 * k + 8, load64(&longitude));
+        store64(heights.ptr + 8 * k, load64(&height));
+        store64(numbers.ptr + 8 * k, k / each);
+        k = k + 1;
+    }
+    points.len = n;
+    heights.len = n;
+    numbers.len = n;
+    return FALAK_ERR_NONE;
+}
+
+# Makes `out` the track of an ellipse from the Julian date `epoch_jd` on: `num_orbits` turns at `points_per_orbit`
+# points a turn, even in time, the Earth turning under it. The motion is Kepler's, so the node stays. Returns
+# FALAK_ERR_NONE; or, with `out` as it was, FALAK_ERR_INVALID_PARAMETER for an orbit that is no ellipse, a μ that is not
+# positive or a count that a u32 or a Rust usize cannot be, FALAK_ERR_NON_FINITE, or FALAK_ERR_OUT_OF_MEMORY.
+fn falak_ground_track_from_elements(out: *FalakGroundTrack, elements: *FalakOrbitalElements, mu: f64, epoch_jd: f64,
+  num_orbits, points_per_orbit, err: *FalakError): i64 {
+    var fresh: FalakGroundTrack;
+    falak_ground_track_init(&fresh, _falak_record_owner(out));
+    var code = _falak_ground_track_fill(&fresh, elements, mu, epoch_jd, num_orbits, points_per_orbit, err);
+    return _falak_record_replace(out, &fresh, 3, sizeof(FalakGroundTrack), code);
+}

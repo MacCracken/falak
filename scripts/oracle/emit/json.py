@@ -13,7 +13,7 @@ from emit import jsonread as JR
 from model import jsontext as J
 from truth import cases as T
 
-TYPES = ["OrbitalElements", "Geodetic", "StateVector", "PlanetaryPosition", "LunarPosition", "RiseTransitSet", "EclipseInfo", "EclipseState", "AtmosphereParams", "LagrangePoints", "ImpulsiveBurn", "ScheduledBurn", "ManeuverPlan", "LowThrustTransfer", "HohmannTransfer", "BiEllipticTransfer", "PlaneChange", "CombinedManeuver", "LambertSolution", "Body", "AdaptiveOptions", "LambertMultiRev", "Planet", "Integrator", "OpeningCriterion", "MeanElements", "System"]
+TYPES = ["OrbitalElements", "Geodetic", "StateVector", "PlanetaryPosition", "LunarPosition", "RiseTransitSet", "EclipseInfo", "EclipseState", "AtmosphereParams", "LagrangePoints", "ImpulsiveBurn", "ScheduledBurn", "ManeuverPlan", "LowThrustTransfer", "HohmannTransfer", "BiEllipticTransfer", "PlaneChange", "CombinedManeuver", "LambertSolution", "Body", "AdaptiveOptions", "LambertMultiRev", "Planet", "Integrator", "OpeningCriterion", "MeanElements", "System", "OrbitPath", "CelestialBody", "PlanetaryPositions", "TransferTrajectory", "GroundTrack"]
 def system(rng):
     """A system that is valid: one to four bodies."""
     place = lambda: [rng.choice((0.0, -0.0, rng.uniform(-1e11, 1e11), 5e-324)) for _ in range(3)]
@@ -88,6 +88,8 @@ def type_docs(ty, rng):
         docs += [obj(parts[:k] + parts[k + 1:]), obj(parts + [parts[k]]), *map(swap, ("null", "true", "0", "-1", "1.5", '"1"', "{}", "[]"))]
         if t[0] == "[":
             docs += map(swap, ("[1]", "[1,2]", "[1,2,3]", "[1,2,3,4]", "[1,2,null]", '[1,"2",3]', "[1,2,3,]", "[[1],2,3]", "[1,2,1e999]"))
+        if t == "Vec<(usize,f64)>":
+            docs += map(swap, ("[[1,2.5,3]]", "[[1]]", "[[1.5,2]]", "[[-1,2]]", "[[0,null]]", '[["0",1]]', "[[0,1],[2]]", "[[0,1],[9223372036854775807,2]]", "[[9223372036854775808,2]]", "[[18446744073709551616,2]]", '[{"0":1,"1":2}]'))
         if t.startswith("Vec<"):
             docs += map(swap, ("[[]]", "[{}]", "[null]", "[1]", x[:-1] + ",null]" if (x := rows[0][k]) != "[]" else "[[[]]]"))
     docs = [d.encode() for d in docs]

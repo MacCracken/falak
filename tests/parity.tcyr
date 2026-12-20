@@ -31,6 +31,7 @@ include "src/nbody.cyr"
 include "src/barnes_hut.cyr"
 include "src/propagate.cyr"
 include "src/mean_elements.cyr"
+include "src/soorat.cyr"
 include "src/bridge.cyr"
 include "tests/parity_const.cyr"
 include "tests/parity_core.cyr"
@@ -38,6 +39,7 @@ include "tests/parity_fns.cyr"
 include "tests/cluster.cyr"
 include "tests/parity_nbody.cyr"
 include "tests/parity_propagate.cyr"
+include "tests/parity_soorat.cyr"
 include "tests/parity_json.cyr"
 
 # Records an f64 output.
@@ -264,6 +266,7 @@ fn _par_error(fp, n): i64 {
     if (known == 0) { known = _par_plan_row(fp, n); }
     if (known == 0) { known = _par_nbody(fp, n, &err, &out); }
     if (known == 0) { known = _par_propagate(fp, n, &err, &out); }
+    if (known == 0) { known = _par_soorat(fp, n, &err, &out); }
     if (known == 0) { known = _par_error_row(fp, n, &err, &out); }
     falak_error_drop(&err);
     falak_buf_drop(&out);

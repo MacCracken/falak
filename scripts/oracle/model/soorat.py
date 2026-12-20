@@ -47,8 +47,8 @@ def orbit_path(elements, mu, num_points, eci):
 
 def circular_departure_dv(pos, r, v_transfer, mu):
     v = v_transfer
-    v_circ_mag = sqrt(mu / r)
-    r_hat = (pos[0] / r, pos[1] / r, pos[2] / r)
+    v_circ_mag = sqrt(div(mu, r))
+    r_hat = (div(pos[0], r), div(pos[1], r), div(pos[2], r))
     h = (pos[1] * v[2] - pos[2] * v[1], pos[2] * v[0] - pos[0] * v[2], pos[0] * v[1] - pos[1] * v[0])
     h_mag = sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2])
     v_mag = sqrt(powi(v[0], 2) + powi(v[1], 2) + powi(v[2], 2))
@@ -86,8 +86,7 @@ def ground_track(elements, mu, epoch_jd, num_orbits, points_per_orbit):
     points, altitudes, orbit_numbers = [], [], []
     for i in range(total_points):
         t = dt * float(i)
-        prop = propagate.kepler(elements, mu, t)
-        state = kepler.elements_to_state(prop, mu)
+        state = propagate.kepler_to_state(elements, mu, t)                  # 1.1.0 goes by way of the true anomaly here too (A17)
         gmst_t = gmst0 + ephemeris.EARTH_ROTATION_RATE * t
         geo = frame.ecef_to_geodetic(frame.eci_to_ecef(state.position, gmst_t))
         points.append((to_degrees(geo.latitude), to_degrees(geo.longitude)))
