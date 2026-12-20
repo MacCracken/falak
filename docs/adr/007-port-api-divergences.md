@@ -105,6 +105,13 @@ radius moves the result by as much. It is changed under D4, as a formula that lo
 |---|---|---|---|---|---|
 | A29 | `low_thrust_spiral`: `delta_v`, and through it `transfer_time` and `revolutions` | `\|v₁ − v₂\|` and `v₁⁴ − v₂⁴`, differences of nearly equal speeds | the difference from the radii, v²(Δr/r)/(v₁ + v₂) with the inner orbit's v, as in A21; the fourth powers in their factors | 8e-9 of it for radii 1 to 100 m apart, 7e-7 for less than a metre | 4e-16, and 8e-16 for the turns |
 
+**A30 was found while M7 was ported, and waits for the maintainer.** It is the loss that A16 repairs in `propagate::kepler`, in the maps of the mean
+elements. The truth gate did not show it because it drew no ellipse longer than e = 0.75 and no angle outside [0, 2π); it draws both now.
+
+| # | Function | 1.1.0 | The port | 1.1.0's error | The port's |
+|---|---|---|---|---|---|
+| A30 | `mean_to_osculating`, and for angles of another turn `osculating_to_mean` and `osculating_to_mean_brouwer` | a small negative M is taken to (−π, π] by way of 2π, and ω is what is left of a sum of Ω, ω and M as they are given | an angle that is in (−π, π] already stays as it is, and Ω and ω are taken there before the sum | the true anomaly by 6e-12 rad just before the periapsis at e = 0.998, 10⁴ times what the inputs leave open; ω by up to 2e-14 for angles of up to 50 rad | 14 of 16 at worst over some 7,500 rows, and mostly under 4 |
+
 `planetary_position` is not here: it is JPL's Table 1 to the digit. What changes is its documentation, which calls JPL's
 nominal errors the accuracy. They hold as rms errors, not as limits ([P8](../development/port-parity.md)).
 

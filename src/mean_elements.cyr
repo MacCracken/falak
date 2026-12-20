@@ -1,0 +1,421 @@
+# mean_elements.cyr — the mean elements of Brouwer and Lyddane: an orbit without the swings that J2 gives it, how they
+# drift, and the way back.
+# spec: propagate.rs
+#
+# The map is the first-order one of Schaub and Junkins, Analytical Mechanics of Space Systems, appendix F, with the
+# known correction to F.11. Lyddane's form has no 1/e and no 1/sin i, so it holds for a circle and over the equator,
+# where of ω and M, or of Ω and ω, only the sum means something. What it leaves out is of the order of J2². Lengths are
+# in metres, times in seconds and angles in radians. A function that fails leaves its `out` as it was.
+
+# ── the elements ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Mean elements. Those of falak_propagate_osculating_to_mean are averaged over a turn: they still drift, and still swing
+# slowly with 2ω. Those of falak_propagate_osculating_to_mean_brouwer are Brouwer's own and only drift, and are what
+# falak_propagate_mean_to_osculating takes.
+struct FalakMeanElements {
+    semi_major_axis: f64;
+    # From 0 to below 1.
+    eccentricity: f64;
+    # From 0 to π.
+    inclination: f64;
+    raan: f64;
+    argument_of_periapsis: f64;
+    mean_anomaly: f64;
+}
+
+# The fields of mean elements in their JSON.
+#must_use
+fn _falak_mean_elements_shape(): cstring {
+    return "1semi_major_axis\01eccentricity\01inclination\01raan\01argument_of_periapsis\01mean_anomaly\0";
+}
+
+# Checks mean elements: finite, an axis above 0, an eccentricity in [0, 1) and an inclination in [0, π].
+fn _falak_check_mean(m: *FalakMeanElements, context: cstring, err: *FalakError): i64 {
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var code = falak_require_all_finite(m, 6, context, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (m.semi_major_axis <= 0.0) {
+        return _falak_fail(err, bad, "{s}: semi-major axis must be positive, got {}", context, m.semi_major_axis);
+    }
+    return _falak_check_shape(m.eccentricity, m.inclination, context, err);
+}
+
+# Checks that an eccentricity is in [0, 1), and then that an inclination is in [0, π].
+fn _falak_check_shape(e: f64, i: f64, context: cstring, err: *FalakError): i64 {
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    if (!(e >= 0.0 && e < 1.0)) {
+        return _falak_fail(err, bad, "{s}: eccentricity must be in [0, 1), got {}", context, e);
+    }
+    if (i >= 0.0 && i <= _FALAK_PI) { return FALAK_ERR_NONE; }
+    return _falak_fail(err, bad, "{s}: inclination must be in [0, pi], got {}", context, i);
+}
+
+# Makes `out` these mean elements, checked; angles are kept as given. Returns FALAK_ERR_NONE, FALAK_ERR_NON_FINITE, or
+# FALAK_ERR_INVALID_PARAMETER for an axis that is not positive, an eccentricity outside [0, 1) or an inclination outside
+# [0, π].
+fn falak_mean_elements_new(out: *FalakMeanElements, semi_major_axis: f64, eccentricity: f64, inclination: f64,
+  raan: f64, argument_of_periapsis: f64, mean_anomaly: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::propagate::new");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var m: FalakMeanElements;
+    m.semi_major_axis = semi_major_axis;
+    m.eccentricity = eccentricity;
+    m.inclination = inclination;
+    m.raan = raan;
+    m.argument_of_periapsis = argument_of_periapsis;
+    m.mean_anomaly = mean_anomaly;
+    var code = _falak_check_mean(&m, "MeanElements::new", err);
+    if (code == FALAK_ERR_NONE) { memcpy(out, &m, sizeof(FalakMeanElements)); }
+    return code;
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_mean_elements_eq(a: *FalakMeanElements, b: *FalakMeanElements): i64 {
+    return _falak_same_f64s(a, b, 6);
+}
+
+# Appends the elements as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_mean_elements_to_json(m: *FalakMeanElements, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, m, _falak_mean_elements_shape());
+}
+
+# Reads the `n` bytes at `p` as the JSON of mean elements into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE
+# or FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0. They are not checked, as in
+# 1.1.0: the functions that take them do that.
+fn falak_mean_elements_from_json(out: *FalakMeanElements, p, n, err: *FalakError): i64 {
+    return _falak_json_read_record(out, _falak_mean_elements_shape(), p, n, err);
+}
+
+# ── the map ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# The true and the mean anomaly, both in (−π, π], of a true one.
+#must_use
+fn _falak_anomalies_from_true(true_anomaly: f64, e: f64): (f64, f64) {
+    var f: f64 = _falak_wrap_pi(true_anomaly);
+    var s, c = _falak_sin_cos(0.5 * f);
+    var ecc_anom: f64 = 2.0 * _falak_atan2(f64_sqrt(1.0 - e) * s, f64_sqrt(1.0 + e) * c);
+    var sine: f64 = _falak_sin(ecc_anom);
+    return (f, ecc_anom - e * sine);
+}
+
+# Puts the true and the mean anomaly, both in (−π, π], of a mean one at `out`.
+fn _falak_anomalies_from_mean(out, mean_anomaly: f64, e: f64, err: *FalakError): i64 {
+    var m: f64 = _falak_wrap_pi(mean_anomaly);
+    var ecc_anom: f64 = 0.0;                             # lit: the solver's answer goes there
+    var code = _falak_kepler_signed(&ecc_anom, m, e, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var s, c = _falak_sin_cos(0.5 * ecc_anom);
+    var f: f64 = 2.0 * _falak_atan2(f64_sqrt(1.0 + e) * s, f64_sqrt(1.0 - e) * c);
+    store64(out, load64(&f));
+    store64(out + 8, load64(&m));
+    return FALAK_ERR_NONE;
+}
+
+# Brouwer's first-order map under J2, from mean elements to osculating ones for a `sign` of 1 and back for one of −1,
+# which takes γ₂ for −γ₂. `f` and `m` are the true and the mean anomaly of the elements given, both in (−π, π]. With
+# `long_period` the terms in 2ω are in it too: they have 1/(1 − 5cos²i) and its square, so the caller keeps away from
+# the critical inclination. `out` is six f64s: a, e, i, Ω and ω in [0, 2π), and M in [−π, π].
+fn _falak_brouwer_map(out: *FalakMeanElements, a: f64, e: f64, inclination: f64, raan: f64, argp: f64, f: f64, m: f64,
+  j2: f64, r_body: f64, sign: f64, long_period): i64 {
+    # The sum for ω would round at the size of the angles given, whatever turn they are of.
+    var node: f64 = _falak_wrap_pi(raan);
+    var w: f64 = _falak_wrap_pi(argp);
+    # A retrograde orbit is worked out as its mirror image, i to π − i and Ω to −Ω, which keeps sin(i/2) well clear of
+    # 1.
+    var i: f64 = inclination;
+    var retrograde = i > _FALAK_FRAC_PI_2;
+    if (retrograde) {
+        i = _FALAK_PI - i;
+        node = -node;
+    }
+    var eta2: f64 = 1.0 - e * e;
+    var eta: f64 = f64_sqrt(eta2);
+    var eta3: f64 = eta2 * eta;
+    var eta6: f64 = eta3 * eta3;
+    var gamma2: f64 = sign * 0.5 * j2 * (r_body / a) * (r_body / a);
+    var gamma2p: f64 = gamma2 / (eta2 * eta2);
+    var sf, cf = _falak_sin_cos(f);
+    var a_r: f64 = (1.0 + e * cf) / eta2;                # a/r
+    var a_r3: f64 = a_r * a_r * a_r;
+    var are2: f64 = a_r * a_r * eta2;
+    var sin_i, cos_i = _falak_sin_cos(i);
+    var c2: f64 = cos_i * cos_i;
+    var s2: f64 = sin_i * sin_i;
+    var two_w: f64 = 2.0 * w;
+    var s_w1, c_w1 = _falak_sin_cos(two_w + f);
+    var s_w2, c_w2 = _falak_sin_cos(two_w + 2.0 * f);
+    var s_w3, c_w3 = _falak_sin_cos(two_w + 3.0 * f);
+
+    # F.7, F.9, F.10, F.13 and F.12. The cubic in cos ν is ((1 + e cos ν)³ − 1)/e, which has no 1/e.
+    var a_new: f64 = a + a * gamma2 * ((3.0 * c2 - 1.0) * (a_r3 - 1.0 / eta3) + 3.0 * s2 * a_r3 * c_w2);
+    var cubic: f64 = 3.0 * cf + 3.0 * e * cf * cf + e * e * cf * cf * cf;
+    var swing: f64 = (3.0 * c2 - 1.0) * (e * eta + e / (1.0 + eta) + cubic) + 3.0 * s2 * (e + cubic) * c_w2;
+    var de: f64 = 0.5 * eta2 * (gamma2 / eta6 * swing - gamma2p * s2 * (3.0 * c_w1 + c_w3));
+    var di: f64 = 0.5 * gamma2p * cos_i * sin_i * (3.0 * c_w2 + 3.0 * e * c_w1 + e * c_w3);
+    var centre: f64 = f - m + e * sf;
+    var trig: f64 = 3.0 * s_w2 + 3.0 * e * s_w1 + e * s_w3;
+    var dnode: f64 = -0.5 * gamma2p * cos_i * (6.0 * centre - trig);
+    var by_w: f64 = (-are2 - a_r + 1.0) * s_w1 + (are2 + a_r + 1.0 / 3.0) * s_w3;
+    var by_f: f64 = 2.0 * (3.0 * c2 - 1.0) * (are2 + a_r + 1.0) * sf;
+    var e_dm: f64 = -0.25 * gamma2p * eta3 * (by_f + 3.0 * s2 * by_w);
+    # F.11, the mean longitude M + ω + Ω, with its correction, the last term.
+    var turn: f64 = 0.25 * gamma2p * (-6.0 * (1.0 - 5.0 * c2) * centre + (3.0 - 5.0 * c2) * trig);
+    var longitude: f64 = m + w + node + turn + dnode - e / (eta * (1.0 + eta)) * e_dm;
+
+    if (long_period == 1 && gamma2 != 0.0) {
+        var crit: f64 = 1.0 - 5.0 * c2;                  # 0 at the critical inclination
+        var ratio: f64 = (1.0 - 15.0 * c2) / crit;
+        var k: f64 = s2 * ratio;
+        var s_2w, c_2w = _falak_sin_cos(two_w);
+        var g8: f64 = 0.125 * gamma2p;
+        var e2: f64 = e * e;
+        de = de + g8 * e * eta2 * k * c_2w;
+        di = di - g8 * e2 * sin_i * cos_i * ratio * c_2w;
+        e_dm = e_dm + g8 * e * eta3 * k * s_2w;
+        var slow: f64 = 11.0 + 80.0 * c2 / crit + 200.0 * c2 * c2 / (crit * crit);
+        var dnode_long: f64 = -g8 * e2 * cos_i * slow * s_2w;
+        dnode = dnode + dnode_long;
+        var dl: f64 = g8 * eta3 * k * s_2w;
+        var dg: f64 = 2.0 + e2 - 11.0 * (2.0 + 3.0 * e2) * c2 - 40.0 * (2.0 + 5.0 * e2) * c2 * c2 / crit;
+        dg = dg - 400.0 * e2 * c2 * c2 * c2 / (crit * crit);
+        dg = -0.5 * g8 * dg * s_2w;
+        longitude = longitude + (dl + dg + dnode_long);
+    }
+
+    # Lyddane's way to e and M, F.14 to F.17, and to i and Ω, F.18 to F.21; ω is what is left of the longitude.
+    var sm, cm = _falak_sin_cos(m);
+    var e_plus: f64 = e + de;
+    var d1: f64 = e_plus * sm + e_dm * cm;
+    var d2: f64 = e_plus * cm - e_dm * sm;
+    var m_new: f64 = _falak_atan2(d1, d2);
+    var sh, ch = _falak_sin_cos(0.5 * i);
+    var so, co = _falak_sin_cos(node);
+    var s_half: f64 = sh + 0.5 * ch * di;
+    var d3: f64 = s_half * so + sh * dnode * co;
+    var d4: f64 = s_half * co - sh * dnode * so;
+    var node_new: f64 = _falak_atan2(d3, d4);
+    var half_sin: f64 = _falak_min(_falak_hypot(d3, d4), 1.0);
+    var i_new: f64 = 2.0 * _falak_asin(half_sin);
+    out.semi_major_axis = a_new;
+    out.eccentricity = _falak_hypot(d1, d2);
+    out.argument_of_periapsis = _falak_wrap_two_pi(longitude - m_new - node_new);
+    if (retrograde) {
+        i_new = _FALAK_PI - i_new;
+        node_new = -node_new;
+    }
+    out.inclination = i_new;
+    out.raan = _falak_wrap_two_pi(node_new);
+    out.mean_anomaly = m_new;
+    return 0;
+}
+
+# 1 when a map's result is an orbit: finite, a above 0 and e below 1.
+#must_use
+fn _falak_map_holds(m: *FalakMeanElements): i64 {
+    return falak_require_all_finite(m, 6, "", 0) == FALAK_ERR_NONE && m.semi_major_axis > 0.0 && m.eccentricity < 1.0;
+}
+
+# ── from an orbit to its mean elements ──────────────────────────────────────────────────────────────────────────────
+
+# Makes `out` the mean elements of an ellipse without the swings of a turn and of half of one that J2 gives them. They
+# are good to about J2²: for a = 8000 km, e = 0.1 and i = 50° the semi-major axis still varies by 10 m, for 12 km
+# without this. It holds at any inclination. `mu` is checked and not used. Returns FALAK_ERR_NONE; FALAK_ERR_NON_FINITE;
+# FALAK_ERR_INVALID_PARAMETER for an orbit that is no ellipse, an inclination outside [0, π], or a length or a μ that is
+# not positive; or FALAK_ERR_MATH when J2 is too much for a first-order theory, as it is near e = 1.
+fn falak_propagate_osculating_to_mean(out: *FalakMeanElements, osc: *FalakOrbitalElements, mu: f64, j2: f64,
+  r_body: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::propagate::osculating_to_mean");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var context = "propagate::osculating_to_mean";
+    var a: f64 = osc.semi_major_axis;
+    var e: f64 = osc.eccentricity;
+    var i: f64 = osc.inclination;
+    var code = falak_require_all_finite(osc, 6, context, err);
+    if (code == FALAK_ERR_NONE) { code = _falak_finite_constants(mu, j2, r_body, context, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (!(e >= 0.0 && e < 1.0)) {
+        return _falak_fail(err, bad, "osculating-to-mean conversion requires elliptical orbit", 0, 0);
+    }
+    if (mu <= 0.0 || r_body <= 0.0 || a <= 0.0) {
+        return _falak_fail(err, bad, "mu, r_body and the semi-major axis must be positive", 0, 0);
+    }
+    if (!(i >= 0.0 && i <= _FALAK_PI)) {
+        return _falak_fail(err, bad, "inclination must be in [0, pi], got {}", i, 0);
+    }
+    var mean: FalakMeanElements;
+    var f, m = _falak_anomalies_from_true(osc.true_anomaly, e);
+    _falak_brouwer_map(&mean, a, e, i, osc.raan, osc.argument_of_periapsis, f, m, j2, r_body, -1.0, 0);
+    if (_falak_map_holds(&mean) == 0) {
+        var too_much = "{s}: first-order J2 theory not applicable (mean a={}, e={}); "
+            + "J2 correction is too large for this orbit";
+        return _falak_fail4(err, FALAK_ERR_MATH, too_much, context, mean.semi_major_axis, mean.eccentricity, 0);
+    }
+    mean.mean_anomaly = _falak_wrap_two_pi(mean.mean_anomaly);
+    memcpy(out, &mean, sizeof(FalakMeanElements));
+    return FALAK_ERR_NONE;
+}
+
+# Refuses a μ, a J2 or a body's radius that is not finite.
+fn _falak_finite_constants(mu: f64, j2: f64, r_body: f64, context: cstring, err: *FalakError): i64 {
+    var code = falak_require_finite(mu, context, err);
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite(j2, context, err); }
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite(r_body, context, err); }
+    return code;
+}
+
+# The same, and a μ or a radius that is not positive: what both of Brouwer's conversions ask.
+fn _falak_check_constants(mu: f64, j2: f64, r_body: f64, context: cstring, err: *FalakError): i64 {
+    var code = _falak_finite_constants(mu, j2, r_body, context, err);
+    if (code != FALAK_ERR_NONE || (mu > 0.0 && r_body > 0.0)) { return code; }
+    var positive = "{s}: mu and r_body must be positive (mu={}, r_body={})";
+    return _falak_fail4(err, FALAK_ERR_INVALID_PARAMETER, positive, context, mu, r_body, 0);
+}
+
+# Refuses an orbit that Brouwer's terms in 2ω do not hold for: with FALAK_ERR_MATH when γ₂′ = (J2/2)(R/p)² is over 0.01,
+# and with FALAK_ERR_INVALID_PARAMETER where (1 − 5cos²i)² is under 100γ₂′, the band about the critical inclination,
+# 63.43° or 116.57°, where those terms are no longer small.
+fn _falak_check_band(a: f64, e: f64, i: f64, j2: f64, r_body: f64, context: cstring, err: *FalakError): i64 {
+    var eta2: f64 = 1.0 - e * e;
+    var ratio: f64 = r_body / a;
+    var gamma2p: f64 = 0.5 * f64_abs(j2) * ratio * ratio / (eta2 * eta2);
+    if (gamma2p > _FALAK_MAX_GAMMA2P) {
+        var too_much = "{s}: first-order J2 theory not applicable (γ₂' = (J2/2)(R/p)² = {:.3e} > {}); "
+            + "J2 correction is too large for this orbit";
+        return _falak_fail4(err, FALAK_ERR_MATH, too_much, context, gamma2p, _FALAK_MAX_GAMMA2P, 0);
+    }
+    var cosine: f64 = _falak_cos(i);
+    var crit: f64 = 1.0 - 5.0 * cosine * cosine;
+    if (crit * crit < _FALAK_CRITICAL_BAND_FACTOR * gamma2p) {
+        var half_width: f64 = f64_sqrt(_FALAK_CRITICAL_BAND_FACTOR * gamma2p);
+        var inside = "{s}: inclination {:.4}° is inside the critical-inclination band |1 − 5cos²i| < {:.4} "
+            + "(|1 − 5cos²i| = {:.4}), where the Brouwer long-period J2 terms are singular; use osculating_to_mean "
+            + "(short-period terms only) instead";
+        return _falak_fail4(err, FALAK_ERR_INVALID_PARAMETER, inside, context, _falak_to_degrees(i), half_width,
+          f64_abs(crit));
+    }
+    return FALAK_ERR_NONE;
+}
+
+# Fails when the result of one of Brouwer's conversions is no orbit.
+fn _falak_check_map(m: *FalakMeanElements, context: cstring, err: *FalakError): i64 {
+    if (_falak_map_holds(m) == 1) { return FALAK_ERR_NONE; }
+    var too_much = "{s}: first-order J2 theory not applicable (a={}, e={}); J2 correction is too large for this orbit";
+    return _falak_fail4(err, FALAK_ERR_MATH, too_much, context, m.semi_major_axis, m.eccentricity, 0);
+}
+
+# Makes `out` Brouwer's mean elements of an ellipse, without its slow swings with 2ω either. Under J2 their a, e and i
+# stay and their angles move evenly, as falak_propagate_mean_elements moves them. Then
+# falak_propagate_mean_to_osculating gives the orbit again: together they carry a low orbit a day in half a kilometre,
+# with no integration. It fails as falak_propagate_osculating_to_mean does, and besides with FALAK_ERR_INVALID_PARAMETER
+# near the critical inclination, for the Earth within 3° of 63.4° or 116.6° in a low orbit and half a degree in a high
+# one; there use that function. Where (J2/2)(R/p)² is over 0.01 it is FALAK_ERR_MATH.
+fn falak_propagate_osculating_to_mean_brouwer(out: *FalakMeanElements, osc: *FalakOrbitalElements, mu: f64, j2: f64,
+  r_body: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::propagate::osculating_to_mean_brouwer");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var context = "propagate::osculating_to_mean_brouwer";
+    var a: f64 = osc.semi_major_axis;
+    var e: f64 = osc.eccentricity;
+    var i: f64 = osc.inclination;
+    var code = falak_require_all_finite(osc, 6, context, err);
+    if (code == FALAK_ERR_NONE) { code = _falak_check_constants(mu, j2, r_body, context, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    # e first, then a, then i: the order in which 1.1.0 names them here.
+    if (a <= 0.0 && e >= 0.0 && e < 1.0) {
+        var axis = "{s}: semi-major axis must be positive, got {}";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, axis, context, a);
+    }
+    code = _falak_check_shape(e, i, context, err);
+    if (code == FALAK_ERR_NONE) { code = _falak_check_band(a, e, i, j2, r_body, context, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var mean: FalakMeanElements;
+    var f, m = _falak_anomalies_from_true(osc.true_anomaly, e);
+    _falak_brouwer_map(&mean, a, e, i, osc.raan, osc.argument_of_periapsis, f, m, j2, r_body, -1.0, 1);
+    code = _falak_check_map(&mean, context, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    mean.mean_anomaly = _falak_wrap_two_pi(mean.mean_anomaly);
+    memcpy(out, &mean, sizeof(FalakMeanElements));
+    return FALAK_ERR_NONE;
+}
+
+# ── on, and back to an orbit ────────────────────────────────────────────────────────────────────────────────────────
+
+# Makes `out` the mean elements after a time `dt`, which may be below 0: J2 turns the node, the periapsis and the mean
+# anomaly evenly and leaves the rest. With n = √(μ/a³), p = a(1 − e²), η = √(1 − e²) and k = (3/2)nJ2(R/p)²,
+#
+#     dΩ/dt = −k cos i, dω/dt = k(2 − (5/2)sin²i), dM/dt = n + kη(1 − (3/2)sin²i)
+#
+# The angles are in [0, 2π). Returns FALAK_ERR_NONE, FALAK_ERR_NON_FINITE, or FALAK_ERR_INVALID_PARAMETER for elements
+# that are none or a μ or a radius that is not positive.
+fn falak_propagate_mean_elements(out: *FalakMeanElements, mean: *FalakMeanElements, mu: f64, j2: f64, r_body: f64,
+  dt: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::propagate::propagate_mean_elements");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var context = "propagate::propagate_mean_elements";
+    var code = _falak_check_mean(mean, context, err);
+    if (code == FALAK_ERR_NONE) { code = _falak_finite_constants(mu, j2, r_body, context, err); }
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite(dt, context, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (mu <= 0.0 || r_body <= 0.0) {
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "{s}: mu and r_body must be positive", context, 0);
+    }
+    var a: f64 = mean.semi_major_axis;
+    var e: f64 = mean.eccentricity;
+    var n: f64 = f64_sqrt(mu / (a * a * a));
+    var eta2: f64 = 1.0 - e * e;
+    var eta: f64 = f64_sqrt(eta2);
+    var ratio: f64 = r_body / (a * eta2);
+    var k: f64 = 1.5 * n * j2 * ratio * ratio;
+    var sin_i, cos_i = _falak_sin_cos(mean.inclination);
+    var s2: f64 = sin_i * sin_i;
+    var node: f64 = -k * cos_i;
+    var apsis: f64 = k * (2.0 - 2.5 * s2);
+    var along: f64 = n + k * eta * (1.0 - 1.5 * s2);
+    memcpy(out, mean, 24);                               # a, e and i
+    out.raan = _falak_wrap_two_pi(mean.raan + node * dt);
+    out.argument_of_periapsis = _falak_wrap_two_pi(mean.argument_of_periapsis + apsis * dt);
+    out.mean_anomaly = _falak_wrap_two_pi(mean.mean_anomaly + along * dt);
+    return FALAK_ERR_NONE;
+}
+
+# Makes `out` the orbit that has these mean elements of Brouwer's. After falak_propagate_osculating_to_mean_brouwer it
+# is the one that function was given, but for terms of the order of J2²: 1 to 45 m from a low orbit to a geostationary
+# one. The angles are in [0, 2π). It fails as that function does.
+fn falak_propagate_mean_to_osculating(out: *FalakOrbitalElements, mean: *FalakMeanElements, mu: f64, j2: f64,
+  r_body: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::propagate::mean_to_osculating");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var context = "propagate::mean_to_osculating";
+    var a: f64 = mean.semi_major_axis;
+    var e: f64 = mean.eccentricity;
+    var i: f64 = mean.inclination;
+    var code = _falak_check_mean(mean, context, err);
+    if (code == FALAK_ERR_NONE) { code = _falak_check_constants(mu, j2, r_body, context, err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_check_band(a, e, i, j2, r_body, context, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var anomaly: f64[2];
+    code = _falak_anomalies_from_mean(&anomaly, mean.mean_anomaly, e, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var osc: FalakMeanElements;
+    _falak_brouwer_map(&osc, a, e, i, mean.raan, mean.argument_of_periapsis, anomaly[0], anomaly[1], j2, r_body,
+      1.0, 1);
+    code = _falak_check_map(&osc, context, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var nu: f64 = 0.0;                                   # lit: the solver's answer goes there
+    code = falak_mean_to_true_anomaly(&nu, osc.mean_anomaly, osc.eccentricity, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    return falak_orbital_elements_new(out, osc.semi_major_axis, osc.eccentricity, osc.inclination, osc.raan,
+      osc.argument_of_periapsis, _falak_wrap_two_pi(nu), err);
+}

@@ -27,6 +27,9 @@ def wrap_two_pi(angle):
 
 
 def wrap_pi(angle):
+    """To (−π, π]. An angle that is there already stays as it is: by way of 2π, as 1.1.0 goes, a small negative one loses its digits."""
+    if -PI < angle <= PI:
+        return angle
     r = wrap_two_pi(angle)
     return r - TAU if r > PI else r
 
@@ -304,7 +307,7 @@ def anomalies_from_true(true_anomaly, e):
 
 def anomalies_from_mean(mean_anomaly, e):
     m = wrap_pi(mean_anomaly)
-    ecc_anom = wrap_pi(kep.solve_kepler_elliptic(m, e))
+    ecc_anom = kep.kepler_signed(m, e)
     se_half, ce_half = sin_cos(0.5 * ecc_anom)
     f = 2.0 * atan2(sqrt(1.0 + e) * se_half, sqrt(1.0 - e) * ce_half)
     return (f, m)
@@ -316,6 +319,7 @@ def brouwer_lyddane_short_period(a, e, i, raan, argp, true_anomaly, j2, r_body, 
 
 
 def brouwer_lyddane_map(a, e, i, raan, argp, f, m, j2, r_body, sign, long_period):
+    raan, argp = wrap_pi(raan), wrap_pi(argp)                  # the sum for ω would round at the size of the angles given
     retrograde = i > FRAC_PI_2
     if retrograde:
         i, raan = PI - i, -raan

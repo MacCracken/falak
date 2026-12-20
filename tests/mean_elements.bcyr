@@ -1,0 +1,80 @@
+# mean_elements.bcyr — the twins of 1.1.0's criterion benches of the mean elements, with their inputs. The Rust column
+# is docs/benchmarks-rust-v-cyrius.md's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+include "src/nutation_data.cyr"
+include "src/frame.cyr"
+include "src/ephemeris_data.cyr"
+include "src/ephemeris.cyr"
+include "src/perturbation.cyr"
+include "src/cr3bp.cyr"
+include "src/maneuver.cyr"
+include "src/propagate.cyr"
+include "src/mean_elements.cyr"
+
+const CALLS = 1024;       # calls a window
+const WINDOWS = 15;       # the least of these is the figure to read on a busy host
+const MU = 398600441800000.0;
+
+var first: f64[6];        # FalakOrbitalElements
+var second: f64[6];       # the same
+var mean: f64[6];         # FalakMeanElements
+var out: f64[6];
+var sink = 0;
+
+# One bench by number; 0 is the loop's floor.
+fn call(which): i64 {
+    if (which == 0) { return 0; }
+    if (which == 1) { return falak_propagate_osculating_to_mean(&out, &first, MU, FALAK_J2_EARTH, FALAK_R_EARTH, 0); }
+    if (which == 2) {
+        return falak_propagate_osculating_to_mean_brouwer(&out, &second, MU, FALAK_J2_EARTH, FALAK_R_EARTH, 0);
+    }
+    return falak_propagate_mean_to_osculating(&out, &mean, MU, FALAK_J2_EARTH, FALAK_R_EARTH, 0);
+}
+
+# Times WINDOWS windows of CALLS calls of bench `which`.
+fn measure(name, which) {
+    var b = bench_new(name);
+    var w = 0;
+    while (w < WINDOWS) {
+        var i = 0;
+        bench_batch_start(b);
+        while (i < CALLS) {
+            sink = sink + call(which) + load64(&out);
+            i = i + 1;
+        }
+        bench_batch_stop(b, CALLS);
+        w = w + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# Runs the benches.
+# rust benches/benchmarks.rs: osculating_to_mean, osculating_to_mean_brouwer, mean_to_osculating
+fn main(): i64 {
+    alloc_init();
+    falak_orbital_elements_new(&first, 8000000.0, 0.1, 0.87, 0.5, 0.52, 1.0, 0);
+    falak_orbital_elements_new(&second, 8000000.0, 0.1, 0.785, 0.5, 0.52, 1.0, 0);
+    falak_propagate_osculating_to_mean_brouwer(&mean, &second, MU, FALAK_J2_EARTH, FALAK_R_EARTH, 0);
+    measure("mean_elements_floor", 0);
+    measure("osculating_to_mean", 1);
+    measure("osculating_to_mean_brouwer", 2);
+    measure("mean_to_osculating", 3);
+    if (sink == 1) { println("sink"); }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

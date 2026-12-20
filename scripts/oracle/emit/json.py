@@ -13,7 +13,7 @@ from emit import jsonread as JR
 from model import jsontext as J
 from truth import cases as T
 
-TYPES = ["OrbitalElements", "Geodetic", "StateVector", "PlanetaryPosition", "LunarPosition", "RiseTransitSet", "EclipseInfo", "EclipseState", "AtmosphereParams", "LagrangePoints", "ImpulsiveBurn", "ScheduledBurn", "ManeuverPlan", "LowThrustTransfer", "HohmannTransfer", "BiEllipticTransfer", "PlaneChange", "CombinedManeuver", "LambertSolution", "Body", "AdaptiveOptions", "LambertMultiRev", "Planet", "Integrator", "OpeningCriterion", "System"]
+TYPES = ["OrbitalElements", "Geodetic", "StateVector", "PlanetaryPosition", "LunarPosition", "RiseTransitSet", "EclipseInfo", "EclipseState", "AtmosphereParams", "LagrangePoints", "ImpulsiveBurn", "ScheduledBurn", "ManeuverPlan", "LowThrustTransfer", "HohmannTransfer", "BiEllipticTransfer", "PlaneChange", "CombinedManeuver", "LambertSolution", "Body", "AdaptiveOptions", "LambertMultiRev", "Planet", "Integrator", "OpeningCriterion", "MeanElements", "System"]
 def system(rng):
     """A system that is valid: one to four bodies."""
     place = lambda: [rng.choice((0.0, -0.0, rng.uniform(-1e11, 1e11), 5e-324)) for _ in range(3)]

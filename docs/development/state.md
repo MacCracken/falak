@@ -34,12 +34,30 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M5 part 2: Lambert's problem, single and multi-revolution, and the milestone's close | done 2026-12-19 (0f51fd8). **M5 is complete** |
 | M6 part 1: bodies and systems, direct gravity, the integrators | done 2026-12-19 (c541952) |
 | M6 part 2: the Barnes–Hut tree, and the milestone's close | done 2026-12-19 (b849475). **M6 is complete** |
-| M7 part 1: propagation by Kepler's, Cowell's and Encke's methods | done 2026-12-19, to be committed |
-| M7 part 2: the Brouwer–Lyddane mean elements, and the milestone's close | next |
-| M8–M9 | — |
+| M7 part 1: propagation by Kepler's, Cowell's and Encke's methods | done 2026-12-19 (b79c051) |
+| M7 part 2: the Brouwer–Lyddane mean elements, and the milestone's close | done 2026-12-19, to be committed. **M7 is complete**; A30 waits for the maintainer |
+| M8: the soorat structs | next |
+| M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M7 part 2, 2026-12-19
+
+- **`src/mean_elements.cyr`**: mean elements and their JSON, the first-order map of Brouwer and Lyddane from an orbit to them, with and without the slow terms, their drift under J2, and the way back.
+- **A new conflict, A30, which waits for the maintainer.** `mean_to_osculating` takes a small negative mean anomaly to (−π, π] by way of 2π, which leaves it only the digits that 2π has: 6·10⁻¹² rad
+  of the true anomaly just before the periapsis of an ellipse of e = 0.998, 10⁴ times what the inputs leave open. It is what A16 repairs in `propagate::kepler`. And ω is the rest of a sum
+  that rounds at the size of the angles given. An angle already in (−π, π] stays as it is now, and Ω and ω are taken there first.
+- **The truth gate draws more**: ellipses to e = 0.999, and angles of any turn and near 0. At worst 6.4 of K = 16 over 2,868 rows of the four functions. Its own test ran again: 574 literals, none
+  unexplained. The reference of Encke's method uses the same function for its angles, so its rows are new too.
+- **3,766 more golden rows** for `propagate`: both sides of both critical bands to the f64, J2 up to a thousand times the Earth's and of either sign, every refusal with its text, and the map itself.
+- **Against others**: 1.0.1's recorded mean elements to 10⁻¹², and an independent port of AVS Lab's Basilisk to 10⁻¹³ in e and i, both with 1.1.0's J2.
+- **Against J2's motion integrated** over a whole turn of the periapsis, 104 days: Brouwer's elements vary 40 times less than the shorter theory's, as in 1.1.0. Every Rust test's bound holds.
+- **Planted faults**: 78. Two change no result. Two needed a row of their own, an axis that the map takes past the largest f64; the rest were caught at once.
+- **The gate**: all 56 steps pass in 374 s, none skipped; 100 % of the 245 public functions run. The first run failed on a warning, for sample arrays that the suite kept
+  as static data, and on two calls that the model no longer makes as 1.1.0 does, which its check wants listed with the reason.
+- **Three benches**: 1.6, 1.8 and 3.2 µs, 7.6 to 8.2 times Rust's ([benchmarks](../benchmarks-rust-v-cyrius.md)). With them all 42 have a twin.
+- **M7 closes** with its surface at 28 of 28, its 59 Rust tests and its 7 benches.
 
 ### M7 part 1, 2026-12-19
 
@@ -414,15 +432,15 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: twenty-six modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+- **Cyrius port**: twenty-seven modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
   `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated), `ephemeris`, `perturbation`,
-  `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert`, `nbody`, `barnes_hut`, `propagate` and `bridge`.
+  `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert`, `nbody`, `barnes_hut`, `propagate`, `mean_elements` and `bridge`.
 
 ## Tests
 
-4,230 assertions in twenty suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
-`frame` 66, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `nbody` 288, `numtext` 60, `orbit` 60, `parity` 20, `perturbation` 48, `propagate` 1,844,
-`state` 86, `transfer` 143. They replay 57,599 golden rows. Two fuzz harnesses. The Rust test ledger stands at 353 of 403 (389 unit, 5 integration,
+4,802 assertions in twenty-one suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
+`frame` 66, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `mean_elements` 572, `nbody` 288, `numtext` 60, `orbit` 60, `parity` 20, `perturbation` 48, `propagate` 1,844,
+`state` 86, `transfer` 143. They replay 61,503 golden rows. Two fuzz harnesses. The Rust test ledger stands at 376 of 403 (389 unit, 5 integration,
 9 doc).
 
 ## Dependencies
@@ -436,4 +454,4 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M7 part 2**: the mean elements of Brouwer and Lyddane, with and without the long-period terms, their secular motion and the way back: 23 tests and 3 benches, and the milestone's close.
+**M8**: the structs that soorat draws from: orbit paths, ground tracks and transfer trajectories, with their JSON: 39 items of the surface and 13 tests.

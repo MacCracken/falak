@@ -1,0 +1,874 @@
+# mean_elements.tcyr — 1.1.0's tests of the mean elements: against J2's motion integrated, against what 1.0.1 gave and
+# what another program's map gives, there and back, and where the theory ends. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+include "src/nutation_data.cyr"
+include "src/frame.cyr"
+include "src/ephemeris_data.cyr"
+include "src/ephemeris.cyr"
+include "src/perturbation.cyr"
+include "src/cr3bp.cyr"
+include "src/maneuver.cyr"
+include "src/propagate.cyr"
+include "src/mean_elements.cyr"
+
+const MU_EARTH = 398600441800000.0;
+const DAY = 86400.0;
+const J2 = FALAK_J2_EARTH;
+const R = FALAK_R_EARTH;
+# 1.1.0's J2, which ADR 007 row A4 corrects: what its recorded values rest on.
+const J2_OF_1_1 = 0.00108263;
+
+# Asserts that `got` is within `tol` of `want`.
+fn near(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(got - want) < tol, what);
+}
+
+# Asserts the same of two angles, whatever turn they are of.
+fn near_angle(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(_falak_wrap_pi(got - want)) < tol, what);
+}
+
+# Number k of a record of f64s.
+fn part(record, k): f64 {
+    return load64(record + 8 * k);
+}
+
+# Makes number k of a row of f64s `x`.
+fn put(row, k, x: f64): i64 {
+    return store64(row + 8 * k, load64(&x));
+}
+
+# 1 when an angle is in [0, 2π).
+fn in_turn(x: f64): i64 {
+    return x >= 0.0 && x < _FALAK_TAU;
+}
+
+# Makes `out` these elements, which are valid.
+fn orbit(out: *FalakOrbitalElements, a: f64, e: f64, i: f64, raan: f64, argp: f64, nu: f64): i64 {
+    return assert_eq(falak_orbital_elements_new(out, a, e, i, raan, argp, nu, 0), FALAK_ERR_NONE, "an orbit");
+}
+
+# The low orbit of 1.1.0's tests.
+fn leo(out: *FalakOrbitalElements): i64 {
+    return orbit(out, 7000000.0, 0.01, 0.5, 1.0, 0.5, 0.0);
+}
+
+# The mean elements of an orbit, its swings with 2ω left in, or with `brouwer` taken out. Returns the code.
+fn mean_of(out: *FalakMeanElements, osc: *FalakOrbitalElements, brouwer): i64 {
+    if (brouwer == 1) { return falak_propagate_osculating_to_mean_brouwer(out, osc, MU_EARTH, J2, R, 0); }
+    return falak_propagate_osculating_to_mean(out, osc, MU_EARTH, J2, R, 0);
+}
+
+# The orbit of Brouwer's mean elements. Returns the code.
+fn orbit_of(out: *FalakOrbitalElements, mean: *FalakMeanElements): i64 {
+    return falak_propagate_mean_to_osculating(out, mean, MU_EARTH, J2, R, 0);
+}
+
+# How far the places of two orbits are apart.
+fn apart(a: *FalakOrbitalElements, b: *FalakOrbitalElements): f64 {
+    var s: FalakStateVector;
+    var t: FalakStateVector;
+    falak_elements_to_state(&s, a, MU_EARTH, 0);
+    falak_elements_to_state(&t, b, MU_EARTH, 0);
+    return off(&s, &t);
+}
+
+# How far the places of two states are apart.
+fn off(a: *FalakStateVector, b: *FalakStateVector): f64 {
+    var d: FalakVec3;
+    _falak_vec3_set(&d, a.position.x - b.position.x, a.position.y - b.position.y, a.position.z - b.position.z);
+    return f64_sqrt(_falak_dot(&d, &d));
+}
+
+# J2 alone, for the integrations.
+fn j2_only(ctx, call): i64 {
+    return falak_j2_acceleration(call + offsetof(FalakPerturbCall, acceleration), call, MU_EARTH, J2, R);
+}
+
+# The period of these elements about the Earth.
+fn period_of(a: f64): f64 {
+    var t: f64 = 0.0;
+    falak_orbital_period(&t, a, MU_EARTH, 0);
+    return t;
+}
+
+# ── J2's motion, sampled ────────────────────────────────────────────────────────────────────────────────────────────
+
+# The times, and six numbers a time of two kinds of elements; then one column of them, and the times that go with it.
+# main allocates them, 2000 samples each.
+var times = 0;
+var rows_a = 0;
+var rows_b = 0;
+var column = 0;
+var column_t = 0;
+
+# Takes a state on by `span` under J2 in `steps` steps.
+fn fly(s: *FalakStateVector, span: f64, steps: f64): i64 {
+    return falak_propagate_cowell(s, s, MU_EARTH, span, span / steps, &j2_only, 0, 0);
+}
+
+# Integrates J2's motion and samples it every h seconds, n times: the orbit itself at `rows_a` and its mean elements at
+# `rows_b`, or with `long` both kinds of mean elements, the shorter theory's first.
+fn sample(el: *FalakOrbitalElements, h: f64, steps: f64, n, long): i64 {
+    var s: FalakStateVector;
+    var osc: FalakOrbitalElements;
+    falak_elements_to_state(&s, el, MU_EARTH, 0);
+    var failed = 0;
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { failed = failed + fly(&s, h, steps); }
+        failed = failed + falak_state_to_elements(&osc, &s, MU_EARTH, 0);
+        put(times, k, f64_from(k) * h);
+        if (long == 1) {
+            failed = failed + mean_of(rows_a + 48 * k, &osc, 0) + mean_of(rows_b + 48 * k, &osc, 1);
+        } else {
+            failed = failed + mean_of(rows_b + 48 * k, &osc, 0);
+            memcpy(rows_a + 48 * k, &osc, 40);
+            put(rows_a, 6 * k + 5, falak_true_to_mean_anomaly(osc.true_anomaly, osc.eccentricity));
+        }
+        k = k + 1;
+    }
+    return assert_eq(failed, 0, "the motion is integrated and turned into elements");
+}
+
+# Takes every angle of the column to within half a turn of the one before.
+fn unwrap(n): i64 {
+    var k = 1;
+    while (k < n) {
+        put(column, k, part(column, k - 1) + _falak_wrap_pi(part(column, k) - part(column, k - 1)));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Makes each whole block of `window` numbers at p their mean. Returns how many blocks there are.
+fn average(p, n, window): i64 {
+    var k = 0;
+    while (k < n / window) {
+        var sum: f64 = 0.0;
+        var j = 0;
+        while (j < window) {
+            sum = sum + part(p, window * k + j);
+            j = j + 1;
+        }
+        sum = sum / f64_from(window);
+        store64(p + 8 * k, load64(&sum));
+        k = k + 1;
+    }
+    return n / window;
+}
+
+# How far element j varies in the rows, 6 being ω + M: from its least to its most over the means of `window` samples. An
+# angle's even drift, by least squares, is taken out first.
+fn spread(rows, n, j, window): f64 {
+    var k = 0;
+    while (k < n) {
+        if (j < 6) { put(column, k, part(rows, 6 * k + j)); }
+        if (j == 6) { put(column, k, part(rows, 6 * k + 4) + part(rows, 6 * k + 5)); }
+        put(column_t, k, part(times, k));
+        k = k + 1;
+    }
+    if (j > 2) { unwrap(n); }
+    average(column_t, n, window);
+    n = average(column, n, window);
+    if (j > 2) {
+        unwrap(n);
+        var t_sum: f64 = 0.0;
+        var v_sum: f64 = 0.0;
+        k = 0;
+        while (k < n) {
+            t_sum = t_sum + part(column_t, k);
+            v_sum = v_sum + part(column, k);
+            k = k + 1;
+        }
+        var t_mean: f64 = t_sum / f64_from(n);
+        var v_mean: f64 = v_sum / f64_from(n);
+        var both: f64 = 0.0;
+        var square: f64 = 0.0;
+        k = 0;
+        while (k < n) {
+            var dt: f64 = part(column_t, k) - t_mean;
+            both = both + dt * (part(column, k) - v_mean);
+            square = square + dt * dt;
+            k = k + 1;
+        }
+        k = 0;
+        while (k < n) {
+            put(column, k, part(column, k) - v_mean - both / square * (part(column_t, k) - t_mean));
+            k = k + 1;
+        }
+    }
+    var low: f64 = part(column, 0);
+    var high: f64 = part(column, 0);
+    k = 1;
+    while (k < n) {
+        low = _falak_min(low, part(column, k));
+        high = _falak_max(high, part(column, k));
+        k = k + 1;
+    }
+    return high - low;
+}
+
+# Asserts that a, e, i, Ω and ω + M vary a hundred times less in the mean elements than in the orbit's own.
+fn flatter(n, what: cstring): i64 {
+    var j = 0;
+    while (j < 5) {
+        var which = j;
+        if (j == 4) { which = 6; }
+        assert(spread(rows_b, n, which, 1) * 100.0 < spread(rows_a, n, which, 1), what);
+        j = j + 1;
+    }
+    return 0;
+}
+
+# rust src/propagate.rs: osculating_to_mean_removes_j2_short_period, osculating_to_mean_molniya_and_retrograde
+fn short_period() {
+    test_group("J2's swings of a turn");
+    var el: FalakOrbitalElements;
+    orbit(&el, 8000000.0, 0.1, _falak_to_radians(50.0), 0.3, _falak_to_radians(30.0), 0.0);
+    sample(&el, period_of(8000000.0) / 300.0, 10.0, 901, 0);
+    flatter(901, "a hundredth is left of them");
+    assert(spread(rows_b, 901, 0, 1) < 20.0, "... 20 m in a");
+    assert(spread(rows_b, 901, 1, 1) < 0.000002, "... 2e-6 in e");
+    assert(spread(rows_b, 901, 2, 1) < 0.000001, "... 1e-6 in i");
+    assert(spread(rows_b, 901, 3, 1) < 0.000002, "... 2e-6 in Ω");
+    assert(spread(rows_b, 901, 6, 1) < 0.000003, "... 3e-6 in ω + M");
+    assert(spread(rows_b, 901, 4, 1) < 0.00003, "... and ten times that in each");
+    assert(spread(rows_b, 901, 5, 1) < 0.00003, "... of the two");
+    orbit(&el, 26560000.0, 0.7, _falak_to_radians(63.4), 0.3, _falak_to_radians(270.0), 0.0);
+    sample(&el, period_of(26560000.0) / 400.0, 10.0, 801, 0);
+    flatter(801, "of a Molniya orbit, at the critical inclination");
+    assert(spread(rows_b, 801, 0, 1) < 600.0, "... 600 m in a");
+    orbit(&el, 7200000.0, 0.02, _falak_to_radians(120.0), 0.3, _falak_to_radians(40.0), 0.0);
+    sample(&el, period_of(7200000.0) / 300.0, 10.0, 901, 0);
+    return flatter(901, "and of a retrograde one");
+}
+
+# Samples both kinds of mean elements over `span` seconds, every 0.737 turns so that they fall on every part of one,
+# from steps of about 5 s. Returns how many there are.
+fn long_arc(el: *FalakOrbitalElements, span: f64): i64 {
+    var h: f64 = 0.737 * period_of(el.semi_major_axis);
+    var n = f64_to(f64_ceil(span / h)) + 1;
+    sample(el, h, f64_floor(h / 5.0 + 0.5), n, 1);
+    return n;
+}
+
+# rust src/propagate.rs: osculating_to_mean_brouwer_removes_long_period_j2
+# rust src/propagate.rs: osculating_to_mean_brouwer_retrograde_long_period
+fn long_period() {
+    test_group("J2's slow swings");
+    var el: FalakOrbitalElements;
+    var m: FalakMeanElements;
+    var tilt: f64 = _falak_to_radians(45.0);
+    falak_mean_elements_new(&m, 8000000.0, 0.1, tilt, 0.0, 0.0, 0.0, 0);
+    falak_propagate_mean_elements(&m, &m, MU_EARTH, J2, R, 1000.0, 0);
+    var once: f64 = _FALAK_TAU / f64_abs(_falak_wrap_pi(m.argument_of_periapsis) / 1000.0);
+    near(once / DAY, 104.3, 0.5, "the periapsis goes round in 104 days");
+    orbit(&el, 8000000.0, 0.1, tilt, 0.3, _falak_to_radians(30.0), 0.0);
+    var n = long_arc(&el, 1.02 * once);
+
+    # The shorter theory's elements swing as much as the terms in 2ω say.
+    var eta2: f64 = 1.0 - 0.1 * 0.1;
+    var ratio: f64 = R / 8000000.0;
+    var gamma2p: f64 = 0.5 * J2 * ratio * ratio / (eta2 * eta2);
+    var s, c = _falak_sin_cos(tilt);
+    var lean: f64 = f64_abs((1.0 - 15.0 * c * c) / (1.0 - 5.0 * c * c));
+    var de: f64 = 0.25 * gamma2p * 0.1 * eta2 * s * s * lean;
+    var di: f64 = 0.25 * gamma2p * 0.1 * 0.1 * s * c * lean;
+    near(spread(rows_a, n, 1, 15) / de, 1.0, 0.05, "the swing of e is the theory's");
+    near(spread(rows_a, n, 2, 15) / di, 1.0, 0.05, "... and that of i");
+    var j = 1;
+    while (j < 6) {
+        var factor: f64 = 10.0;
+        if (j == 2 || j == 3) { factor = 3.0; }
+        assert(spread(rows_b, n, j, 1) * factor < spread(rows_a, n, j, 1), "Brouwer's are flatter");
+        assert(spread(rows_b, n, j, 15) * 40.0 < spread(rows_a, n, j, 15), "... 40 times in the mean");
+        j = j + 1;
+    }
+    assert(spread(rows_b, n, 1, 1) < 0.0000015 && spread(rows_b, n, 2, 1) < 0.0000008, "to the order of J2²");
+    assert(spread(rows_b, n, 1, 15) < 0.0000003 && spread(rows_b, n, 2, 15) < 0.0000001, "... in e and i");
+    assert(spread(rows_b, n, 3, 15) < 0.0000003, "... and Ω");
+    var a_short: f64 = spread(rows_a, n, 0, 1);
+    near(spread(rows_b, n, 0, 1), a_short, 0.000001 * a_short, "a has no slow swing");
+
+    orbit(&el, 8000000.0, 0.1, _falak_to_radians(135.0), 0.3, _falak_to_radians(30.0), 0.0);
+    n = long_arc(&el, 40.0 * DAY);
+    j = 1;
+    while (j < 6) {
+        assert(spread(rows_b, n, j, 15) * 20.0 < spread(rows_a, n, j, 15), "and so they are for a retrograde orbit");
+        j = j + 1;
+    }
+    return 0;
+}
+
+# ── the maps ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Five orbits and what 1.0.1 made of them; and ten elements and what AVS Lab's Basilisk makes of them, in an independent
+# port of its clMeanOscMap, from osculating to mean and from mean to osculating in turn. As bits.
+var old_in: i64[30] = {
+    0x415E848000000000, 0x3FB999999999999A, 0x3FEBECDE5DA115A9, 0x3FD3333333333333, 0x3FE0C152382D7365,
+    0x3FF0000000000000, 0x415AB3F000000000, 0x0000000000000000, 0x3FECD1A1E5BED0B9, 0x3FD3333333333333,
+    0x0000000000000000, 0x3FF0000000000000, 0x4179546000000000, 0x3FE6666666666666, 0x3FF1B461F8CD0A26,
+    0x3FD3333333333333, 0x4012D97C7F3321D2, 0x4010000000000000, 0x415B774000000000, 0x3F947AE147AE147B,
+    0x4000C152382D7365, 0x401799999999999A, 0x3FE657184AE74487, 0x4004000000000000, 0x415AB3F000000000,
+    0x3F50624DD2F1A9FC, 0x0000000000000000, 0x0000000000000000, 0x3FC999999999999A, 0x4018000000000000
+};
+var old_out: i64[30] = {
+    0x415E8A0FFA1E5A0C, 0x3FB9ABB0DC5D9F4E, 0x3FEBEF1FE3B00655, 0x3FD3350DE13D0631, 0x3FE0DCB76C4CF74C,
+    0x3FEAB81ED36B5CA3, 0x415AB64B08119587, 0x3F34478B81047277, 0x3FECD2C06F30A4F0, 0x3FD32CF6777BAB65,
+    0x3FAB7B838E88FC68, 0x3FEE45975D21C683, 0x4179542A631943DE, 0x3FE666A70C32917D, 0x3FF1B443559E8630,
+    0x3FD32E4AD89673A4, 0x4012D97B78CF4C7C, 0x4015FB53B3F5A0FD, 0x415B70D88F2484B8, 0x3F94FFD9320B3DD3,
+    0x4000C1DF1E264457, 0x4017999C1DD4C85C, 0x3FE5CFA636018010, 0x4003F01AB700792A, 0x415AB3EB7661CF4C,
+    0x3F3F6F450D3F4AE9, 0x0000000000000000, 0x0000000000000000, 0x40037F136C88ECB5, 0x400E1BABA507D8EC
+};
+var basilisk_in: i64[60] = {
+    0x415E848000000000, 0x3FB999999999999A, 0x3FE921FB54442D18, 0x3FD3333333333333, 0x3FE0C152382D7365,
+    0x3FF0000000000000, 0x415E848000000000, 0x3FB999999999999A, 0x3FE921FB54442D18, 0x3FD3333333333333,
+    0x3FE0C152382D7365, 0x3FF0000000000000, 0x415AB3F000000000, 0x3F50624DD2F1A9FC, 0x3FECD1A1E5BED0B9,
+    0x4000000000000000, 0x3FE0000000000000, 0x4010000000000000, 0x415AB3F000000000, 0x3F50624DD2F1A9FC,
+    0x3FECD1A1E5BED0B9, 0x4000000000000000, 0x3FE0000000000000, 0x4010000000000000, 0x4179546000000000,
+    0x3FE6666666666666, 0x3FEBECDE5DA115A9, 0x3FD3333333333333, 0x4012D97C7F3321D2, 0x4008000000000000,
+    0x4179546000000000, 0x3FE6666666666666, 0x3FEBECDE5DA115A9, 0x3FD3333333333333, 0x4012D97C7F3321D2,
+    0x4008000000000000, 0x415B774000000000, 0x3F947AE147AE147B, 0x40038C35418A5BF6, 0x401799999999999A,
+    0x3FE657184AE74487, 0x4004000000000000, 0x415B774000000000, 0x3F947AE147AE147B, 0x40038C35418A5BF6,
+    0x401799999999999A, 0x3FE657184AE74487, 0x4004000000000000, 0x41612A8800000000, 0x3FD3333333333333,
+    0x3FB657184AE74487, 0x3FF0000000000000, 0x4000000000000000, 0x3FC999999999999A, 0x41612A8800000000,
+    0x3FD3333333333333, 0x3FB657184AE74487, 0x3FF0000000000000, 0x4000000000000000, 0x3FC999999999999A
+};
+var basilisk_out: i64[60] = {
+    0x415E891643336E9B, 0x3FB9A259B234824B, 0x3FE92446C22601A7, 0x3FD33544BDE34F11, 0x3FE0CD8E6136B4E6,
+    0x3FEAC6E49110E99A, 0x415E7FE9BCCC9165, 0x3FB990DE5D04BF94, 0x3FE91FAFF6338C6A, 0x3FD331214CD018FF,
+    0x3FE0B50CB7AFFDCC, 0x3FEAE2C6DC471E70, 0x415AB915F6854194, 0x3F45836A61DFDB0E, 0x3FECD41492C2743B,
+    0x3FFFFF4979A8A06F, 0x401917A91951C872, 0x40120BB89B5C24ED, 0x415AAECA097ABE6C, 0x3F57F64E6F3067AD,
+    0x3FECCF2F540DDEC1, 0x4000005B519D9D48, 0x3FE712E65315C7D0, 0x400E3EAD846F7F4B, 0x417954927A933CE5,
+    0x3FE66694F65A3FCA, 0x3FEBECC381E79235, 0x3FD335046204670A, 0x4012D964AC5C5897, 0x40049E5C8A24BE77,
+    0x4179542D856CC31B, 0x3FE66637D67F8F1D, 0x3FEBECF93F887B8B, 0x3FD3316207A7A8D9, 0x4012D99451C8E44E,
+    0x40049E68BB82858D, 0x415B73D8F16426C8, 0x3F953A3E2C2B19C9, 0x40038CD57A436486, 0x4017999D6F459D76,
+    0x3FE5888FC16EB590, 0x400401E7D5DB8FD3, 0x415B7AA70E9BD938, 0x3F93BF15FD66A006, 0x40038B950683FAA3,
+    0x40179995C4C081B8, 0x3FE735174FBCC9B0, 0x400396FC801B7D40, 0x4161267BF31C8449, 0x3FD31C3BDBA71B94,
+    0x3FB6585A6E7F19F1, 0x3FF00339C2F66336, 0x3FFFF8CBE63C3702, 0x3FBA953C729496EA, 0x41612E940CE37BB7,
+    0x3FD34A2B52672A1E, 0x3FB655D71009AA63, 0x3FEFF98BC05D451C, 0x400003965FC727B9, 0x3FBA2E0B5C4D6618
+};
+
+# rust src/propagate.rs: osculating_to_mean_matches_1_0, brouwer_map_matches_basilisk_port
+fn recorded() {
+    test_group("what others gave");
+    var mean: FalakMeanElements;
+    var got: FalakMeanElements;
+    var wrong = 0;
+    var k = 0;
+    while (k < 5) {
+        falak_propagate_osculating_to_mean(&mean, &old_in + 48 * k, MU_EARTH, J2_OF_1_1, R, 0);
+        var j = 0;
+        while (j < 6) {
+            var want: f64 = part(&old_out + 48 * k, j);
+            var is: f64 = part(&mean, j);
+            if (!(f64_abs(is - want) <= 0.000000000001 * _falak_max(f64_abs(want), 1.0))) { wrong = wrong + 1; }
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(wrong, 0, "1.0.1's mean elements, to 1e-12");
+    k = 0;
+    while (k < 10) {
+        var el = &basilisk_in + 48 * k;
+        var want_at = &basilisk_out + 48 * k;
+        var e: f64 = part(el, 1);
+        var f, m = _falak_anomalies_from_true(part(el, 5), e);
+        var sign: f64 = 1.0;
+        if (k % 2 == 0) { sign = -1.0; }
+        _falak_brouwer_map(&got, part(el, 0), e, part(el, 2), part(el, 3), part(el, 4), f, m, J2_OF_1_1, R, sign, 1);
+        near(got.semi_major_axis, part(want_at, 0), 0.0000001, "Basilisk's a");
+        near(got.eccentricity, part(want_at, 1), 0.0000000000001, "... e");
+        near(got.inclination, part(want_at, 2), 0.0000000000001, "... and i");
+        near_angle(got.raan, part(want_at, 3), 0.000000000001, "... Ω");
+        near_angle(got.argument_of_periapsis, part(want_at, 4), 0.000000000001, "... ω");
+        near_angle(got.mean_anomaly, part(want_at, 5), 0.000000000001, "... and M");
+        if (k % 2 == 0) {
+            falak_propagate_osculating_to_mean_brouwer(&mean, el, MU_EARTH, J2_OF_1_1, R, 0);
+            got.mean_anomaly = _falak_wrap_two_pi(got.mean_anomaly);
+            assert_eq(falak_mean_elements_eq(&mean, &got), 1, "... which is what the public function gives");
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# rust src/propagate.rs: osculating_to_mean_preserves_scale, brouwer_lyddane_round_trip_is_second_order
+# rust src/propagate.rs: osculating_to_mean_without_j2_is_identity, brouwer_conversions_without_j2_are_identity
+fn there_and_back() {
+    test_group("there and back");
+    var el: FalakOrbitalElements;
+    var m: FalakMeanElements;
+    var back: FalakMeanElements;
+    var osc: FalakOrbitalElements;
+    leo(&el);
+    assert_eq(mean_of(&m, &el, 0), FALAK_ERR_NONE, "a low orbit");
+    near(m.semi_major_axis, el.semi_major_axis, 5000.0, "... keeps its size");
+    near(m.eccentricity, el.eccentricity, 0.01, "... its shape");
+    near(m.inclination, el.inclination, 0.001, "... and its plane");
+
+    var f, anomaly = _falak_anomalies_from_true(2.0, 0.1);
+    _falak_brouwer_map(&m, 8000000.0, 0.1, 0.9, 0.3, 0.5, f, anomaly, J2, R, -1.0, 0);
+    var nu: f64 = 0.0;
+    falak_mean_to_true_anomaly(&nu, m.mean_anomaly, m.eccentricity, 0);
+    var g, again = _falak_anomalies_from_true(nu, m.eccentricity);
+    _falak_brouwer_map(&back, m.semi_major_axis, m.eccentricity, m.inclination, m.raan, m.argument_of_periapsis, g,
+      again, J2, R, 1.0, 0);
+    near(back.semi_major_axis, 8000000.0, 20.0, "a map and its inverse leave 20 m");
+    near(back.eccentricity, 0.1, 0.000002, "... 2e-6 of e");
+    near(back.inclination, 0.9, 0.000002, "... of i");
+    near_angle(back.raan, 0.3, 0.000002, "... of Ω");
+    near_angle(back.argument_of_periapsis + back.mean_anomaly, 0.5 + falak_true_to_mean_anomaly(2.0, 0.1), 0.000002,
+      "... and of ω + M");
+
+    orbit(&el, 8000000.0, 0.2, 0.7, 1.1, 2.2, 3.0);
+    var way = 0;
+    while (way < 2) {
+        if (way == 0) { falak_propagate_osculating_to_mean(&m, &el, MU_EARTH, 0.0, R, 0); }
+        if (way == 1) { falak_propagate_osculating_to_mean_brouwer(&m, &el, MU_EARTH, 0.0, R, 0); }
+        near(m.semi_major_axis, 8000000.0, 0.000001, "without J2 nothing changes, not a");
+        near(m.eccentricity, 0.2, 0.000000000000001, "... nor e");
+        near(m.inclination, 0.7, 0.00000000000001, "... nor i");
+        near_angle(m.raan, 1.1, 0.00000000000001, "... nor Ω");
+        near_angle(m.argument_of_periapsis, 2.2, 0.0000000000001, "... nor ω");
+        near_angle(m.mean_anomaly, falak_true_to_mean_anomaly(3.0, 0.2), 0.0000000000001, "... nor M");
+        way = way + 1;
+    }
+    falak_propagate_mean_to_osculating(&osc, &m, MU_EARTH, 0.0, R, 0);
+    near(osc.semi_major_axis, 8000000.0, 0.000001, "and back again");
+    near(osc.eccentricity, 0.2, 0.000000000000001, "... to the same e");
+    near_angle(osc.argument_of_periapsis, 2.2, 0.0000000000001, "... ω");
+    near_angle(osc.true_anomaly, 3.0, 0.000000000001, "... and ν");
+
+    # Beside the periapsis of a long ellipse: 1.1.0 is off by 1e-11 for the one before it (ADR 007 row A30).
+    falak_mean_elements_new(&m, 36280346.0, 0.9987700514638281, 1.7, 0.0, 0.0, 0.00000000001882348682, 0);
+    falak_propagate_mean_to_osculating(&osc, &m, MU_EARTH, 0.0, R, 0);
+    var after: f64 = osc.true_anomaly;
+    m.mean_anomaly = -m.mean_anomaly;
+    falak_propagate_mean_to_osculating(&osc, &m, MU_EARTH, 0.0, R, 0);
+    assert(after > 0.0000006 && after < 0.0000007, "just past a periapsis");
+    return near(_FALAK_TAU - osc.true_anomaly, after, 0.000000000000001, "... and just as far before it");
+}
+
+# rust src/propagate.rs: mean_to_osculating_inverts_osculating_to_mean_brouwer
+fn inverse() {
+    test_group("Brouwer's map and its inverse");
+    var el: FalakOrbitalElements;
+    var back: FalakOrbitalElements;
+    var read: FalakOrbitalElements;
+    var m: FalakMeanElements;
+    var o: FalakMeanElements;
+    var k = 0;
+    while (k < 8) {
+        if (k == 0) { orbit(&el, 8000000.0, 0.1, _falak_to_radians(45.0), 0.3, _falak_to_radians(30.0), 2.0); }
+        if (k == 1) { orbit(&el, 7000000.0, 0.001, _falak_to_radians(51.6), 2.0, 0.5, 4.0); }
+        if (k == 2) { orbit(&el, 7000000.0, 0.0, _falak_to_radians(98.0), 1.0, 0.0, 1.0); }
+        if (k == 3) { orbit(&el, 26560000.0, 0.7, _falak_to_radians(50.0), 0.3, _falak_to_radians(270.0), 3.0); }
+        if (k == 4) { orbit(&el, 7200000.0, 0.02, _falak_to_radians(140.0), 5.9, _falak_to_radians(40.0), 2.5); }
+        if (k == 5) { orbit(&el, 9000000.0, 0.3, _falak_to_radians(5.0), 1.0, 2.0, 0.2); }
+        if (k == 6) { orbit(&el, 42164000.0, 0.0002, _falak_to_radians(0.05), 1.0, 2.0, 3.0); }
+        if (k == 7) { orbit(&el, 6878000.0, 0.05, _falak_to_radians(75.0), 4.0, 5.0, 6.0); }
+        assert_eq(mean_of(&m, &el, 1), FALAK_ERR_NONE, "an orbit's mean elements");
+        assert_eq(orbit_of(&back, &m), FALAK_ERR_NONE, "... and their orbit");
+        var missed: f64 = apart(&el, &back);
+        var nu: f64 = 0.0;
+        falak_mean_to_true_anomaly(&nu, m.mean_anomaly, m.eccentricity, 0);
+        orbit(&read, m.semi_major_axis, m.eccentricity, m.inclination, m.raan, m.argument_of_periapsis, nu);
+        assert(missed < 0.02 * apart(&el, &read) && missed < 50.0, "... miss by a fiftieth of what they correct");
+        var s: FalakStateVector;
+        var t: FalakStateVector;
+        falak_elements_to_state(&s, &el, MU_EARTH, 0);
+        falak_elements_to_state(&t, &back, MU_EARTH, 0);
+        memcpy(&s, _falak_velocity(&s), 24);
+        memcpy(&t, _falak_velocity(&t), 24);
+        assert(off(&s, &t) < 0.03, "... and by 3 cm/s");
+        near(back.semi_major_axis, el.semi_major_axis, 100.0, "... 100 m of a");
+        near(back.eccentricity, el.eccentricity, 0.000003, "... 3e-6 of e");
+        near(back.inclination, el.inclination, 0.000003, "... and of i");
+        # The slow terms add less than a metre to what the others miss by.
+        var f, anomaly = _falak_anomalies_from_true(el.true_anomaly, el.eccentricity);
+        _falak_brouwer_map(&m, el.semi_major_axis, el.eccentricity, el.inclination, el.raan, el.argument_of_periapsis,
+          f, anomaly, J2, R, -1.0, 0);
+        var two: f64[2];
+        _falak_anomalies_from_mean(&two, m.mean_anomaly, m.eccentricity, 0);
+        _falak_brouwer_map(&o, m.semi_major_axis, m.eccentricity, m.inclination, m.raan, m.argument_of_periapsis,
+          two[0], two[1], J2, R, 1.0, 0);
+        falak_mean_to_true_anomaly(&nu, o.mean_anomaly, o.eccentricity, 0);
+        orbit(&read, o.semi_major_axis, o.eccentricity, o.inclination, o.raan, o.argument_of_periapsis, nu);
+        near(missed, apart(&el, &read), 1.0, "... a metre more than without the slow terms");
+        k = k + 1;
+    }
+    return 0;
+}
+
+# ── the motion ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# rust src/propagate.rs: mean_elements_secular_raan_drift, propagate_mean_elements_mean_motion_known_value
+# rust src/propagate.rs: propagate_mean_elements_matches_integrated_j2, analytic_j2_propagation_matches_integration
+# rust src/propagate.rs: propagate_mean_elements_validates_and_normalises
+fn drift() {
+    test_group("the drift");
+    var el: FalakOrbitalElements;
+    var m: FalakMeanElements;
+    var to: FalakMeanElements;
+    orbit(&el, 7000000.0, 0.001, _falak_to_radians(51.6), 0.0, 0.0, 0.0);
+    mean_of(&m, &el, 0);
+    assert_eq(falak_propagate_mean_elements(&to, &m, MU_EARTH, J2, R, DAY, 0), FALAK_ERR_NONE, "a day");
+    var degrees: f64 = _falak_to_degrees(_falak_wrap_pi(to.raan - m.raan));
+    assert(degrees < -3.0 && degrees > -7.0, "the node of a station's orbit goes back 5° in it");
+    assert(to.semi_major_axis == m.semi_major_axis && to.inclination == m.inclination, "... and its size stays");
+
+    falak_mean_elements_new(&m, 20000000.0, 0.6, _falak_to_radians(10.0), 0.0, 0.0, 0.0, 0);
+    falak_propagate_mean_elements(&to, &m, MU_EARTH, J2_OF_1_1, R, 1000.0, 0);
+    var n: f64 = 0.0;
+    falak_mean_motion(&n, 20000000.0, MU_EARTH, 0);
+    near(to.mean_anomaly / 1000.0 / n - 1.0, 0.0003079835868, 0.0000000001, "J2 quickens the mean motion by 3.08e-4");
+
+    var period: f64 = period_of(20000000.0);
+    var s: FalakStateVector;
+    var after: FalakOrbitalElements;
+    var m1: FalakMeanElements;
+    orbit(&el, 20000000.0, 0.6, _falak_to_radians(10.0), 0.3, _falak_to_radians(30.0), 0.0);
+    falak_elements_to_state(&s, &el, MU_EARTH, 0);
+    fly(&s, 10.0 * period, 20000.0);
+    falak_state_to_elements(&after, &s, MU_EARTH, 0);
+    mean_of(&m, &el, 0);
+    mean_of(&m1, &after, 0);
+    falak_propagate_mean_elements(&to, &m, MU_EARTH, J2, R, 10.0 * period, 0);
+    near_angle(to.mean_anomaly, m1.mean_anomaly, 0.0015, "ten turns integrated have the M it says");
+    near_angle(to.argument_of_periapsis, m1.argument_of_periapsis, 0.0003, "... the ω");
+    near_angle(to.raan, m1.raan, 0.0003, "... and the Ω");
+    assert(f64_abs(_falak_wrap_pi(to.raan - m.raan)) > 0.01, "... which has moved by far more");
+
+    # A whole day without an integration: mean elements, on, and back.
+    var kepler: FalakStateVector;
+    var now: FalakStateVector;
+    orbit(&el, 7000000.0, 0.01, _falak_to_radians(51.6), 0.3, _falak_to_radians(30.0), 0.5);
+    mean_of(&m, &el, 1);
+    falak_elements_to_state(&s, &el, MU_EARTH, 0);
+    var worst: f64 = 0.0;
+    var by_kepler: f64 = 0.0;
+    var hour = 0;
+    while (hour < 25) {
+        var t: f64 = 3600.0 * f64_from(hour);
+        if (hour > 0) { fly(&s, 3600.0, 720.0); }
+        falak_propagate_mean_elements(&to, &m, MU_EARTH, J2, R, t, 0);
+        orbit_of(&after, &to);
+        falak_elements_to_state(&now, &after, MU_EARTH, 0);
+        falak_propagate_kepler_to_state(&kepler, &el, MU_EARTH, t, 0);
+        worst = _falak_max(worst, off(&now, &s));
+        by_kepler = _falak_max(by_kepler, off(&kepler, &s));
+        hour = hour + 1;
+    }
+    assert(worst < 1000.0 && worst * 100.0 < by_kepler, "a day to a kilometre, a hundredth of what two bodies miss by");
+    assert(off(&kepler, &s) > 100000.0, "... 100 km at its end");
+
+    falak_mean_elements_new(&m, 7000000.0, 0.01, 0.9, -0.5, -0.25, -3.0, 0);
+    falak_propagate_mean_elements(&to, &m, MU_EARTH, J2, R, -10.0, 0);
+    assert(in_turn(to.raan) == 1 && in_turn(to.argument_of_periapsis) == 1 && in_turn(to.mean_anomaly) == 1,
+      "the angles are in [0, 2π)");
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var none: f64 = F64_NAN;
+    var code = falak_propagate_mean_elements(&to, &m, MU_EARTH, J2, R, none, 0);
+    assert_eq(code, FALAK_ERR_NON_FINITE, "a time that is a NaN");
+    assert_eq(falak_propagate_mean_elements(&to, &m, -1.0, J2, R, 10.0, 0), bad, "a negative μ");
+    m.eccentricity = 1.0;
+    assert_eq(falak_propagate_mean_elements(&to, &m, MU_EARTH, J2, R, 10.0, 0), bad, "elements that are no ellipse's");
+    m.eccentricity = none;
+    return assert_eq(falak_propagate_mean_elements(&to, &m, MU_EARTH, J2, R, 10.0, 0), FALAK_ERR_NON_FINITE, "a NaN");
+}
+
+# ── where the theory ends ───────────────────────────────────────────────────────────────────────────────────────────
+
+# Asserts that mean elements are in range and close to the inclination given.
+fn in_range(m: *FalakMeanElements, i: f64): i64 {
+    assert(_falak_map_holds(m) == 1 && m.eccentricity >= 0.0, "mean elements of an ellipse");
+    assert(in_turn(m.raan) == 1 && in_turn(m.argument_of_periapsis) == 1, "... in range");
+    assert(in_turn(m.mean_anomaly) == 1, "... as is their M");
+    assert(m.inclination >= 0.0 && m.inclination <= _FALAK_PI, "... as is the inclination");
+    return near(m.inclination, i, 0.01, "... which is nearly the orbit's");
+}
+
+# rust src/propagate.rs: osculating_to_mean_near_circular_is_finite_and_continuous
+# rust src/propagate.rs: brouwer_conversions_near_circular_and_equatorial
+fn circles() {
+    test_group("circles, and orbits over the equator");
+    var el: FalakOrbitalElements;
+    var m0: FalakMeanElements;
+    var m1: FalakMeanElements;
+    var i: f64 = _falak_to_radians(51.6);
+    var way = 0;
+    while (way < 2) {
+        orbit(&el, 7000000.0, 0.0, i, 0.3, 0.0, 1.0);
+        assert_eq(mean_of(&m0, &el, way), FALAK_ERR_NONE, "a circle");
+        in_range(&m0, i);
+        orbit(&el, 7000000.0, 0.000000001, i, 0.3, 0.0, 1.0);
+        mean_of(&m1, &el, way);
+        in_range(&m1, i);
+        near(m0.semi_major_axis, m1.semi_major_axis, 0.001, "... and nearly one are nearly the same");
+        near(m0.eccentricity, m1.eccentricity, 0.00000001, "... in e");
+        near(m0.inclination, m1.inclination, 0.0000000001, "... i");
+        near_angle(m0.raan, m1.raan, 0.0000000001, "... Ω");
+        near_angle(m0.argument_of_periapsis + m0.mean_anomaly, m1.argument_of_periapsis + m1.mean_anomaly, 0.0000001,
+          "... and ω + M");
+        way = way + 1;
+    }
+    orbit(&el, 7000000.0, 0.0, i, 0.3, 0.0, 1.0);
+    mean_of(&m0, &el, 0);
+    mean_of(&m1, &el, 1);
+    var k = 0;
+    while (k < 6) {
+        near_angle(part(&m0, k), part(&m1, k), 0.000000000001, "for a circle both theories are one");
+        k = k + 1;
+    }
+    var osc: FalakOrbitalElements;
+    var s: FalakStateVector;
+    falak_mean_elements_new(&m0, 7000000.0, 0.0, i, 0.3, 0.0, 1.0, 0);
+    assert_eq(orbit_of(&osc, &m0), FALAK_ERR_NONE, "a circle in the mean");
+    assert(osc.eccentricity > 0.0 && osc.eccentricity < 0.002 && in_turn(osc.true_anomaly) == 1, "... is nearly one");
+    assert_eq(falak_elements_to_state(&s, &osc, MU_EARTH, 0), FALAK_ERR_NONE, "... and has a state");
+    k = 0;
+    while (k < 5) {
+        var e: f64 = 0.0;
+        if (k == 2 || k == 3) { e = 0.01; }
+        i = 0.0;
+        if (k % 2 == 1) { i = _FALAK_PI; }
+        if (k == 4) { i = _FALAK_FRAC_PI_2; }
+        orbit(&el, 7000000.0, e, i, 0.3, 0.2, 1.0);
+        mean_of(&m0, &el, 0);
+        in_range(&m0, i);
+        mean_of(&m0, &el, 1);
+        in_range(&m0, i);
+        orbit_of(&osc, &m0);
+        assert(apart(&el, &osc) < 50.0, "... and back to 50 m");
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The inclination where the band about the critical one begins, or with a `side` of −1 ends.
+fn band_edge(a: f64, e: f64, side: f64): f64 {
+    var ratio: f64 = R / a;
+    var eta2: f64 = 1.0 - e * e;
+    var half: f64 = f64_sqrt(_FALAK_CRITICAL_BAND_FACTOR * (0.5 * J2 * ratio * ratio / (eta2 * eta2)));
+    return _falak_acos(f64_sqrt((1.0 + side * half) / 5.0));
+}
+
+# Asserts that the band of an orbit of this size and shape is from `low` to `high` degrees.
+fn band_is(a: f64, e: f64, low: f64, high: f64): i64 {
+    near(_falak_to_degrees(band_edge(a, e, 1.0)), low, 0.01, "where the band begins");
+    return near(_falak_to_degrees(band_edge(a, e, -1.0)), high, 0.01, "... and ends");
+}
+
+# rust src/propagate.rs: brouwer_rejects_critical_inclination_band
+fn critical() {
+    test_group("the critical inclination");
+    band_is(7000000.0, 0.0, 60.51, 66.61);
+    band_is(8000000.0, 0.1, 60.84, 66.23);
+    band_is(26560000.0, 0.7, 61.9, 65.04);
+    band_is(26560000.0, 0.0, 62.64, 64.24);
+    band_is(42164000.0, 0.0, 62.93, 63.94);
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var low: f64 = band_edge(7000000.0, 0.01, 1.0);
+    var high: f64 = band_edge(7000000.0, 0.01, -1.0);
+    var middle: f64 = _falak_acos(1.0 / f64_sqrt(5.0));
+    var eps: f64 = _falak_to_radians(0.01);
+    var el: FalakOrbitalElements;
+    var osc: FalakOrbitalElements;
+    var m: FalakMeanElements;
+    var short: FalakMeanElements;
+    var i: f64 = 0.0;
+    var k = 0;
+    while (k < 6) {
+        i = middle;
+        if (k % 3 == 1) { i = low + eps; }
+        if (k % 3 == 2) { i = high - eps; }
+        if (k > 2) { i = _FALAK_PI - i; }
+        orbit(&el, 7000000.0, 0.01, i, 0.3, 1.0, 2.0);
+        assert_eq(mean_of(&m, &el, 1), bad, "inside the band there are no mean elements");
+        falak_mean_elements_new(&m, 7000000.0, 0.01, i, 0.3, 1.0, 2.0, 0);
+        assert_eq(orbit_of(&osc, &m), bad, "... and no way back");
+        assert_eq(mean_of(&m, &el, 0), FALAK_ERR_NONE, "... but without the slow terms there are");
+        k = k + 1;
+    }
+    k = 0;
+    while (k < 16) {
+        i = low - 10.0 * eps;
+        if (k % 2 == 1) { i = high + 10.0 * eps; }
+        if (k % 4 > 1) { i = _FALAK_PI - i; }
+        orbit(&el, 7000000.0, 0.01, i, 0.3, 0.4 + 0.8 * f64_from(k / 4), 2.0);
+        assert_eq(mean_of(&m, &el, 1), FALAK_ERR_NONE, "a tenth of a degree outside there are");
+        mean_of(&short, &el, 0);
+        near(m.eccentricity, short.eccentricity, 0.00001, "... and the slow terms are small in e");
+        near(m.inclination, short.inclination, 0.000001, "... in i");
+        near_angle(m.raan, short.raan, 0.000001, "... in Ω");
+        near_angle(m.argument_of_periapsis + m.mean_anomaly, short.argument_of_periapsis + short.mean_anomaly, 0.000001,
+          "... and in ω + M");
+        orbit_of(&osc, &m);
+        assert(apart(&el, &osc) < 30.0, "... and they lead back");
+        k = k + 1;
+    }
+    orbit(&el, 7000000.0, 0.01, middle, 0.3, 1.0, 2.0);
+    var code = falak_propagate_osculating_to_mean_brouwer(&m, &el, MU_EARTH, 0.0, R, 0);
+    assert_eq(code, FALAK_ERR_NONE, "without J2 there is no band");
+    near(m.inclination, middle, 0.000000000000001, "... and nothing to change");
+    near(m.eccentricity, 0.01, 0.000000000000001, "... not e either");
+    falak_propagate_mean_to_osculating(&osc, &m, MU_EARTH, 0.0, R, 0);
+    return near(osc.true_anomaly, 2.0, 0.000000000001, "... nor back");
+}
+
+# Asserts that both of Brouwer's conversions refuse these with `code`.
+fn refuse(mu: f64, j2: f64, r_body: f64, code, what: cstring): i64 {
+    var el: FalakOrbitalElements;
+    var osc: FalakOrbitalElements;
+    var m: FalakMeanElements;
+    var to: FalakMeanElements;
+    leo(&el);
+    mean_of(&m, &el, 1);
+    assert_eq(falak_propagate_osculating_to_mean_brouwer(&to, &el, mu, j2, r_body, 0), code, what);
+    return assert_eq(falak_propagate_mean_to_osculating(&osc, &m, mu, j2, r_body, 0), code, "... on the way back too");
+}
+
+# Asserts that `err` holds `want`, and empties it.
+fn says(err: *FalakError, want: cstring, what: cstring): i64 {
+    var text: FalakBuf;
+    falak_buf_init(&text, 0);
+    var e = falak_error_display(err, &text);
+    assert(e == FALAK_ERR_NONE && text.len == strlen(want) && memeq(text.ptr, want, text.len) == 1, what);
+    falak_buf_drop(&text);
+    return falak_error_drop(err);
+}
+
+# rust src/propagate.rs: mean_elements_new_validates, mean_elements_invalid, osculating_to_mean_rejects_invalid_inputs
+# rust src/propagate.rs: brouwer_conversions_reject_invalid_inputs
+fn refusals() {
+    test_group("what is refused");
+    var none: f64 = F64_NAN;
+    var inf: f64 = F64_INFINITY;
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var odd = FALAK_ERR_NON_FINITE;
+    var m: FalakMeanElements;
+    var err: FalakError;
+    falak_error_init(&err, 0);
+    assert_eq(falak_mean_elements_new(&m, 7000000.0, 0.01, 0.9, -1.0, 7.0, 0.5, 0), FALAK_ERR_NONE, "mean elements");
+    assert(m.semi_major_axis == 7000000.0 && m.raan == -1.0, "... with their angles as given");
+    assert_eq(falak_mean_elements_new(&m, none, 0.01, 0.9, 0.0, 0.0, 0.0, 0), odd, "an axis that is a NaN");
+    assert_eq(falak_mean_elements_new(&m, 7000000.0, 0.01, 0.9, 0.0, inf, 0.0, 0), odd, "an infinite angle");
+    assert_eq(falak_mean_elements_new(&m, 0.0, 0.01, 0.9, 0.0, 0.0, 0.0, &err), bad, "no axis");
+    says(&err, "invalid parameter: MeanElements::new: semi-major axis must be positive, got 0", "... says so");
+    assert_eq(falak_mean_elements_new(&m, -7000000.0, 0.01, 0.9, 0.0, 0.0, 0.0, 0), bad, "a negative one");
+    assert_eq(falak_mean_elements_new(&m, 7000000.0, -0.01, 0.9, 0.0, 0.0, 0.0, 0), bad, "an e below 0");
+    assert_eq(falak_mean_elements_new(&m, 7000000.0, 1.0, 0.9, 0.0, 0.0, 0.0, &err), bad, "an e of 1");
+    says(&err, "invalid parameter: MeanElements::new: eccentricity must be in [0, 1), got 1", "... says so");
+    assert_eq(falak_mean_elements_new(&m, 7000000.0, 0.01, -0.1, 0.0, 0.0, 0.0, 0), bad, "an i below 0");
+    assert_eq(falak_mean_elements_new(&m, 7000000.0, 0.01, 3.2, 0.0, 0.0, 0.0, &err), bad, "... or past π");
+    says(&err, "invalid parameter: MeanElements::new: inclination must be in [0, pi], got 3.2", "... says so");
+    assert(m.semi_major_axis == 7000000.0 && m.raan == -1.0, "... and what was there stays");
+
+    var el: FalakOrbitalElements;
+    leo(&el);
+    assert_eq(falak_propagate_osculating_to_mean(&m, &el, MU_EARTH, none, R, 0), odd, "a J2 that is a NaN");
+    assert_eq(falak_propagate_osculating_to_mean(&m, &el, inf, J2, R, 0), odd, "an infinite μ");
+    assert_eq(falak_propagate_osculating_to_mean(&m, &el, MU_EARTH, J2, 0.0, 0), bad, "a body of no size");
+    el.argument_of_periapsis = none;
+    assert_eq(mean_of(&m, &el, 0), odd, "a periapsis that is a NaN");
+    orbit(&el, -10000000.0, 1.5, 0.0, 0.0, 0.0, 0.5);
+    assert_eq(mean_of(&m, &el, 0), bad, "a hyperbola");
+    assert_eq(mean_of(&m, &el, 1), bad, "... for Brouwer too");
+    orbit(&el, 7000000.0, 0.9999, 0.5, 0.0, 0.0, 0.0);
+    assert_eq(mean_of(&m, &el, 0), FALAK_ERR_MATH, "a periapsis in the Earth, where the theory ends");
+    var code = falak_propagate_osculating_to_mean_brouwer(&m, &el, MU_EARTH, J2, R, &err);
+    assert_eq(code, FALAK_ERR_MATH, "... for Brouwer too");
+    var begins = "propagate::osculating_to_mean_brouwer: first-order J2 theory not applicable (γ₂' = ";
+    var length = strlen(begins);
+    assert(err.msg.len > length && memeq(err.msg.ptr, begins, length) == 1, "... which says so");
+    falak_error_drop(&err);
+    refuse(none, J2, R, odd, "a μ that is a NaN");
+    refuse(MU_EARTH, inf, R, odd, "an infinite J2");
+    refuse(MU_EARTH, J2, -inf, odd, "an infinite radius");
+    refuse(0.0, J2, R, bad, "no μ");
+    refuse(-1.0, J2, R, bad, "a negative one");
+    refuse(MU_EARTH, J2, 0.0, bad, "no radius");
+    leo(&el);
+    el.true_anomaly = none;
+    assert_eq(mean_of(&m, &el, 1), odd, "an anomaly that is a NaN");
+    var good: FalakMeanElements;
+    var osc: FalakOrbitalElements;
+    leo(&el);
+    mean_of(&good, &el, 1);
+    memcpy(&m, &good, sizeof(FalakMeanElements));
+    m.mean_anomaly = inf;
+    assert_eq(orbit_of(&osc, &m), odd, "an infinite M");
+    memcpy(&m, &good, sizeof(FalakMeanElements));
+    m.eccentricity = 1.0;
+    assert_eq(orbit_of(&osc, &m), bad, "an e of 1");
+    memcpy(&m, &good, sizeof(FalakMeanElements));
+    m.inclination = -0.1;
+    assert_eq(orbit_of(&osc, &m), bad, "an i below 0");
+    falak_mean_elements_new(&m, 7000000.0, 0.9999, 0.5, 0.0, 0.0, 0.0, 0);
+    return assert_eq(orbit_of(&osc, &m), FALAK_ERR_MATH, "a mean orbit past the theory's end");
+}
+
+# The JSON of mean elements, which is read unchecked.
+fn records() {
+    test_group("JSON and equality");
+    var out: FalakBuf;
+    var m: FalakMeanElements;
+    var to: FalakMeanElements;
+    falak_buf_init(&out, 0);
+    falak_mean_elements_new(&m, 7000000.0, 0.01, 0.9, 1.5, -0.0, 3.0, 0);
+    falak_mean_elements_to_json(&m, &out);
+    var want = "{\"semi_major_axis\":7000000.0,\"eccentricity\":0.01,\"inclination\":0.9,\"raan\":1.5,"
+        + "\"argument_of_periapsis\":-0.0,\"mean_anomaly\":3.0}";
+    assert(out.len == strlen(want) && memeq(out.ptr, want, out.len) == 1, "1.1.0's JSON");
+    assert_eq(falak_mean_elements_from_json(&to, out.ptr, out.len, 0), FALAK_ERR_NONE, "... reads back");
+    assert_eq(falak_mean_elements_eq(&m, &to), 1, "... the same");
+    to.mean_anomaly = 3.5;
+    assert_eq(falak_mean_elements_eq(&m, &to), 0, "... and another M is another");
+    assert_eq(falak_mean_elements_from_json(&to, out.ptr, out.len - 1, 0), FALAK_ERR_DESERIALIZE, "cut short");
+    assert(to.mean_anomaly == 3.5, "... leaves what was there");
+    return falak_buf_drop(&out);
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();          # so that fl_live_count counts
+    var live = fl_live_count();
+    times = alloc(16000);
+    rows_a = alloc(96000);
+    rows_b = alloc(96000);
+    column = alloc(16000);
+    column_t = alloc(16000);
+    if (times == 0 || rows_a == 0 || rows_b == 0 || column == 0 || column_t == 0) { return 1; }
+    short_period();
+    long_period();
+    recorded();
+    there_and_back();
+    inverse();
+    drift();
+    circles();
+    critical();
+    refusals();
+    records();
+    assert_eq(fl_live_count(), live, "nothing is left behind");
+    assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

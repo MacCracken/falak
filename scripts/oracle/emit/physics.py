@@ -1,7 +1,7 @@
 """The golden modules of the numeric functions, one a Rust file, and the dispatcher that replays them (tests/parity_fns.cyr).
 
 A function is one line of `FNS`: its Rust name, the port's, what it takes and gives, its class (port plan §6.1) and its model. `ins`
-has a letter an argument: f an f64, i an integer; and for a record passed by pointer, E the six elements, S a state vector, V a vector, G a place, P and L a planet's and the Moon's position, A an atmosphere's parameters, and Y a state in the synodic frame. `outs` has a
+has a letter an argument: f an f64, i an integer; and for a record passed by pointer, E the six elements, S a state vector, V a vector, G a place, P and L a planet's and the Moon's position, A an atmosphere's parameters, M mean elements, and Y a state in the synodic frame. `outs` has a
 letter a value of the result, f, i, o an Option<f64> or s an EclipseState, after how it is given: nothing for a returned number, `=` for a returned pair or triple, `>` for an
 out-pointer, and `!` for an out-pointer of a function that can fail, which returns a code; a refusal's row holds the error's variant and
 its Display text.
@@ -132,6 +132,12 @@ FNS = [
     Fn("transfer::lambert_min_time_of_flight", "falak_lambert_min_time_of_flight", "VVfii", "!f", "D", lambda a, b, m, way, n: transfer.lambert_min_time_of_flight(a, b, m, bool(way), n)),
     Fn("propagate::kepler", "falak_propagate_kepler", "Eff", "!ffffff", "D", propagate.kepler),
     Fn("propagate::kepler_to_state", "falak_propagate_kepler_to_state", "Eff", "!ffffff", "D", propagate.kepler_to_state),
+    Fn("propagate::MeanElements::new", "falak_mean_elements_new", "ffffff", "!ffffff", "A", propagate.mean_elements_new),
+    Fn("propagate::osculating_to_mean", "falak_propagate_osculating_to_mean", "Efff", "!ffffff", "C", propagate.osculating_to_mean),
+    Fn("propagate::osculating_to_mean_brouwer", "falak_propagate_osculating_to_mean_brouwer", "Efff", "!ffffff", "C", propagate.osculating_to_mean_brouwer),
+    Fn("propagate::mean_to_osculating", "falak_propagate_mean_to_osculating", "Mfff", "!ffffff", "D", propagate.mean_to_osculating),
+    Fn("propagate::propagate_mean_elements", "falak_propagate_mean_elements", "Mffff", "!ffffff", "C", propagate.propagate_mean_elements),
+    Fn("propagate::brouwer_lyddane_map", "_falak_brouwer_map", "ffffffffffi", ">ffffff", "C", lambda *v: propagate.brouwer_lyddane_map(*v[:10], bool(v[10]))),
     Fn("bridge::stellar_mass_to_mu", "falak_stellar_mass_to_mu", "f", "f", "B", bridge.stellar_mass_to_mu),
     Fn("bridge::luminosity_to_habitable_zone_au", "falak_luminosity_to_habitable_zone_au", "f", "f", "B", bridge.luminosity_to_habitable_zone_au),
     Fn("bridge::orbital_to_gravity_force", "falak_orbital_to_gravity_force", "Vff", "f", "B", bridge.orbital_to_gravity_force),
@@ -147,7 +153,7 @@ FNS = [
     Fn("bridge::precession_period_years", "falak_precession_period_years", "ff", "f", "B", bridge.precession_period_years),
 ]
 RECORDS = {"E": (6, orbit.OrbitalElements), "S": (6, lambda *c: T.SV(c)), "V": (3, lambda *c: c), "G": (3, frame.Geodetic),
-           "P": (3, ephemeris.PlanetaryPosition), "L": (3, ephemeris.LunarPosition), "A": (6, perturbation.AtmosphereParams), "Y": (6, lambda *c: c)}          # a record argument: its cells, and the model's type
+           "P": (3, ephemeris.PlanetaryPosition), "L": (3, ephemeris.LunarPosition), "A": (6, perturbation.AtmosphereParams), "Y": (6, lambda *c: c), "M": (6, propagate.MeanElements)}          # a record argument: its cells, and the model's type
 
 
 # ── arguments ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -505,7 +511,55 @@ for _n in ("kepler", "kepler_to_state"):
                                  + [(*ELLIPSE, 1.0, MU_E, t) for t in (*WILD, 1e12, 1e17, 1e300, 5e-320)] + [(7e6, 0.1, i, 1.0, 0.5, 1.0, MU_E, 10.0) for i in (0.0, -0.0, -5e-324, *about(PI), -0.1)]
                                  + [(a, 0.1, 0.5, 1.0, 0.5, 1.0, MU_E, 10.0) for a in (*SIGNS, 1e-200, 1e200)] + [(*ELLIPSE, 1.0, m, 10.0) for m in (*SIGNS, 1e300)] + each_wild((*ELLIPSE, 1.0, MU_E, 10.0))
                                  + [(-7e6, 1.5, *ELLIPSE[2:], 0.5, MU_E, 10.0), (-7e6, NAN, 4.0, 1.0, 0.5, 1.0, -1.0, INF), (-7e6, 0.1, 4.0, 1.0, 0.5, 1.0, -1.0, 1.0), (7e6, 0.1, 4.0, 1.0, 0.5, 1.0, -1.0, 1.0)])
+J2, TILTS = 1.0826261738522225e-3, (0.0, -0.0, 5e-324, 1e-9, 0.5, *about(PI / 2), 2.5, *about(PI), -0.1, 4.0)
+
+
+def band_edges():
+    """Inclinations on either side of both edges of both critical bands, for an orbit of a = 7e6, e = 0.01, to the f64."""
+    gamma2p = 0.5 * J2 * (EARTH_R / 7e6) ** 2 / (1.0 - 0.01 ** 2) ** 2
+    half = math.sqrt(100.0 * gamma2p)
+    at = [math.acos(s * math.sqrt((1.0 + t * half) / 5.0)) for s in (1, -1) for t in (1, -1)]
+    return [x + k * math.ulp(x) for x in at for k in (-6, -3, -2, -1, 0, 1, 2, 3, 6)] + [math.acos(math.sqrt(0.2)), PI - math.acos(math.sqrt(0.2))]
+
+
+MEAN, BODY_ARGS = (7e6, 0.01, 0.9, 1.0, 0.5, 2.0), (MU_E, J2, EARTH_R)
+MEANS = ([(*MEAN, *c) for c in each_wild(BODY_ARGS)] + [(*c, *BODY_ARGS) for c in each_wild(MEAN)] + [(7e6, e, *MEAN[2:], *BODY_ARGS) for e in (*ECC, 0.95, 0.99, 0.9999)] + [(a, *MEAN[1:], *BODY_ARGS) for a in (*SIGNS, 1e-200, 1e200)]
+         + [(7e6, e, i, 1.0, 0.5, 2.0, *BODY_ARGS) for e in (0.0, 0.01, 0.3) for i in (*TILTS, *band_edges())] + [(*MEAN, m, J2, r) for m, r in ((0.0, EARTH_R), (-1.0, EARTH_R), (MU_E, 0.0), (MU_E, -1.0), (5e-324, EARTH_R), (MU_E, 5e-324))]
+         + [(*MEAN, MU_E, j, EARTH_R) for j in (0.0, -0.0, 5e-324, -J2, 0.1, -0.1, 1.0, -1.0, 1e3, 1e300, -1e300)] + [(7e6, e, i, o, w, n, *BODY_ARGS) for e, i in ((0.1, 0.5), (0.0, 0.0), (0.99, 2.0)) for o, w, n in itertools.product((0.0, -1e-12, 40.0, PI, -PI), (0.0, -1e-12, -40.0), (0.0, -1e-12, 1e-12, -40.0, PI, -PI))]
+         + [(1e7, 0.0, i, 1.0, 0.5, 2.0, MU_E, j, 1e7) for j in about(0.02) for i in (0.0, PI / 2, 0.3)]                                                    # γ₂' on its bound, and beside it 1 − 5cos²i on the band's
+         + [(-1.0, NAN, 4.0, 1.0, 0.5, 2.0, -1.0, INF, -1.0), (-1.0, 1.5, 4.0, 1.0, 0.5, 2.0, -1.0, J2, -1.0), (-1.0, 0.5, 4.0, 1.0, 0.5, 2.0, MU_E, J2, EARTH_R), (-1.0, 1.5, 4.0, 1.0, 0.5, 2.0, MU_E, J2, EARTH_R)])
+for _n in ("osculating_to_mean", "osculating_to_mean_brouwer", "mean_to_osculating"):
+    EDGES[f"propagate::{_n}"] = MEANS
+# An axis that the maps take past the largest f64. (No f64 is an inclination where 1 − 5cos²i is 0 to the bit: they are too far apart there.)
+MEANS += [(1.79e308, 0.0, PI / 2, 1.0, w, 0.0, MU_E, 0.02, 1.79e308) for w in (0.0, PI / 2)]
+for _n, _w in (("osculating_to_mean", PI / 2), ("osculating_to_mean_brouwer", PI / 2), ("mean_to_osculating", 0.0)):
+    _make = orbit.OrbitalElements if _n[0] == "o" else propagate.MeanElements
+    try:
+        getattr(propagate, _n)(_make(1.79e308, 0.0, PI / 2, 1.0, _w, 0.0), MU_E, 0.02, 1.79e308)
+        raise ValueError(f"{_n}: the axis does not overflow")
+    except FalakError as e:
+        assert "=inf" in str(e), (_n, str(e))
+EDGES["propagate::propagate_mean_elements"] = [(*a, t) for a in MEANS[::2] for t in (0.0, 1e4)] + [(*MEAN, *BODY_ARGS, t) for t in (*WILD, -0.0, -1e-9, -1e7, 1e12)]
+EDGES["propagate::MeanElements::new"] = [a[:6] for a in MEANS]
+EDGES["propagate::brouwer_lyddane_map"] = [(*a[:5], 0.3, 0.25, *a[7:], s, k) for a in MEANS[60:200] for s, k in ((1.0, 0), (-1.0, 1))]
 SAMPLES = {c.name: c.sample for c in T.CASES}
+
+
+def with_mu(r):
+    """Elements for Brouwer's maps as the truth gate draws them, with the Earth's μ."""
+    v = T.mean_args(r)
+    return (*v[:6], MU_E, *v[6:])
+
+
+def strong(r):
+    """The same with a J2 up to a thousand times the Earth's, of either sign: the maps' terms and refusals at sizes that show."""
+    v = with_mu(r)
+    return (*v[:7], T.sgn(r) * T.lg(r, 1e-4, 1.0), v[8]) if r.random() < 0.4 else v
+
+
+SAMPLES |= {f"propagate.{n}": strong for n in ("osculating_to_mean", "osculating_to_mean_brouwer", "mean_to_osculating")}
+SAMPLES["propagate.MeanElements.new"] = lambda r: T.mean_args(r)[:6]
+SAMPLES["propagate.brouwer_lyddane_map"] = lambda r: (lambda v: (*v[:5], *propagate.anomalies_from_true(v[5], v[1]), *v[7:], r.choice((1.0, -1.0)), r.randrange(2)))(strong(r))
 SAMPLES["propagate.kepler"] = SAMPLES["propagate.kepler_to_state"]
 SAMPLES["transfer.lambert"] = lambda r: (lambda a: (*a[:8], int(a[8])))(T.lambert_args(r))
 SAMPLES["transfer.lambert_multi_rev"] = lambda r: (lambda a: (*a[:8], int(a[8]), a[9]))(T.multi_args(r))

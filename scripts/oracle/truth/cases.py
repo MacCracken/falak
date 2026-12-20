@@ -257,12 +257,16 @@ def min_start(x1, y1, z1, x2, y2, z2, mu, prograde, n):
 
 
 def mean_args(r):
-    """Elements Brouwer's map takes: above the surface, outside the critical band."""
+    """Elements Brouwer's map takes: above the surface, outside the critical band. Long ellipses, and angles of any turn and near 0, among them."""
+    angle = lambda: r.choice((turn(r), turn(r), r.uniform(-50.0, 50.0), sgn(r) * lg(r, 1e-12, 1e-3)))
     while True:
         a, e = lg(r, 6.6e6, 4.5e7), r.choice((r.uniform(0.0, 0.75), lg(r, 1e-9, 0.1), 0.0))
+        if r.random() < 0.25:
+            e = 1.0 - lg(r, 1e-3, 0.2)
+            a = a / (1.0 - e)
         i = tilt(r)
         if a * (1 - e) > 6.45e6 and abs(1 - 5 * math.cos(i) ** 2) > 0.15:
-            return a, e, i, turn(r), turn(r), turn(r), J2, BODY
+            return a, e, i, angle(), angle(), angle(), J2, BODY
 
 
 def eclipse_args(r):

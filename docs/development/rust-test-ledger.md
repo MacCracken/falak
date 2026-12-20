@@ -5,7 +5,7 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**353 of 403 tests, 39 of 42 benches, 0 of 5 examples accounted for**.
+**376 of 403 tests, 42 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
@@ -15,7 +15,7 @@
 | M4 | 73 of 73 | 5 of 5 |  |
 | M5 | 52 of 52 | 7 of 7 |  |
 | M6 | 48 of 48 | 5 of 5 |  |
-| M7 | 36 of 59 | 4 of 7 |  |
+| M7 | 59 of 59 | 7 of 7 |  |
 | M8 | 0 of 13 |  |  |
 | M9 | 0 of 14 |  | 0 of 5 |
 
@@ -314,9 +314,9 @@
 | `src/propagate.rs` | `encke_high_eccentricity` | M7 | `tests/propagate.tcyr:375` |
 | `src/propagate.rs` | `encke_very_high_eccentricity` | M7 | `tests/propagate.tcyr:375` |
 | `src/propagate.rs` | `encke_invalid` | M7 | `tests/propagate.tcyr:375` |
-| `src/propagate.rs` | `osculating_to_mean_preserves_scale` | M7 | — |
-| `src/propagate.rs` | `mean_elements_secular_raan_drift` | M7 | — |
-| `src/propagate.rs` | `mean_elements_invalid` | M7 | — |
+| `src/propagate.rs` | `osculating_to_mean_preserves_scale` | M7 | `tests/mean_elements.tcyr:409` |
+| `src/propagate.rs` | `mean_elements_secular_raan_drift` | M7 | `tests/mean_elements.tcyr:519` |
+| `src/propagate.rs` | `mean_elements_invalid` | M7 | `tests/mean_elements.tcyr:755` |
 | `src/propagate.rs` | `encke_deviation_accel_matches_exact_difference` | M7 | `tests/propagate.tcyr:433` |
 | `src/propagate.rs` | `encke_matches_cowell_j2_six_hours` | M7 | `tests/propagate.tcyr:376` |
 | `src/propagate.rs` | `encke_backward_matches_cowell` | M7 | `tests/propagate.tcyr:376` |
@@ -327,27 +327,27 @@
 | `src/propagate.rs` | `cowell_rejects_non_finite_and_unbounded_time` | M7 | `tests/propagate.tcyr:244` |
 | `src/propagate.rs` | `kepler_true_anomaly_in_zero_two_pi` | M7 | `tests/propagate.tcyr:158` |
 | `src/propagate.rs` | `kepler_rejects_non_finite` | M7 | `tests/propagate.tcyr:158` |
-| `src/propagate.rs` | `mean_elements_new_validates` | M7 | — |
-| `src/propagate.rs` | `osculating_to_mean_removes_j2_short_period` | M7 | — |
-| `src/propagate.rs` | `osculating_to_mean_molniya_and_retrograde` | M7 | — |
-| `src/propagate.rs` | `osculating_to_mean_near_circular_is_finite_and_continuous` | M7 | — |
-| `src/propagate.rs` | `osculating_to_mean_without_j2_is_identity` | M7 | — |
-| `src/propagate.rs` | `brouwer_lyddane_round_trip_is_second_order` | M7 | — |
-| `src/propagate.rs` | `osculating_to_mean_rejects_invalid_inputs` | M7 | — |
-| `src/propagate.rs` | `propagate_mean_elements_mean_motion_known_value` | M7 | — |
-| `src/propagate.rs` | `propagate_mean_elements_matches_integrated_j2` | M7 | — |
-| `src/propagate.rs` | `propagate_mean_elements_validates_and_normalises` | M7 | — |
-| `src/propagate.rs` | `osculating_to_mean_matches_1_0` | M7 | — |
+| `src/propagate.rs` | `mean_elements_new_validates` | M7 | `tests/mean_elements.tcyr:755` |
+| `src/propagate.rs` | `osculating_to_mean_removes_j2_short_period` | M7 | `tests/mean_elements.tcyr:236` |
+| `src/propagate.rs` | `osculating_to_mean_molniya_and_retrograde` | M7 | `tests/mean_elements.tcyr:236` |
+| `src/propagate.rs` | `osculating_to_mean_near_circular_is_finite_and_continuous` | M7 | `tests/mean_elements.tcyr:605` |
+| `src/propagate.rs` | `osculating_to_mean_without_j2_is_identity` | M7 | `tests/mean_elements.tcyr:410` |
+| `src/propagate.rs` | `brouwer_lyddane_round_trip_is_second_order` | M7 | `tests/mean_elements.tcyr:409` |
+| `src/propagate.rs` | `osculating_to_mean_rejects_invalid_inputs` | M7 | `tests/mean_elements.tcyr:755` |
+| `src/propagate.rs` | `propagate_mean_elements_mean_motion_known_value` | M7 | `tests/mean_elements.tcyr:519` |
+| `src/propagate.rs` | `propagate_mean_elements_matches_integrated_j2` | M7 | `tests/mean_elements.tcyr:520` |
+| `src/propagate.rs` | `propagate_mean_elements_validates_and_normalises` | M7 | `tests/mean_elements.tcyr:521` |
+| `src/propagate.rs` | `osculating_to_mean_matches_1_0` | M7 | `tests/mean_elements.tcyr:365` |
 | `src/propagate.rs` | `encke_matches_1_0` | M7 | `tests/propagate.tcyr:376` |
-| `src/propagate.rs` | `osculating_to_mean_brouwer_removes_long_period_j2` | M7 | — |
-| `src/propagate.rs` | `osculating_to_mean_brouwer_retrograde_long_period` | M7 | — |
-| `src/propagate.rs` | `brouwer_map_matches_basilisk_port` | M7 | — |
-| `src/propagate.rs` | `mean_to_osculating_inverts_osculating_to_mean_brouwer` | M7 | — |
-| `src/propagate.rs` | `analytic_j2_propagation_matches_integration` | M7 | — |
-| `src/propagate.rs` | `brouwer_rejects_critical_inclination_band` | M7 | — |
-| `src/propagate.rs` | `brouwer_conversions_near_circular_and_equatorial` | M7 | — |
-| `src/propagate.rs` | `brouwer_conversions_without_j2_are_identity` | M7 | — |
-| `src/propagate.rs` | `brouwer_conversions_reject_invalid_inputs` | M7 | — |
+| `src/propagate.rs` | `osculating_to_mean_brouwer_removes_long_period_j2` | M7 | `tests/mean_elements.tcyr:268` |
+| `src/propagate.rs` | `osculating_to_mean_brouwer_retrograde_long_period` | M7 | `tests/mean_elements.tcyr:269` |
+| `src/propagate.rs` | `brouwer_map_matches_basilisk_port` | M7 | `tests/mean_elements.tcyr:365` |
+| `src/propagate.rs` | `mean_to_osculating_inverts_osculating_to_mean_brouwer` | M7 | `tests/mean_elements.tcyr:466` |
+| `src/propagate.rs` | `analytic_j2_propagation_matches_integration` | M7 | `tests/mean_elements.tcyr:520` |
+| `src/propagate.rs` | `brouwer_rejects_critical_inclination_band` | M7 | `tests/mean_elements.tcyr:676` |
+| `src/propagate.rs` | `brouwer_conversions_near_circular_and_equatorial` | M7 | `tests/mean_elements.tcyr:606` |
+| `src/propagate.rs` | `brouwer_conversions_without_j2_are_identity` | M7 | `tests/mean_elements.tcyr:410` |
+| `src/propagate.rs` | `brouwer_conversions_reject_invalid_inputs` | M7 | `tests/mean_elements.tcyr:756` |
 | `src/propagate.rs` | `kepler_arc_matches_kepler_to_state` | M7 | `tests/propagate.tcyr:483` |
 | `src/propagate.rs` | `encke_rectified_without_rectification_is_bit_identical` | M7 | `tests/propagate.tcyr:537` |
 | `src/propagate.rs` | `encke_rectified_long_arc_beats_plain_encke` | M7 | `tests/propagate.tcyr:538` |
@@ -454,12 +454,12 @@
 | `benches/benchmarks.rs` | `precess_j2000_to_date` | M3 | `tests/frame.bcyr:56` |
 | `benches/benchmarks.rs` | `nutation` | M3 | `tests/frame.bcyr:56` |
 | `benches/benchmarks.rs` | `rise_transit_set` | M3 | `tests/ephemeris.bcyr:57` |
-| `benches/benchmarks.rs` | `osculating_to_mean` | M7 | — |
+| `benches/benchmarks.rs` | `osculating_to_mean` | M7 | `tests/mean_elements.bcyr:65` |
 | `benches/benchmarks.rs` | `propagate::encke(600s;dt=10;J2)` | M7 | `tests/propagate.bcyr:73` |
 | `benches/benchmarks.rs` | `barnes_hut(200;theta=0.5)` | M6 | `tests/barnes_hut.bcyr:81` |
 | `benches/benchmarks.rs` | `nutation_iau1980(106_terms)` | M3 | `tests/frame.bcyr:57` |
-| `benches/benchmarks.rs` | `osculating_to_mean_brouwer` | M7 | — |
-| `benches/benchmarks.rs` | `mean_to_osculating` | M7 | — |
+| `benches/benchmarks.rs` | `osculating_to_mean_brouwer` | M7 | `tests/mean_elements.bcyr:65` |
+| `benches/benchmarks.rs` | `mean_to_osculating` | M7 | `tests/mean_elements.bcyr:65` |
 | `benches/benchmarks.rs` | `propagate::encke_rectified(1d;dt=60;J2;1e-3)` | M7 | `tests/propagate.bcyr:73` |
 | `benches/benchmarks.rs` | `lambert_multi_rev(N=1;100deg)` | M5 | `tests/lambert.bcyr:61` |
 | `benches/benchmarks.rs` | `combined_maneuver_optimal(LEO->GEO;28.5deg)` | M5 | `tests/transfer.bcyr:54` |

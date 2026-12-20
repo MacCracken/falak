@@ -20,6 +20,8 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
     var x5: f64 = load64(in_at + 40);
     var x6: f64 = load64(in_at + 48);
     var x7: f64 = load64(in_at + 56);
+    var x8: f64 = load64(in_at + 64);
+    var x9: f64 = load64(in_at + 72);
     if (_par_eq(p, n, "orbit::OrbitalElements::new") == 1) {
         var code = falak_orbital_elements_new(&out, x0, x1, x2, x3, x4, x5, err);
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
@@ -373,6 +375,30 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
     if (_par_eq(p, n, "propagate::kepler_to_state") == 1) {
         var code = falak_propagate_kepler_to_state(&out, in_at + 0, x6, x7, err);
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
+    }
+    if (_par_eq(p, n, "propagate::MeanElements::new") == 1) {
+        var code = falak_mean_elements_new(&out, x0, x1, x2, x3, x4, x5, err);
+        return 1 + _par_got_code(code, &out, "ffffff", err, text);
+    }
+    if (_par_eq(p, n, "propagate::osculating_to_mean") == 1) {
+        var code = falak_propagate_osculating_to_mean(&out, in_at + 0, x6, x7, x8, err);
+        return 1 + _par_got_code(code, &out, "ffffff", err, text);
+    }
+    if (_par_eq(p, n, "propagate::osculating_to_mean_brouwer") == 1) {
+        var code = falak_propagate_osculating_to_mean_brouwer(&out, in_at + 0, x6, x7, x8, err);
+        return 1 + _par_got_code(code, &out, "ffffff", err, text);
+    }
+    if (_par_eq(p, n, "propagate::mean_to_osculating") == 1) {
+        var code = falak_propagate_mean_to_osculating(&out, in_at + 0, x6, x7, x8, err);
+        return 1 + _par_got_code(code, &out, "ffffff", err, text);
+    }
+    if (_par_eq(p, n, "propagate::propagate_mean_elements") == 1) {
+        var code = falak_propagate_mean_elements(&out, in_at + 0, x6, x7, x8, x9, err);
+        return 1 + _par_got_code(code, &out, "ffffff", err, text);
+    }
+    if (_par_eq(p, n, "propagate::brouwer_lyddane_map") == 1) {
+        _falak_brouwer_map(&out, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, load64(in_at + 80));
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffffff", err, text);
     }
     if (_par_eq(p, n, "bridge::stellar_mass_to_mu") == 1) {
         return 1 + _par_got_f(falak_stellar_mass_to_mu(x0));

@@ -74,6 +74,12 @@ fn _par_codec(ty, n, p, len, err: *FalakError, out: *FalakBuf): (i64, i64) {
         if (e == FALAK_ERR_NONE) { e = falak_eclipse_state_to_json(k, out); }
         return (1, e);
     }
+    if (_par_eq(ty, n, "MeanElements") == 1) {
+        var mean: FalakMeanElements;
+        e = falak_mean_elements_from_json(&mean, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_mean_elements_to_json(&mean, out); }
+        return (1, e);
+    }
     if (_par_eq(ty, n, "OpeningCriterion") == 1) {
         e = falak_opening_criterion_from_json(&k, p, len, err);
         if (e == FALAK_ERR_NONE) { e = falak_opening_criterion_to_json(k, out); }

@@ -39,9 +39,11 @@ fn _falak_wrap_two_pi(angle: f64): f64 {
     return r;
 }
 
-# An angle taken to (−π, π].
+# An angle taken to (−π, π]. One that is there already stays as it is: by way of 2π a small negative one would lose its
+# digits (ADR 007 row A30).
 #must_use
 fn _falak_wrap_pi(angle: f64): f64 {
+    if (angle > -_FALAK_PI && angle <= _FALAK_PI) { return angle; }
     var r: f64 = _falak_wrap_two_pi(angle);
     if (r > _FALAK_PI) { return r - _FALAK_TAU; }
     return r;
