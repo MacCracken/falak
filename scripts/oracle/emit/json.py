@@ -13,7 +13,7 @@ from emit import jsonread as JR
 from model import jsontext as J
 from truth import cases as T
 
-TYPES = ["OrbitalElements", "Geodetic", "StateVector", "PlanetaryPosition", "LunarPosition", "RiseTransitSet", "EclipseInfo", "EclipseState", "AtmosphereParams", "LagrangePoints", "ImpulsiveBurn", "CombinedManeuver", "Body", "AdaptiveOptions", "LambertMultiRev", "Planet"]
+TYPES = ["OrbitalElements", "Geodetic", "StateVector", "PlanetaryPosition", "LunarPosition", "RiseTransitSet", "EclipseInfo", "EclipseState", "AtmosphereParams", "LagrangePoints", "ImpulsiveBurn", "ScheduledBurn", "ManeuverPlan", "LowThrustTransfer", "CombinedManeuver", "Body", "AdaptiveOptions", "LambertMultiRev", "Planet"]
 SAMPLED = {"OrbitalElements": lambda rng: list(T.any_conic(rng))}          # a type whose reader refuses most values drawn at random
 KINDS = ["[f64;3]", "Option<f64>", "bool", "Vec<f64>", "Vec<[f64;3]>", "Vec<[f64;2]>", "Vec<u32>"]
 F64_EDGES = [0.0, -0.0, 1.0, -1.0, 0.1, 6378137.0, 1e15, 1e16, 1.5e16, 123456789012345680.0, 1e-5, 1e-6, 9.999e-6, 5e-324, -5e-324,
@@ -81,6 +81,8 @@ def type_docs(ty, rng):
         docs += [obj(parts[:k] + parts[k + 1:]), obj(parts + [parts[k]]), *map(swap, ("null", "true", "0", "-1", "1.5", '"1"', "{}", "[]"))]
         if t[0] == "[":
             docs += map(swap, ("[1]", "[1,2]", "[1,2,3]", "[1,2,3,4]", "[1,2,null]", '[1,"2",3]', "[1,2,3,]", "[[1],2,3]", "[1,2,1e999]"))
+        if t.startswith("Vec<"):
+            docs += map(swap, ("[[]]", "[{}]", "[null]", "[1]", x[:-1] + ",null]" if (x := rows[0][k]) != "[]" else "[[[]]]"))
     docs = [d.encode() for d in docs]
     return docs, mutations(docs[:8], rng, 60)
 

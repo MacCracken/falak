@@ -1,0 +1,448 @@
+# maneuver.tcyr — 1.1.0's tests of maneuver.rs: burns, plans and the memory they own, the rocket equation, escape, and
+# low-thrust spirals against an integration. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+include "src/maneuver.cyr"
+
+const MU_EARTH = 398600441800000.0;
+const R_LEO = 6671000.0;
+
+# Asserts that `got` is within `tol` of `want`.
+fn near(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(got - want) < tol, what);
+}
+
+# Asserts that the JSON in `out` is `want`.
+fn json_is(out: *FalakBuf, want: cstring, what: cstring): i64 {
+    return assert(out.len == strlen(want) && memeq(out.ptr, want, out.len) == 1, what);
+}
+
+# rust src/maneuver.rs: burn_prograde, burn_retrograde, burn_combined, total_dv
+fn burns() {
+    test_group("burns");
+    var b: FalakImpulsiveBurn;
+    falak_impulsive_burn_prograde(&b, 100.0);
+    assert(b.magnitude == 100.0 && b.delta_v.x == 100.0, "along the velocity");
+    falak_impulsive_burn_retrograde(&b, 100.0);
+    assert(b.magnitude == 100.0 && b.delta_v.x == -100.0, "against it");
+    falak_impulsive_burn_retrograde(&b, -100.0);
+    assert(b.delta_v.x == -100.0, "... whatever the sign");
+    falak_impulsive_burn_normal(&b, 50.0);
+    assert(b.delta_v.y == 50.0 && b.delta_v.x == 0.0 && b.delta_v.z == 0.0, "along the normal");
+    falak_impulsive_burn_radial(&b, 50.0);
+    assert(b.delta_v.z == 50.0 && b.delta_v.x == 0.0 && b.delta_v.y == 0.0, "away from the centre");
+    falak_impulsive_burn_new(&b, 3.0, 4.0, 0.0);
+    assert(b.magnitude == 5.0, "3, 4 and 5");
+    var three[96];
+    falak_impulsive_burn_prograde(&three, 100.0);
+    falak_impulsive_burn_prograde(&three + 32, 200.0);
+    falak_impulsive_burn_normal(&three + 64, 50.0);
+    assert(falak_total_delta_v(&three, 3) == 350.0, "the sum of three");
+    var none: f64 = falak_total_delta_v(0, 0);
+    assert_eq(load64(&none), 0x8000000000000000, "of none it is Rust's -0.0");
+    return 0;
+}
+
+# Adds a prograde burn to a plan.
+fn add(plan: *FalakManeuverPlan, time: f64, delta_v: f64): i64 {
+    var b: FalakImpulsiveBurn;
+    falak_impulsive_burn_prograde(&b, delta_v);
+    return assert_eq(falak_maneuver_plan_add_burn(plan, time, &b), FALAK_ERR_NONE, "a burn is added");
+}
+
+# The time of burn k of a plan.
+#must_use
+fn time_of(plan: *FalakManeuverPlan, k): f64 {
+    var s: *FalakScheduledBurn = _falak_plan_burn(plan, k);
+    return s.time;
+}
+
+# rust src/maneuver.rs: plan_empty, plan_add_burns, plan_sorts_by_time, plan_remove_burn, plan_default
+# rust src/maneuver.rs: add_burn_keeps_order_with_nan_and_ties
+fn plans() {
+    test_group("plans");
+    var live = fl_live_count();
+    var plan: FalakManeuverPlan;
+    falak_maneuver_plan_new(&plan);
+    assert(falak_maneuver_plan_is_empty(&plan) == 1 && falak_maneuver_plan_len(&plan) == 0, "a new one is empty");
+    assert(falak_maneuver_plan_total_delta_v(&plan) == 0.0, "... with nothing to spend");
+    assert(falak_maneuver_plan_total_time(&plan) == 0.0, "... and no time");
+    assert_eq(falak_maneuver_plan_remove_burn(0, &plan, 0), 0, "... nor a burn to take out");
+    add(&plan, 0.0, 100.0);
+    assert(falak_maneuver_plan_total_time(&plan) == 0.0, "one burn takes no time");
+    add(&plan, 3600.0, 200.0);
+    assert_eq(falak_maneuver_plan_len(&plan), 2, "two burns");
+    assert_eq(falak_maneuver_plan_is_empty(&plan), 0, "... are not none");
+    assert(falak_maneuver_plan_total_delta_v(&plan) == 300.0, "... their sum");
+    assert(falak_maneuver_plan_total_time(&plan) == 3600.0, "... and the time between them");
+
+    var taken: FalakScheduledBurn;
+    taken.time = 7.0;
+    assert_eq(falak_maneuver_plan_remove_burn(&taken, &plan, 2), 0, "there is no third");
+    assert_eq(falak_maneuver_plan_remove_burn(&taken, &plan, -1), 0, "... nor one before the first");
+    assert(taken.time == 7.0 && falak_maneuver_plan_len(&plan) == 2, "... and nothing changes");
+    assert_eq(falak_maneuver_plan_remove_burn(&taken, &plan, 0), 1, "the first comes out");
+    assert(taken.time == 0.0 && taken.burn.magnitude == 100.0, "... itself");
+    assert(falak_maneuver_plan_total_delta_v(&plan) == 200.0, "... and the other stays");
+    assert_eq(falak_maneuver_plan_remove_burn(0, &plan, 0), 1, "one can be thrown away");
+    assert_eq(falak_maneuver_plan_is_empty(&plan), 1, "... which leaves none");
+    falak_maneuver_plan_drop(&plan);
+
+    falak_maneuver_plan_default(&plan);
+    assert_eq(falak_maneuver_plan_is_empty(&plan), 1, "the default is an empty one");
+    add(&plan, 200.0, 50.0);
+    add(&plan, 100.0, 100.0);
+    add(&plan, 300.0, 75.0);
+    assert(time_of(&plan, 0) == 100.0 && time_of(&plan, 1) == 200.0 && time_of(&plan, 2) == 300.0, "sorted by time");
+    falak_maneuver_plan_drop(&plan);
+
+    var times: f64[6];
+    times[0] = 100.0;
+    times[1] = 200.0;
+    times[2] = 300.0;
+    times[3] = F64_NAN;
+    times[4] = 50.0;
+    times[5] = 200.0;
+    var k = 0;
+    while (k < 6) {
+        add(&plan, times[k], f64_from(k));
+        k = k + 1;
+    }
+    assert(time_of(&plan, 0) == 50.0 && time_of(&plan, 1) == 100.0 && time_of(&plan, 4) == 300.0, "a NaN among them");
+    assert(time_of(&plan, 2) == 200.0 && time_of(&plan, 3) == 200.0, "... and a tie");
+    assert_eq(f64_is_nan(time_of(&plan, 5)), 1, "... the NaN goes last");
+    assert_eq(f64_is_nan(falak_maneuver_plan_total_time(&plan)), 1, "... and makes the time one");
+    var first: *FalakScheduledBurn = _falak_plan_burn(&plan, 2);
+    var second: *FalakScheduledBurn = _falak_plan_burn(&plan, 3);
+    assert(first.burn.magnitude == 1.0 && second.burn.magnitude == 5.0, "... and the later of the tie second");
+
+    # A burn of the plan itself, while adding it moves them all.
+    while (falak_maneuver_plan_len(&plan) < 8) { add(&plan, 400.0, 9.0); }
+    var own: *FalakScheduledBurn = _falak_plan_burn(&plan, 7);
+    falak_maneuver_plan_add_burn(&plan, 0.0, _falak_scheduled_burn_burn(_falak_plan_burn(&plan, 1)));
+    own = _falak_plan_burn(&plan, 0);
+    assert(own.burn.magnitude == 0.0 && own.burn.delta_v.x == 0.0, "a burn of its own can be added again");
+    falak_maneuver_plan_drop(&plan);
+    return assert_eq(fl_live_count(), live, "no block is left behind");
+}
+
+# A plan that owns its memory: copies, equality and JSON.
+fn records() {
+    test_group("copies, equality and JSON");
+    var live = fl_live_count();
+    var out: FalakBuf;
+    falak_buf_init(&out, 0);
+    var plan: FalakManeuverPlan;
+    var copy: FalakManeuverPlan;
+    var owner = fl_allocator();               # named, where 0 would mean the same one
+    falak_maneuver_plan_init(&plan, owner);
+    assert_eq(plan.burns.owner, owner, "a plan draws from the Allocator it is given");
+    assert_eq(falak_maneuver_plan_to_json(&plan, &out), FALAK_ERR_NONE, "an empty plan");
+    json_is(&out, "{\"burns\":[]}", "... its JSON");
+    assert_eq(falak_maneuver_plan_clone(&copy, &plan), FALAK_ERR_NONE, "... its copy");
+    assert_eq(falak_maneuver_plan_eq(&plan, &copy), 1, "... the same");
+    add(&plan, 0.5, 2.0);
+    assert_eq(falak_maneuver_plan_eq(&plan, &copy), 0, "... until one has a burn");
+    add(&plan, 1.5, -3.0);
+    falak_maneuver_plan_drop(&copy);
+    assert_eq(falak_maneuver_plan_clone(&copy, &plan), FALAK_ERR_NONE, "a copy of two");
+    assert_eq(falak_maneuver_plan_eq(&plan, &copy), 1, "... the same");
+    var last: *FalakScheduledBurn = _falak_plan_burn(&copy, 1);
+    last.burn.magnitude = 4.0;
+    assert_eq(falak_maneuver_plan_eq(&plan, &copy), 0, "... and its own, to change");
+    out.len = 0;
+    assert_eq(falak_maneuver_plan_to_json(&plan, &out), FALAK_ERR_NONE, "the two");
+    var want = "{\"burns\":[{\"time\":0.5,\"burn\":{\"delta_v\":[2.0,0.0,0.0],\"magnitude\":2.0}},"
+        + "{\"time\":1.5,\"burn\":{\"delta_v\":[-3.0,0.0,0.0],\"magnitude\":3.0}}]}";
+    json_is(&out, want, "... their JSON");
+    assert_eq(falak_maneuver_plan_from_json(&copy, out.ptr, out.len, 0), FALAK_ERR_NONE, "... read over another plan");
+    assert_eq(falak_maneuver_plan_eq(&plan, &copy), 1, "... is the same");
+    assert_eq(copy.burns.owner, owner, "... and draws from where that plan did");
+    assert_eq(falak_maneuver_plan_from_json(&copy, out.ptr, out.len - 1, 0), FALAK_ERR_DESERIALIZE, "cut short");
+    assert_eq(falak_maneuver_plan_eq(&plan, &copy), 1, "... leaves the plan");
+
+    var s: FalakScheduledBurn;
+    var t: FalakScheduledBurn;
+    out.len = 0;
+    falak_scheduled_burn_to_json(_falak_plan_burn(&plan, 0), &out);
+    json_is(&out, "{\"time\":0.5,\"burn\":{\"delta_v\":[2.0,0.0,0.0],\"magnitude\":2.0}}", "one burn's JSON");
+    assert_eq(falak_scheduled_burn_from_json(&s, out.ptr, out.len, 0), FALAK_ERR_NONE, "... reads back");
+    assert_eq(falak_scheduled_burn_eq(&s, _falak_plan_burn(&plan, 0)), 1, "... the same");
+    memcpy(&t, &s, sizeof(FalakScheduledBurn));
+    t.time = 1.0;
+    assert_eq(falak_scheduled_burn_eq(&s, &t), 0, "... and not at another time");
+    assert_eq(falak_scheduled_burn_from_json(&t, "[2.5]", 5, 0), FALAK_ERR_DESERIALIZE, "a time alone is none");
+    assert(t.time == 1.0 && t.burn.magnitude == 2.0, "... and the output is as it was");
+    out.len = 0;
+    var b: FalakImpulsiveBurn;
+    var c: FalakImpulsiveBurn;
+    falak_impulsive_burn_new(&b, 3.0, 4.0, 0.0);
+    falak_impulsive_burn_to_json(&b, &out);
+    assert_eq(falak_impulsive_burn_from_json(&c, out.ptr, out.len, 0), FALAK_ERR_NONE, "a burn reads back");
+    assert_eq(falak_impulsive_burn_eq(&b, &c), 1, "... the same");
+    c.magnitude = 6.0;
+    assert_eq(falak_impulsive_burn_eq(&b, &c), 0, "... and not of another size");
+    falak_maneuver_plan_drop(&plan);
+    falak_maneuver_plan_drop(&copy);
+    falak_buf_drop(&out);
+    return assert_eq(fl_live_count(), live, "no block is left behind");
+}
+
+# With memory that runs out at each allocation in turn, a plan stays as it was, and nothing is left behind.
+fn starved() {
+    test_group("out of memory");
+    var live = fl_live_count();
+    var plan: FalakManeuverPlan;
+    var copy: FalakManeuverPlan;
+    var out: FalakBuf;
+    var b: FalakImpulsiveBurn;
+    falak_impulsive_burn_prograde(&b, 1.0);
+    falak_maneuver_plan_new(&plan);
+    fl_fail_after(0);
+    assert_eq(falak_maneuver_plan_add_burn(&plan, 1.0, &b), FALAK_ERR_OUT_OF_MEMORY, "a burn with no room");
+    fl_fail_after(-1);
+    assert_eq(falak_maneuver_plan_len(&plan), 0, "... is not added");
+    var k = 0;
+    while (k < 4) {
+        add(&plan, f64_from(k), 1.0);
+        k = k + 1;
+    }
+    fl_fail_after(0);
+    assert_eq(falak_maneuver_plan_add_burn(&plan, 0.0, &b), FALAK_ERR_OUT_OF_MEMORY, "nor a fifth");
+    assert_eq(falak_maneuver_plan_clone(&copy, &plan), FALAK_ERR_OUT_OF_MEMORY, "nor is there a copy");
+    fl_fail_after(-1);
+    assert_eq(falak_maneuver_plan_len(&copy), 0, "... which is empty");
+    assert(falak_maneuver_plan_len(&plan) == 4 && time_of(&plan, 3) == 3.0, "... and the plan is as it was");
+
+    var document: FalakBuf;
+    falak_buf_init(&document, 0);
+    falak_maneuver_plan_to_json(&plan, &document);
+    falak_maneuver_plan_clone(&copy, &plan);
+    falak_maneuver_plan_remove_burn(0, &copy, 0);
+    var refused = 0;
+    var broken = 0;
+    k = 0;
+    while (k < 40) {
+        falak_buf_init(&out, 0);
+        fl_fail_after(k / 2);
+        var code = 0;
+        if (k % 2 == 0) {
+            code = falak_maneuver_plan_to_json(&plan, &out);
+        } else {
+            code = falak_maneuver_plan_from_json(&copy, document.ptr, document.len, 0);
+        }
+        fl_fail_after(-1);
+        if (code != FALAK_ERR_NONE) {
+            refused = refused + 1;
+            if (code != FALAK_ERR_OUT_OF_MEMORY || out.len != 0) { broken = broken + 1; }
+            if (k % 2 == 1 && falak_maneuver_plan_len(&copy) != 3) { broken = broken + 1; }
+        } elif (k % 2 == 1) {
+            if (falak_maneuver_plan_eq(&copy, &plan) == 0) { broken = broken + 1; }
+            falak_maneuver_plan_remove_burn(0, &copy, 0);
+        }
+        falak_buf_drop(&out);
+        k = k + 1;
+    }
+    assert(refused > 4, "some are refused");
+    assert_eq(broken, 0, "... and each leaves what was there");
+    falak_maneuver_plan_drop(&plan);
+    falak_maneuver_plan_drop(&copy);
+    falak_buf_drop(&document);
+    return assert_eq(fl_live_count(), live, "no block is left behind");
+}
+
+# rust src/maneuver.rs: propellant_fraction_basic, propellant_fraction_zero_dv, propellant_fraction_invalid
+# rust src/maneuver.rs: max_dv_roundtrip, max_dv_invalid, escape_from_leo, escape_with_vinf, capture_symmetric
+# rust src/maneuver.rs: escape_invalid, oberth_at_periapsis, oberth_zero_velocity, oberth_zero_dv
+fn rockets() {
+    test_group("the rocket equation, escape and Oberth's effect");
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var x: f64 = 7.0;
+    assert_eq(falak_propellant_mass_fraction(&x, -1.0, 300.0, 0), bad, "a negative change of speed");
+    assert_eq(falak_propellant_mass_fraction(&x, 1000.0, -1.0, 0), bad, "a negative impulse");
+    assert_eq(falak_max_delta_v(&x, -0.1, 300.0, 0), bad, "a negative fraction");
+    assert_eq(falak_max_delta_v(&x, 1.0, 300.0, 0), bad, "nothing but propellant");
+    assert_eq(falak_max_delta_v(&x, 0.5, -1.0, 0), bad, "a negative impulse");
+    assert_eq(falak_escape_delta_v(&x, -1.0, MU_EARTH, 0.0, 0), bad, "a negative radius");
+    assert_eq(falak_escape_delta_v(&x, R_LEO, -1.0, 0.0, 0), bad, "a negative mu");
+    assert_eq(falak_escape_delta_v(&x, R_LEO, MU_EARTH, -1.0, 0), bad, "a negative speed far away");
+    assert(x == 7.0, "... each with the output as it was");
+    assert_eq(falak_propellant_mass_fraction(&x, 3000.0, 300.0, 0), FALAK_ERR_NONE, "3 km/s at 300 s");
+    near(x, 0.6393, 0.0001, "... takes 64 % of the mass");
+    falak_propellant_mass_fraction(&x, 0.0, 300.0, 0);
+    assert(x == 0.0, "... and none for no change");
+    falak_propellant_mass_fraction(&x, 5000.0, 350.0, 0);
+    falak_max_delta_v(&x, x, 350.0, 0);
+    near(x, 5000.0, 0.000000001, "there and back");
+    falak_propellant_mass_fraction(&x, 0.000001, 350.0, 0);
+    falak_max_delta_v(&x, x, 350.0, 0);
+    near(x, 0.000001, 0.000000000000000000001, "... for a thousandth of a millimetre a second too");
+
+    var v_circ: f64 = f64_sqrt(MU_EARTH / R_LEO);
+    var bare: f64 = 0.0;
+    var fast: f64 = 0.0;
+    falak_escape_delta_v(&bare, R_LEO, MU_EARTH, 0.0, 0);
+    near(bare, v_circ * (f64_sqrt(2.0) - 1.0), 0.00000000001, "the least that escapes");
+    falak_escape_delta_v(&fast, R_LEO, MU_EARTH, 3000.0, 0);
+    assert(fast > bare, "it takes more to be fast far away");
+    falak_capture_delta_v(&x, R_LEO, MU_EARTH, 3000.0, 0);
+    assert(x == fast, "... and as much to be caught");
+
+    near(falak_oberth_factor(7700.0, 1000.0), 16.4, 0.00000000000001, "1 km/s at 7.7 km/s");
+    near(falak_oberth_factor(7700.0, -1000.0), 16.4, 0.00000000000001, "... either way");
+    assert(falak_oberth_factor(0.0, 1000.0) == 1.0, "from rest there is no gain");
+    assert(falak_oberth_factor(7700.0, 0.0) == 1.0, "... nor for no burn");
+    return 0;
+}
+
+const THRUST = 0.01;
+
+# The derivative of (r, θ, ṙ, θ̇) on a planar orbit with a steady acceleration along the velocity.
+fn spiral_rate(out, s): i64 {
+    var r: f64 = load64(s);
+    var rd: f64 = load64(s + 16);
+    var thd: f64 = load64(s + 24);
+    var vt: f64 = r * thd;
+    var v: f64 = f64_sqrt(rd * rd + vt * vt);
+    var rdd: f64 = r * thd * thd - MU_EARTH / (r * r) + THRUST * rd / v;
+    var thdd: f64 = (THRUST * vt / v - 2.0 * rd * thd) / r;
+    store64(out, load64(&rd));
+    store64(out + 8, load64(&thd));
+    store64(out + 16, load64(&rdd));
+    store64(out + 24, load64(&thdd));
+    return 0;
+}
+
+# out = s + h·k, four f64s.
+fn step(out, s, h: f64, k): i64 {
+    var i = 0;
+    while (i < 4) {
+        var a: f64 = load64(s + 8 * i);
+        var b: f64 = load64(k + 8 * i);
+        a = a + h * b;
+        store64(out + 8 * i, load64(&a));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The turns of that orbit from a circle of radius r1 out to r2, by Runge and Kutta's method in steps of 2 s.
+#must_use
+fn turns_by_steps(r1: f64, r2: f64): f64 {
+    var s: f64[4];
+    var at: f64[4];
+    var k1: f64[4];
+    var k2: f64[4];
+    var k3: f64[4];
+    var k4: f64[4];
+    s[0] = r1;
+    s[1] = 0.0;
+    s[2] = 0.0;
+    s[3] = f64_sqrt(MU_EARTH / r1) / r1;
+    while (s[0] < r2) {
+        spiral_rate(&k1, &s);
+        step(&at, &s, 1.0, &k1);
+        spiral_rate(&k2, &at);
+        step(&at, &s, 1.0, &k2);
+        spiral_rate(&k3, &at);
+        step(&at, &s, 2.0, &k3);
+        spiral_rate(&k4, &at);
+        var i = 0;
+        while (i < 4) {
+            s[i] = s[i] + (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]) / 3.0;
+            i = i + 1;
+        }
+    }
+    return s[1] / _FALAK_TAU;
+}
+
+# rust src/maneuver.rs: low_thrust_spiral_leo_to_geo, low_thrust_invalid, edelbaum_pure_altitude
+# rust src/maneuver.rs: edelbaum_pure_plane_change, edelbaum_invalid, low_thrust_spiral_revolutions_match_integration
+# rust src/maneuver.rs: maneuver_functions_reject_non_finite
+fn spirals() {
+    test_group("low thrust");
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var t: FalakLowThrustTransfer;
+    var low: f64 = 6778000.0;
+    var geo: f64 = 42164000.0;
+    assert_eq(falak_low_thrust_spiral(&t, low, geo, MU_EARTH, 0.0001, 0), FALAK_ERR_NONE, "from low orbit to GEO");
+    near(t.delta_v, t.v_initial - t.v_final, 0.00000000001, "the difference of the circular speeds");
+    near(t.delta_v, 4594.0, 1.0, "... 4.6 km/s");
+    near(t.transfer_time, t.delta_v / 0.0001, 0.000001, "the time that takes");
+    assert(t.revolutions > 10.0, "it goes round many times");
+    var direct: f64 = 0.0;
+    falak_edelbaum_delta_v(&direct, low, geo, 0.0, MU_EARTH, 0);
+    assert(direct == t.delta_v, "Edelbaum's, with no turn, is the same to the bit");
+    falak_edelbaum_delta_v(&direct, geo, low, 0.0, MU_EARTH, 0);
+    assert(direct == t.delta_v, "... and back");
+    # A metre up at 7000 km: √(μ/r)/(2r) to the first order, where the speeds agree to ten digits.
+    falak_low_thrust_spiral(&t, 7000000.0, 7000001.0, MU_EARTH, 0.0001, 0);
+    near(t.delta_v / (t.v_initial / 14000000.0), 1.0, 0.000001, "a metre up at 7000 km");
+    var once: f64 = t.delta_v;
+    falak_low_thrust_spiral(&t, 7000000.0, 7000002.0, MU_EARTH, 0.0001, 0);
+    near(t.delta_v / once, 2.0, 0.0000003, "... and two metres is twice that");
+
+    var tilt: f64 = _falak_to_radians(28.5);
+    falak_edelbaum_delta_v(&direct, 7000000.0, 7000000.0, tilt, MU_EARTH, 0);
+    var v: f64 = f64_sqrt(MU_EARTH / 7000000.0);
+    near(direct, 2.0 * v * _falak_sin(_FALAK_PI / 4.0 * tilt), 0.00000000001, "only a turn of the plane");
+    falak_low_thrust_spiral(&t, low, geo, MU_EARTH, THRUST, 0);
+    near(t.revolutions / turns_by_steps(low, geo), 1.0, 0.02, "the turns are those of an integration");
+
+    t.delta_v = 7.0;
+    direct = 7.0;
+    assert_eq(falak_low_thrust_spiral(&t, -1.0, 7000000.0, MU_EARTH, 0.0001, 0), bad, "a negative radius");
+    assert_eq(falak_low_thrust_spiral(&t, 7000000.0, geo, MU_EARTH, -0.0001, 0), bad, "a negative thrust");
+    assert_eq(falak_edelbaum_delta_v(&direct, -1.0, 7000000.0, 0.0, MU_EARTH, 0), bad, "a negative radius");
+    assert_eq(falak_edelbaum_delta_v(&direct, 7000000.0, geo, -0.1, MU_EARTH, 0), bad, "a negative turn");
+    assert_eq(falak_edelbaum_delta_v(&direct, R_LEO, geo, 2.5, MU_EARTH, 0), bad, "a turn past the formula's");
+    var not_one = FALAK_ERR_NON_FINITE;
+    assert_eq(falak_low_thrust_spiral(&t, F64_NAN, geo, MU_EARTH, 0.001, 0), not_one, "a NaN");
+    assert_eq(falak_edelbaum_delta_v(&direct, R_LEO, geo, F64_NAN, MU_EARTH, 0), not_one, "... in each");
+    assert_eq(falak_propellant_mass_fraction(&direct, F64_NAN, 300.0, 0), not_one, "... of");
+    assert_eq(falak_propellant_mass_fraction(&direct, 100.0, F64_INFINITY, 0), not_one, "... the");
+    assert_eq(falak_max_delta_v(&direct, 0.5, F64_NAN, 0), not_one, "... functions");
+    assert_eq(falak_escape_delta_v(&direct, R_LEO, MU_EARTH, F64_NAN, 0), not_one, "... here");
+    assert(t.delta_v == 7.0 && direct == 7.0, "... with the output as it was");
+
+    var out: FalakBuf;
+    var same: FalakLowThrustTransfer;
+    falak_buf_init(&out, 0);
+    falak_low_thrust_spiral(&t, low, geo, MU_EARTH, 0.0001, 0);
+    assert_eq(falak_low_thrust_transfer_to_json(&t, &out), FALAK_ERR_NONE, "a transfer's JSON");
+    assert_eq(falak_low_thrust_transfer_from_json(&same, out.ptr, out.len, 0), FALAK_ERR_NONE, "... reads back");
+    assert_eq(falak_low_thrust_transfer_eq(&t, &same), 1, "... the same");
+    same.revolutions = 0.0;
+    assert_eq(falak_low_thrust_transfer_eq(&t, &same), 0, "... and not with other turns");
+    falak_buf_drop(&out);
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();          # so that fl_live_count counts
+    burns();
+    plans();
+    records();
+    starved();
+    rockets();
+    spirals();
+    assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

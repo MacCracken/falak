@@ -485,3 +485,4 @@ entry built up by milestone with a **Breaking** section.
   same day.
 - **2026-12-19, M3 is complete**, in two parts, with no new conflict. Its functions of time and frames are compared with ERFA's
   ([`port-parity.md`](port-parity.md), P8).
+- **2026-12-19, M4 is complete**, in two parts, with the move to cyrius 6.7.23 between them. It found one conflict that P4 had not, A29.

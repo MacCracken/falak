@@ -5,14 +5,14 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**188 of 403 tests, 21 of 42 benches, 0 of 5 examples accounted for**.
+**217 of 403 tests, 23 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
 | M1 | 10 of 10 |  |  |
 | M2 | 52 of 52 | 9 of 9 |  |
 | M3 | 82 of 82 | 9 of 9 |  |
-| M4 | 44 of 73 | 3 of 5 |  |
+| M4 | 73 of 73 | 5 of 5 |  |
 | M5 | 0 of 52 | 0 of 7 |  |
 | M6 | 0 of 48 | 0 of 5 |  |
 | M7 | 0 of 59 | 0 of 7 |  |
@@ -186,36 +186,36 @@
 | `src/kepler.rs` | `period_motion_vis_viva_reject_bad_input` | M2 | `tests/kepler.tcyr:37` |
 | `src/kepler.rs` | `elements_to_state_rejects_beyond_asymptote` | M2 | `tests/state.tcyr:168` |
 | `src/logging.rs` | `init_does_not_panic` | M1 | `tests/logging.tcyr:79` |
-| `src/maneuver.rs` | `burn_prograde` | M4 | — |
-| `src/maneuver.rs` | `burn_retrograde` | M4 | — |
-| `src/maneuver.rs` | `burn_combined` | M4 | — |
-| `src/maneuver.rs` | `plan_empty` | M4 | — |
-| `src/maneuver.rs` | `plan_add_burns` | M4 | — |
-| `src/maneuver.rs` | `plan_sorts_by_time` | M4 | — |
-| `src/maneuver.rs` | `plan_remove_burn` | M4 | — |
-| `src/maneuver.rs` | `plan_default` | M4 | — |
-| `src/maneuver.rs` | `total_dv` | M4 | — |
-| `src/maneuver.rs` | `propellant_fraction_basic` | M4 | — |
-| `src/maneuver.rs` | `propellant_fraction_zero_dv` | M4 | — |
-| `src/maneuver.rs` | `propellant_fraction_invalid` | M4 | — |
-| `src/maneuver.rs` | `max_dv_roundtrip` | M4 | — |
-| `src/maneuver.rs` | `max_dv_invalid` | M4 | — |
-| `src/maneuver.rs` | `escape_from_leo` | M4 | — |
-| `src/maneuver.rs` | `escape_with_vinf` | M4 | — |
-| `src/maneuver.rs` | `capture_symmetric` | M4 | — |
-| `src/maneuver.rs` | `escape_invalid` | M4 | — |
-| `src/maneuver.rs` | `oberth_at_periapsis` | M4 | — |
-| `src/maneuver.rs` | `oberth_zero_velocity` | M4 | — |
-| `src/maneuver.rs` | `oberth_zero_dv` | M4 | — |
-| `src/maneuver.rs` | `low_thrust_spiral_leo_to_geo` | M4 | — |
+| `src/maneuver.rs` | `burn_prograde` | M4 | `tests/maneuver.tcyr:31` |
+| `src/maneuver.rs` | `burn_retrograde` | M4 | `tests/maneuver.tcyr:31` |
+| `src/maneuver.rs` | `burn_combined` | M4 | `tests/maneuver.tcyr:31` |
+| `src/maneuver.rs` | `plan_empty` | M4 | `tests/maneuver.tcyr:71` |
+| `src/maneuver.rs` | `plan_add_burns` | M4 | `tests/maneuver.tcyr:71` |
+| `src/maneuver.rs` | `plan_sorts_by_time` | M4 | `tests/maneuver.tcyr:71` |
+| `src/maneuver.rs` | `plan_remove_burn` | M4 | `tests/maneuver.tcyr:71` |
+| `src/maneuver.rs` | `plan_default` | M4 | `tests/maneuver.tcyr:71` |
+| `src/maneuver.rs` | `total_dv` | M4 | `tests/maneuver.tcyr:31` |
+| `src/maneuver.rs` | `propellant_fraction_basic` | M4 | `tests/maneuver.tcyr:265` |
+| `src/maneuver.rs` | `propellant_fraction_zero_dv` | M4 | `tests/maneuver.tcyr:265` |
+| `src/maneuver.rs` | `propellant_fraction_invalid` | M4 | `tests/maneuver.tcyr:265` |
+| `src/maneuver.rs` | `max_dv_roundtrip` | M4 | `tests/maneuver.tcyr:266` |
+| `src/maneuver.rs` | `max_dv_invalid` | M4 | `tests/maneuver.tcyr:266` |
+| `src/maneuver.rs` | `escape_from_leo` | M4 | `tests/maneuver.tcyr:266` |
+| `src/maneuver.rs` | `escape_with_vinf` | M4 | `tests/maneuver.tcyr:266` |
+| `src/maneuver.rs` | `capture_symmetric` | M4 | `tests/maneuver.tcyr:266` |
+| `src/maneuver.rs` | `escape_invalid` | M4 | `tests/maneuver.tcyr:267` |
+| `src/maneuver.rs` | `oberth_at_periapsis` | M4 | `tests/maneuver.tcyr:267` |
+| `src/maneuver.rs` | `oberth_zero_velocity` | M4 | `tests/maneuver.tcyr:267` |
+| `src/maneuver.rs` | `oberth_zero_dv` | M4 | `tests/maneuver.tcyr:267` |
+| `src/maneuver.rs` | `low_thrust_spiral_leo_to_geo` | M4 | `tests/maneuver.tcyr:370` |
 | `src/maneuver.rs` | `low_thrust_spiral_vs_hohmann` | M5 | — |
-| `src/maneuver.rs` | `low_thrust_invalid` | M4 | — |
-| `src/maneuver.rs` | `edelbaum_pure_altitude` | M4 | — |
-| `src/maneuver.rs` | `edelbaum_pure_plane_change` | M4 | — |
-| `src/maneuver.rs` | `edelbaum_invalid` | M4 | — |
-| `src/maneuver.rs` | `low_thrust_spiral_revolutions_match_integration` | M4 | — |
-| `src/maneuver.rs` | `add_burn_keeps_order_with_nan_and_ties` | M4 | — |
-| `src/maneuver.rs` | `maneuver_functions_reject_non_finite` | M4 | — |
+| `src/maneuver.rs` | `low_thrust_invalid` | M4 | `tests/maneuver.tcyr:370` |
+| `src/maneuver.rs` | `edelbaum_pure_altitude` | M4 | `tests/maneuver.tcyr:370` |
+| `src/maneuver.rs` | `edelbaum_pure_plane_change` | M4 | `tests/maneuver.tcyr:371` |
+| `src/maneuver.rs` | `edelbaum_invalid` | M4 | `tests/maneuver.tcyr:371` |
+| `src/maneuver.rs` | `low_thrust_spiral_revolutions_match_integration` | M4 | `tests/maneuver.tcyr:371` |
+| `src/maneuver.rs` | `add_burn_keeps_order_with_nan_and_ties` | M4 | `tests/maneuver.tcyr:72` |
+| `src/maneuver.rs` | `maneuver_functions_reject_non_finite` | M4 | `tests/maneuver.tcyr:372` |
 | `src/nbody.rs` | `system_creation` | M6 | — |
 | `src/nbody.rs` | `system_empty_rejected` | M6 | — |
 | `src/nbody.rs` | `system_single_body` | M6 | — |
@@ -441,13 +441,13 @@
 | `benches/benchmarks.rs` | `gmst` | M3 | `tests/ephemeris.bcyr:57` |
 | `benches/benchmarks.rs` | `propagate::kepler(1_period)` | M7 | — |
 | `benches/benchmarks.rs` | `propagate::cowell(100s;dt=10)` | M7 | — |
-| `benches/benchmarks.rs` | `j2_acceleration` | M4 | `tests/forces.bcyr:56` |
-| `benches/benchmarks.rs` | `propellant_mass_fraction` | M4 | — |
-| `benches/benchmarks.rs` | `escape_delta_v` | M4 | — |
+| `benches/benchmarks.rs` | `j2_acceleration` | M4 | `tests/forces.bcyr:61` |
+| `benches/benchmarks.rs` | `propellant_mass_fraction` | M4 | `tests/forces.bcyr:62` |
+| `benches/benchmarks.rs` | `escape_delta_v` | M4 | `tests/forces.bcyr:62` |
 | `benches/benchmarks.rs` | `nbody_leapfrog_step(2)` | M6 | — |
 | `benches/benchmarks.rs` | `nbody_rk4_step(2)` | M6 | — |
-| `benches/benchmarks.rs` | `stellar_mass_to_mu` | M4 | `tests/forces.bcyr:56` |
-| `benches/benchmarks.rs` | `orbital_to_gravity_force` | M4 | `tests/forces.bcyr:56` |
+| `benches/benchmarks.rs` | `stellar_mass_to_mu` | M4 | `tests/forces.bcyr:61` |
+| `benches/benchmarks.rs` | `orbital_to_gravity_force` | M4 | `tests/forces.bcyr:61` |
 | `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.999;M=0.03)` | M2 | `tests/kepler.bcyr:64` |
 | `benches/benchmarks.rs` | `solve_kepler_hyperbolic(e=2;M=100)` | M2 | `tests/kepler.bcyr:64` |
 | `benches/benchmarks.rs` | `lambert(300d;heliocentric)` | M5 | — |

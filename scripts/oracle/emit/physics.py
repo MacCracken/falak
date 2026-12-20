@@ -12,11 +12,12 @@ exact value on arguments like it; and `EDGES`, the branch points of port plan §
 import itertools
 import math
 import random
+import struct
 from typing import Callable, NamedTuple
 
 import golden as G
 from emit import error
-from model import bridge, cr3bp, ephemeris, frame, kepler, orbit, perturbation
+from model import bridge, cr3bp, ephemeris, frame, kepler, maneuver, orbit, perturbation
 from model.num import FalakError, asin, atan2, sqrt
 from truth import cases as T
 
@@ -107,6 +108,18 @@ FNS = [
     Fn("cr3bp::equations_of_motion", "falak_cr3bp_equations_of_motion", "Yf", ">ffffff", "B", cr3bp.equations_of_motion),
     Fn("cr3bp::collinear_force", "_falak_collinear_force", "ff", "f", "B", cr3bp.collinear_force),
     Fn("cr3bp::collinear_force_derivative", "_falak_collinear_force_derivative", "ff", "f", "B", cr3bp.collinear_force_derivative),
+    Fn("maneuver::ImpulsiveBurn::new", "falak_impulsive_burn_new", "fff", ">ffff", "B", lambda p, n, r: (p, n, r, maneuver.burn_magnitude(p, n, r))),
+    Fn("maneuver::ImpulsiveBurn::prograde", "falak_impulsive_burn_prograde", "f", ">ffff", "B", lambda x: (x, 0.0, 0.0, maneuver.burn_magnitude(x, 0.0, 0.0))),
+    Fn("maneuver::ImpulsiveBurn::retrograde", "falak_impulsive_burn_retrograde", "f", ">ffff", "B", lambda x: (-abs(x), 0.0, 0.0, maneuver.burn_magnitude(-abs(x), 0.0, 0.0))),
+    Fn("maneuver::ImpulsiveBurn::normal", "falak_impulsive_burn_normal", "f", ">ffff", "B", lambda x: (0.0, x, 0.0, maneuver.burn_magnitude(0.0, x, 0.0))),
+    Fn("maneuver::ImpulsiveBurn::radial", "falak_impulsive_burn_radial", "f", ">ffff", "B", lambda x: (0.0, 0.0, x, maneuver.burn_magnitude(0.0, 0.0, x))),
+    Fn("maneuver::propellant_mass_fraction", "falak_propellant_mass_fraction", "ff", "!f", "C", maneuver.propellant_mass_fraction),
+    Fn("maneuver::max_delta_v", "falak_max_delta_v", "ff", "!f", "C", maneuver.max_delta_v),
+    Fn("maneuver::escape_delta_v", "falak_escape_delta_v", "fff", "!f", "B", maneuver.escape_delta_v),
+    Fn("maneuver::capture_delta_v", "falak_capture_delta_v", "fff", "!f", "B", maneuver.capture_delta_v),
+    Fn("maneuver::oberth_factor", "falak_oberth_factor", "ff", "f", "B", maneuver.oberth_factor),
+    Fn("maneuver::low_thrust_spiral", "falak_low_thrust_spiral", "ffff", "!fffff", "B", maneuver.low_thrust_spiral),
+    Fn("maneuver::edelbaum_delta_v", "falak_edelbaum_delta_v", "ffff", "!f", "C", maneuver.edelbaum_delta_v),
     Fn("bridge::stellar_mass_to_mu", "falak_stellar_mass_to_mu", "f", "f", "B", bridge.stellar_mass_to_mu),
     Fn("bridge::luminosity_to_habitable_zone_au", "falak_luminosity_to_habitable_zone_au", "f", "f", "B", bridge.luminosity_to_habitable_zone_au),
     Fn("bridge::orbital_to_gravity_force", "falak_orbital_to_gravity_force", "Vff", "f", "B", bridge.orbital_to_gravity_force),
@@ -339,7 +352,25 @@ EDGES |= {
     "bridge::orbital_distance_extremes_au": [(a, e) for a in (1.0, -1.0, 0.0, -0.0, 5.2) for e in (*ECC, 0.0167, 1.5)] + each_wild((1.0, 0.1)),
     "bridge::precession_period_years": [(a, b) for a in (112000.0, *about(0.0), -1.0, 1e300) for b in (25770.0, *about(0.0), -1.0)] + each_wild((112000.0, 25770.0)),
 }
+RADII = [(6.778e6, 42164e3), (42164e3, 6.778e6), (7e6, 7e6), (7e6, 7000001.0), (7000001.0, 7e6), *((7e6, x) for x in about(7e6)), (1e-200, 1e200), (1e200, 1e-200), (5e-324, 7e6)]
+SIGNS = (*about(0.0), -0.0, -1.0)
+EDGES |= {
+    "maneuver::ImpulsiveBurn::new": [(3.0, 4.0, 0.0), (0.0, -0.0, 0.0), (-1.0, 2.0, -2.0), (1e200, 0.0, 0.0), (1e-200, 0.0, 0.0)] + each_wild((100.0, -50.0, 25.0)),
+    **{f"maneuver::ImpulsiveBurn::{n}": [(x,) for x in (100.0, -100.0, 0.0, -0.0, 1e-170, 1e170, *WILD)] for n in ("prograde", "retrograde", "normal", "radial")},
+    "maneuver::propellant_mass_fraction": [(v, i) for v in (3000.0, 1e-5, 1e300, *SIGNS) for i in (300.0, *SIGNS)] + each_wild((3000.0, 300.0)) + [(NAN, NAN), (-1.0, NAN)],
+    "maneuver::max_delta_v": [(f, i) for f in (0.5, 1e-12, *about(1.0), 2.0, *SIGNS) for i in (350.0, *SIGNS)] + each_wild((0.5, 350.0)) + [(NAN, NAN), (2.0, NAN)],
+    **{f"maneuver::{n}": [(r, m, v) for r in (6.671e6, *SIGNS) for m in (3.986004418e14, *SIGNS) for v in (0.0, 3000.0, -0.0, -1.0, 5e-324)] + [(6.671e6, 3.986004418e14, 1e200)]
+       + each_wild((6.671e6, 3.986004418e14, 3000.0)) + [(NAN, NAN, NAN), (1.0, NAN, NAN)] for n in ("escape_delta_v", "capture_delta_v")},
+    "maneuver::oberth_factor": [(v, d) for v in (7700.0, 0.0, -0.0, -7700.0) for d in (1000.0, -1000.0, *about(1e-30), *about(-1e-30), 0.0, -0.0)] + each_wild((7700.0, 1000.0)),
+    "maneuver::low_thrust_spiral": [(a, b, 3.986004418e14, t) for a, b in RADII for t in (1e-4, 1e-2)] + [(a, b, m, t) for a in SIGNS for b in (7e6, -1.0) for m in (4e14, -1.0) for t in (1e-4, -1.0)]
+                                   + [(7e6, 42e6, m, t) for m in SIGNS for t in (1e-4, *SIGNS)] + [(1e300, 1e301, 1e-100, 1e-4), (1.0, 2.0, 5e-324, 1e-4)] + each_wild((7e6, 42e6, 4e14, 1e-4)),
+    "maneuver::edelbaum_delta_v": [(a, b, d, 3.986004418e14) for a, b in RADII for d in (0.0, -0.0, 1e-9, 0.4974188, *about(2.0), 2.5, -0.1)]
+                                  + [(a, b, d, m) for a in SIGNS for b in (7e6, -1.0) for d in (0.5, -1.0) for m in (4e14, -1.0)] + [(1e300, 1e301, 0.0, 1e-100)] + each_wild((7e6, 42e6, 0.5, 4e14)),
+}
 SAMPLES = {c.name: c.sample for c in T.CASES}
+SAMPLES["maneuver.ImpulsiveBurn.new"] = SAMPLES["maneuver.ImpulsiveBurn.magnitude"]
+SAMPLES |= {f"maneuver.ImpulsiveBurn.{n}": lambda r: (T.sgn(r) * T.lg(r, 1e-3, 1e5),) for n in ("prograde", "retrograde", "normal", "radial")}
+SAMPLES["maneuver.capture_delta_v"] = SAMPLES["maneuver.escape_delta_v"]
 SAMPLES["cr3bp.collinear_force_derivative"] = SAMPLES["cr3bp.collinear_force"]
 SAMPLES |= {f"ephemeris.{n}": lambda r: (T.jd(r),) for n in ("jd_to_mjd", "jd_to_unix", "julian_centuries_since_j2000")}
 SAMPLES |= {"ephemeris.mjd_to_jd": lambda r: (r.uniform(-1e5, 1e5),), "ephemeris.unix_to_jd": lambda r: (r.uniform(-1e11, 1e11),),
@@ -380,6 +411,30 @@ def token(kind, x):
     return G.i(x) if kind == "i" else G.e("EclipseState", x) if kind == "s" else G.f(x)
 
 
+def total_order(x):
+    """A key that orders f64s as Rust's total_cmp does."""
+    b = struct.unpack("<q", struct.pack("<d", x))[0]
+    return b ^ 0x7FFFFFFFFFFFFFFF if b < 0 else b
+
+
+def plans(m):
+    """What takes a list. A plan of burns added at these times: which burn, by the order they came in, stands where, and the time from the first to the last. And the
+    sum of magnitudes, of a slice and of a plan, from Rust's -0.0 on."""
+    rng = random.Random("plans")
+    pool = [0.0, -0.0, 100.0, 200.0, 200.0, -50.0, 5e-324, INF, -INF, NAN, 1e300]
+    lists = [[], [NAN], [100.0, 200.0, 300.0, NAN, 50.0, 200.0], [1.0] * 9, [0.0, -0.0, 0.0, -0.0], [float(k) for k in range(20)], [float(-k) for k in range(20)]]
+    lists += [[rng.choice(pool) if rng.random() < 0.6 else rng.uniform(0.0, 1e6) for _ in range(rng.randrange(1, 25))] for _ in range(60)]
+    for times in lists:
+        order = []
+        for k, t in enumerate(times):
+            order.insert(sum(total_order(times[j]) <= total_order(t) for j in order), k)
+        last = times[order[-1]] - times[order[0]] if order else 0.0
+        m.row("maneuver::ManeuverPlan::add_burn", "A", [G.f(t) for t in times], [*(G.i(k) for k in order), G.f(last)])
+    for sizes in ([], [-0.0], [0.0], [100.0, 200.0, 50.0], [0.1] * 10, [1e16, 1.0, -1e16], [NAN, 1.0], [INF, -INF], *([rng.lognormvariate(3, 4) for _ in range(rng.randrange(1, 40))] for _ in range(40))):
+        total = maneuver.total_delta_v(sizes)
+        m.row("maneuver::total_delta_v", "A", [G.f(x) for x in sizes], [G.f(total), G.f(total)])
+
+
 def module(name):
     """The golden module of one Rust file."""
     m = G.Module(name)
@@ -398,6 +453,8 @@ def module(name):
                 m.row(fn.rust, fn.cls, ins, error.refusal(e))
                 continue
             m.row(fn.rust, fn.cls, ins, [token(k, x) for k, x in zip(outs, got, strict=True)])
+    if name == "maneuver":
+        plans(m)
     return m
 
 

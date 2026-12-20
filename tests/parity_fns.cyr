@@ -277,6 +277,53 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
     if (_par_eq(p, n, "cr3bp::collinear_force_derivative") == 1) {
         return 1 + _par_got_f(_falak_collinear_force_derivative(x0, x1));
     }
+    if (_par_eq(p, n, "maneuver::ImpulsiveBurn::new") == 1) {
+        falak_impulsive_burn_new(&out, x0, x1, x2);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffff", err, text);
+    }
+    if (_par_eq(p, n, "maneuver::ImpulsiveBurn::prograde") == 1) {
+        falak_impulsive_burn_prograde(&out, x0);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffff", err, text);
+    }
+    if (_par_eq(p, n, "maneuver::ImpulsiveBurn::retrograde") == 1) {
+        falak_impulsive_burn_retrograde(&out, x0);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffff", err, text);
+    }
+    if (_par_eq(p, n, "maneuver::ImpulsiveBurn::normal") == 1) {
+        falak_impulsive_burn_normal(&out, x0);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffff", err, text);
+    }
+    if (_par_eq(p, n, "maneuver::ImpulsiveBurn::radial") == 1) {
+        falak_impulsive_burn_radial(&out, x0);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "ffff", err, text);
+    }
+    if (_par_eq(p, n, "maneuver::propellant_mass_fraction") == 1) {
+        var code = falak_propellant_mass_fraction(&out, x0, x1, err);
+        return 1 + _par_got_code(code, &out, "f", err, text);
+    }
+    if (_par_eq(p, n, "maneuver::max_delta_v") == 1) {
+        var code = falak_max_delta_v(&out, x0, x1, err);
+        return 1 + _par_got_code(code, &out, "f", err, text);
+    }
+    if (_par_eq(p, n, "maneuver::escape_delta_v") == 1) {
+        var code = falak_escape_delta_v(&out, x0, x1, x2, err);
+        return 1 + _par_got_code(code, &out, "f", err, text);
+    }
+    if (_par_eq(p, n, "maneuver::capture_delta_v") == 1) {
+        var code = falak_capture_delta_v(&out, x0, x1, x2, err);
+        return 1 + _par_got_code(code, &out, "f", err, text);
+    }
+    if (_par_eq(p, n, "maneuver::oberth_factor") == 1) {
+        return 1 + _par_got_f(falak_oberth_factor(x0, x1));
+    }
+    if (_par_eq(p, n, "maneuver::low_thrust_spiral") == 1) {
+        var code = falak_low_thrust_spiral(&out, x0, x1, x2, x3, err);
+        return 1 + _par_got_code(code, &out, "fffff", err, text);
+    }
+    if (_par_eq(p, n, "maneuver::edelbaum_delta_v") == 1) {
+        var code = falak_edelbaum_delta_v(&out, x0, x1, x2, x3, err);
+        return 1 + _par_got_code(code, &out, "f", err, text);
+    }
     if (_par_eq(p, n, "bridge::stellar_mass_to_mu") == 1) {
         return 1 + _par_got_f(falak_stellar_mass_to_mu(x0));
     }

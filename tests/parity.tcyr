@@ -23,6 +23,7 @@ include "src/ephemeris_data.cyr"
 include "src/ephemeris.cyr"
 include "src/perturbation.cyr"
 include "src/cr3bp.cyr"
+include "src/maneuver.cyr"
 include "src/bridge.cyr"
 include "tests/parity_const.cyr"
 include "tests/parity_core.cyr"
@@ -160,6 +161,42 @@ fn _par_got_code(e, cells, kinds: cstring, err: *FalakError, text: *FalakBuf): i
     return 0;
 }
 
+# What takes a list (scripts/oracle/emit/physics.py, `plans`): burns added to a plan at the row's times, each told by
+# its magnitude, its number; and the sum of the row's magnitudes, of a slice and of a plan. 1, or 0 for another
+# function.
+fn _par_plan_row(fp, n): i64 {
+    var sorts = _par_eq(fp, n, "maneuver::ManeuverPlan::add_burn");
+    if (sorts == 0 && _par_eq(fp, n, "maneuver::total_delta_v") == 0) { return 0; }
+    var plan: FalakManeuverPlan;
+    var slice: i64[4 * PAR_MAX];
+    falak_maneuver_plan_new(&plan);
+    var k = 0;
+    while (k < _par_in_n) {
+        var x: f64 = load64(&_par_in_val + 8 * k);
+        var burn: *FalakImpulsiveBurn = &slice + 32 * k;
+        falak_impulsive_burn_new(burn, 0.0, 0.0, 0.0);
+        burn.magnitude = x;
+        if (sorts == 1) { burn.magnitude = f64_from(k); }
+        if (sorts == 0) { x = 0.0; }
+        falak_maneuver_plan_add_burn(&plan, x, burn);
+        k = k + 1;
+    }
+    if (sorts == 1) {
+        k = 0;
+        while (k < falak_maneuver_plan_len(&plan)) {
+            var s: *FalakScheduledBurn = _falak_plan_burn(&plan, k);
+            _par_got(105, f64_to(s.burn.magnitude));
+            k = k + 1;
+        }
+        _par_got_f(falak_maneuver_plan_total_time(&plan));
+    } else {
+        _par_got_f(falak_total_delta_v(&slice, _par_in_n));
+        _par_got_f(falak_maneuver_plan_total_delta_v(&plan));
+    }
+    falak_maneuver_plan_drop(&plan);
+    return 1;
+}
+
 # error: FalakError's Display text, the checks of error.rs, and a message's placeholders.
 fn _par_error_row(fp, n, err: *FalakError, out: *FalakBuf): i64 {
     var len = 0;
@@ -214,6 +251,7 @@ fn _par_error(fp, n): i64 {
     falak_error_init(&err, 0);
     falak_buf_init(&out, 0);
     var known = _par_fn(fp, n, &err, &out);
+    if (known == 0) { known = _par_plan_row(fp, n); }
     if (known == 0) { known = _par_error_row(fp, n, &err, &out); }
     falak_error_drop(&err);
     falak_buf_drop(&out);

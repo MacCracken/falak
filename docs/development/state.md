@@ -28,12 +28,32 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M3 part 1: the reference frames, precession and nutation | done 2026-12-19 (b96670f) |
 | M3 part 2: dates, sidereal time, the planets and the Moon, rise and set, eclipses; the milestone's close | done 2026-12-19 (c26becc). **M3 is complete** |
 | M4 part 1: perturbations, the circular restricted three-body problem, 1.1.0's bridge conversions | done 2026-12-19 (4d4c93a) |
-| The pin to cyrius 6.7.23 | done 2026-12-19, to be committed |
-| M4 part 2: maneuvers, and the milestone's close | next |
-| M5–M9 | — |
+| The pin to cyrius 6.7.23 | done 2026-12-19 (7ee4349) |
+| M4 part 2: maneuvers, and the milestone's close | done 2026-12-19, to be committed. **M4 is complete**; A29 waits for the maintainer |
+| M5: transfers and Lambert | next |
+| M6–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M4 part 2, 2026-12-19
+
+- **`src/maneuver.cyr`**: burns, scheduled burns and plans of them, the rocket equation, escape and capture, Oberth's factor, the low-thrust spiral and
+  Edelbaum's Δv. Rows A20 and A21 of [ADR 007](../adr/007-port-api-divergences.md).
+- **The first type that owns memory**: a plan keeps its burns in a `FalakBuf`, sorted by time as Rust's `total_cmp` has them. With memory refused at each
+  allocation in turn it stays as it was and leaves no block behind, and a burn of the plan itself can be added to it again.
+- **A new conflict, A29, which waits for the maintainer.** `low_thrust_spiral` took its Δv as the difference of two nearly equal speeds: 8e-9 off for
+  radii 1 to 100 m apart. It has the form of A21 and A22 now, 4e-16 off, and with no change of plane Edelbaum's Δv is the same to the bit.
+- **2,795 golden rows** for `maneuver`, among them 67 plans whose burns come in any order, with ties, NaNs and infinities; and 309 more documents for its
+  three new codecs. The truth gate's worst figure over its 7 cases is 3.4 of K = 16.
+- **Planted faults**: 61. Eight were missed at first. Four cannot show: a linear search for a binary one, a factor of exactly ½, and the like. The other
+  four were gaps in the tests: a refusal that leaves its output, the Allocator a plan keeps (twice), and a leak.
+- **The leak was missed because the suite counted nothing**: `fl_live_count` is 0 unless poison mode is on, and neither this suite nor M3's
+  `ephemeris.tcyr` turned it on. Both do now, `ephemeris` has no leak, and `hygiene.sh` refuses a suite that counts with the counting off.
+- **The gate**: all 56 steps pass in 297 s, none skipped; 100 % of the 164 public functions run.
+- **Its two benches** take 10.2 and 5.0 times Rust's time ([benchmarks](../benchmarks-rust-v-cyrius.md)).
+- **M4 closes** with its surface at 90 of 90, its 73 Rust tests and its 5 benches. One test of `maneuver.rs`, which compares the spiral with
+  `hohmann`, comes with M5.
 
 ### The pin to cyrius 6.7.23, 2026-12-19
 
@@ -298,15 +318,15 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: nineteen modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+- **Cyrius port**: twenty modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
   `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated), `ephemeris`, `perturbation`,
-  `cr3bp` and `bridge`.
+  `cr3bp`, `maneuver` and `bridge`.
 
 ## Tests
 
-1,104 assertions in fourteen suites, the same on the three targets: `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 239, `foundation` 126,
-`frame` 66, `kepler` 54, `logging` 48, `mathx` 16, `numtext` 60, `orbit` 60, `parity` 16, `perturbation` 48, `state` 86. They replay 44,343 golden
-rows. Two fuzz harnesses. The Rust test ledger stands at 188 of 403 (389 unit, 5 integration, 9 doc).
+1,243 assertions in fifteen suites, the same on the three targets: `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
+`frame` 66, `kepler` 54, `logging` 48, `maneuver` 137, `mathx` 16, `numtext` 60, `orbit` 60, `parity` 17, `perturbation` 48, `state` 86. They
+replay 47,447 golden rows. Two fuzz harnesses. The Rust test ledger stands at 217 of 403 (389 unit, 5 integration, 9 doc).
 
 ## Dependencies
 
@@ -319,5 +339,5 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M4 part 2**: `maneuver`. Burns, a plan that owns them, the rocket equation, escape and capture, and the low-thrust spirals, with rows A20 and A21
-of [ADR 007](../adr/007-port-api-divergences.md): 29 Rust tests, one more that waits for M5's `hohmann`, and 2 benches. Then M4 closes.
+**M5**: `transfer`, with rows A22, A25 and A26 of [ADR 007](../adr/007-port-api-divergences.md): Hohmann, bi-elliptic, phasing, plane changes and the
+combined maneuvers with the best split of the turn; then Lambert's problem, single and multi-revolution. 42 items of the surface.

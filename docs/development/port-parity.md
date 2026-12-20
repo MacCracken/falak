@@ -172,6 +172,7 @@ No case's median is above 0.76.
 | `perturbation.third_body_acceleration` | A19 | 292 | 1.3·10⁵ | 6.1·10⁵ | 2.2 |
 | `maneuver.propellant_mass_fraction` | A20 | 83 | 1.8·10⁶ | 9.0·10⁶ | 0.96 |
 | `maneuver.max_delta_v` | A20 | 0.29 | 7.8·10⁷ | 4.0·10⁸ | 1.1 |
+| `maneuver.low_thrust_spiral` | A29 | 0.4 | 2 | 3.8 | 2.1 |
 | `maneuver.edelbaum_delta_v` | A21 | 0.69 | 1.3·10¹⁴ | 3.9·10¹⁵ | 1.8 |
 | `frame.ecef_to_geodetic` | A14 | 3.7 | 3.2·10⁹ | 9.4·10⁹ | 3 |
 | `frame.true_obliquity` | A23 | 7.8·10⁷ | 2.7·10⁸ | 3.4·10⁸ | 0.25 |

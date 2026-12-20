@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Every Cyrius file formatted, lint-clean and documented, the entry vetted, and each bundle lint-clean and vetted. One
-# line a refusal. (tara 2.1.0's script.)
+# Every Cyrius file formatted, lint-clean and documented, the entry vetted, and each bundle lint-clean and vetted; and no
+# suite that counts live blocks with the counting off. One line a refusal. (tara 2.1.0's script, with the last check added.)
 #
 # `cyrius lint` exits 0 with warnings, so its warning lines are read, not only its status.
 set -u
@@ -29,6 +29,10 @@ while read -r f; do
     lint "$f" 0
 done < <(find src tests scripts/probes docs/examples -name '*.*cyr' -type f | LC_ALL=C sort)
 [ "$files" -gt 0 ] || fail "no Cyrius file found"
+# fl_live_count is 0 unless poison mode is on, so "no block is left behind" cannot fail without it.
+while read -r f; do
+    grep -q 'fl_poison_enable()' "$f" || fail "$f calls fl_live_count and never fl_poison_enable: it counts nothing"
+done < <(grep -l 'fl_live_count()' tests/*.tcyr tests/*.fcyr)
 cyrius vet src/main.cyr > /dev/null 2>&1 || fail "vet src/main.cyr"
 shopt -s nullglob
 bundles=(dist/*.cyr)

@@ -531,6 +531,7 @@ fn starved() {
 # Runs the suite.
 fn main(): i64 {
     alloc_init();
+    fl_poison_enable();          # so that fl_live_count counts
     calendar();
     scales();
     sidereal_time();
@@ -541,6 +542,7 @@ fn main(): i64 {
     eclipses();
     records();
     starved();
+    assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
     return assert_summary();
 }
 

@@ -1,5 +1,5 @@
-# forces.bcyr — the twins of 1.1.0's criterion benches of perturbation.rs and bridge.rs, with their inputs. The Rust
-# column is docs/benchmarks-rust-v-cyrius.md's.
+# forces.bcyr — the twins of 1.1.0's criterion benches of perturbation.rs, maneuver.rs and bridge.rs, with their inputs.
+# The Rust column is docs/benchmarks-rust-v-cyrius.md's.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -11,7 +11,10 @@ include "src/owned.cyr"
 include "src/error.cyr"
 include "src/logging.cyr"
 include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
 include "src/perturbation.cyr"
+include "src/maneuver.cyr"
 include "src/bridge.cyr"
 
 const CALLS = 4096;       # calls a window
@@ -26,6 +29,8 @@ var ground: f64[3] = {6371000.0, 0.0, 0.0};
 fn call(which): i64 {
     if (which == 0) { return 0; }
     if (which == 1) { return falak_j2_acceleration(&out, &low, 398600000000000.0, FALAK_J2_EARTH, FALAK_R_EARTH); }
+    if (which == 4) { return falak_propellant_mass_fraction(&out, 3000.0, 300.0, 0); }
+    if (which == 5) { return falak_escape_delta_v(&out, 6671000.0, 398600000000000.0, 3000.0, 0); }
     var x: f64 = 0.0;
     if (which == 2) {
         x = falak_stellar_mass_to_mu(1989000000000000000000000000000.0);
@@ -54,12 +59,15 @@ fn measure(name, which) {
 }
 
 # rust benches/benchmarks.rs: j2_acceleration, stellar_mass_to_mu, orbital_to_gravity_force
+# rust benches/benchmarks.rs: propellant_mass_fraction, escape_delta_v
 fn main(): i64 {
     alloc_init();
     measure("forces_floor", 0);
     measure("j2_acceleration", 1);
     measure("stellar_mass_to_mu", 2);
     measure("orbital_to_gravity_force", 3);
+    measure("propellant_mass_fraction", 4);
+    measure("escape_delta_v", 5);
     if (sink == 1) { println("sink"); }
     return 0;
 }

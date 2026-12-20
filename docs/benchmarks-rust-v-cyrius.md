@@ -8,7 +8,7 @@ plan §9). Speed is measured, never gated; a claim of a speedup carries its numb
 "folded" and a twin has nothing to be compared with.
 
 **Method for the twins**: the least of five runs on one pinned core, less a floor (the same loop with no call). A run counts only if
-other processes used under 3 % of the host while it ran. All 21 were taken on 2026-12-19 at cyrius 6.7.23; their minima
+other processes used under 3 % of the host while it ran. All 23 were taken on 2026-12-19 at cyrius 6.7.23; their minima
 spread by 1 to 6 % from run to run. 6.7.23 keeps the values of a float expression in registers, which took 21 to 38 % off most of them and 6 to 44 %
 off the rest. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
 
@@ -34,8 +34,8 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `propagate::kepler(1_period)` | 56.2 | — |
 | `propagate::cowell(100s;dt=10)` | 436 | — |
 | `j2_acceleration` | folded | 16 |
-| `propellant_mass_fraction` | 7.4 | — |
-| `escape_delta_v` | 8.0 | — |
+| `propellant_mass_fraction` | 7.4 | 75 (10.2×) |
+| `escape_delta_v` | 8.0 | 40 (5.0×) |
 | `nbody_leapfrog_step(2)` | 53.1 | — |
 | `nbody_rk4_step(2)` | 149 | — |
 | `stellar_mass_to_mu` | folded | 2 |

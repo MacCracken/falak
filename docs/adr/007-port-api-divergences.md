@@ -97,6 +97,14 @@ anomalies this small.
 | A27 | `solve_kepler_elliptic`, and through it `mean_to_true_anomaly` | for 0 < \|M\| below about 1e-56 it runs out of steps and returns `ConvergenceError`, where its documentation says it converges for every e, "including e → 1 with M → 0" | where E³'s term is below the rounding, E is M/(1 − e) | refuses 109 of 1,500 samples of every size | 5 of 16 |
 | A28 | `solve_kepler_hyperbolic` | stops when a step is below 4ε max(\|H\|, 1), which for a small H is no test of H | below 4ε \|H\|; and H is 0 at M = 0 | every digit: 9e-38 for 1.6e-245. Past the gate's bound from \|M\| of about 1e-26 down | 3 of 16 |
 
+**A29 was found while M4 was ported, and waits for the maintainer.** It is the loss that A21 and A22 repair in the functions beside it, and
+the plan's list had missed this one. 1.1.0's form passes the truth gate, as `hohmann`'s does (A22), because half a last place in a
+radius moves the result by as much. It is changed under D4, as a formula that loses digits its inputs determine.
+
+| # | What | 1.1.0 | 2.0.0 | 1.1.0 is off by | 2.0.0 is off by |
+|---|---|---|---|---|---|
+| A29 | `low_thrust_spiral`: `delta_v`, and through it `transfer_time` and `revolutions` | `\|v₁ − v₂\|` and `v₁⁴ − v₂⁴`, differences of nearly equal speeds | the difference from the radii, v²(Δr/r)/(v₁ + v₂) with the inner orbit's v, as in A21; the fourth powers in their factors | 8e-9 of it for radii 1 to 100 m apart, 7e-7 for less than a metre | 4e-16, and 8e-16 for the turns |
+
 `planetary_position` is not here: it is JPL's Table 1 to the digit. What changes is its documentation, which calls JPL's
 nominal errors the accuracy. They hold as rms errors, not as limits ([P8](../development/port-parity.md)).
 

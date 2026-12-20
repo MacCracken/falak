@@ -48,7 +48,7 @@ V110 = {("kepler.rs", n) for n in ("solve_kepler_elliptic", "solve_kepler_hyperb
 V110 |= {("propagate.rs", n) for n in ("kepler", "kepler_to_state", "KeplerArc::new", "KeplerArc::state_at")}
 V110 |= {("perturbation.rs", "third_body_acceleration"), ("frame.rs", "ecef_to_geodetic"), ("frame.rs", "true_obliquity"),
          ("frame.rs", "equation_of_equinoxes"), ("ephemeris.rs", "eclipse_conical"), ("ephemeris.rs", "overlap_fraction")}
-V110 |= {("maneuver.rs", n) for n in ("propellant_mass_fraction", "max_delta_v", "edelbaum_delta_v")}
+V110 |= {("maneuver.rs", n) for n in ("propellant_mass_fraction", "max_delta_v", "low_thrust_spiral", "edelbaum_delta_v")}
 V110 |= {("transfer.rs", n) for n in (
     "hohmann", "bi_elliptic", "phasing", "combined_maneuver", "combined_maneuver_optimal", "HohmannSpeeds::new",
     "HohmannSpeeds::separate_delta_v", "HohmannSpeeds::burn1", "HohmannSpeeds::burn2", "HohmannSpeeds::split_slope",

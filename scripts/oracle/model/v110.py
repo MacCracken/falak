@@ -8,7 +8,7 @@ from . import orbit
 from .ephemeris import EclipseInfo
 from .frame import Geodetic, WGS84_A, WGS84_E2, WGS84_F, mean_obliquity, nutation
 from .kepler import MAX_ITERATIONS, PARABOLIC_TOLERANCE, StateVector, eccentric_to_true_anomaly, mean_motion, true_to_eccentric_anomaly, sinh_minus_x, x_minus_sin
-from .maneuver import G0, require_non_negative, require_positive
+from .maneuver import G0, LowThrustTransfer, require_non_negative, require_positive
 from .num import (EPSILON, FRAC_PI_2, INFINITY, MIN_POSITIVE, NAN, PI, TAU, abs_, acos, asin, atan2, cbrt, clamp, convergence, cos, div, exp, hypot, invalid,
                   is_finite, ln, math_error, max_, min_, powi, rem_euclid, require_all_finite, require_finite, require_finite_vec3,
                   shown, sin, sinh, sin_cos, sqrt)
@@ -283,6 +283,19 @@ def max_delta_v(propellant_fraction, isp):
     require_positive(isp, "specific impulse")
     ve = isp * G0
     return ve * ln(1.0 / (1.0 - propellant_fraction))
+
+
+def low_thrust_spiral(r1, r2, mu, thrust_acceleration):
+    require_positive(r1, "r1")
+    require_positive(r2, "r2")
+    require_positive(mu, "mu")
+    require_positive(thrust_acceleration, "thrust acceleration")
+    v1 = sqrt(mu / r1)
+    v2 = sqrt(mu / r2)
+    delta_v = abs_(v1 - v2)
+    transfer_time = delta_v / thrust_acceleration
+    revolutions = abs_(powi(v1, 4) - powi(v2, 4)) / (8.0 * PI * mu * thrust_acceleration)
+    return LowThrustTransfer(delta_v, transfer_time, v1, v2, revolutions)
 
 
 def edelbaum_delta_v(r1, r2, delta_inclination, mu):

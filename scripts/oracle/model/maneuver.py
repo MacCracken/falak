@@ -3,7 +3,7 @@ from typing import NamedTuple
 
 import constants as K
 
-from .num import FRAC_PI_2, PI, abs_, exp_m1, invalid, ln_1p, powi, require_finite, shown, sin, sqrt
+from .num import FRAC_PI_2, PI, abs_, div, exp_m1, invalid, ln_1p, require_finite, shown, sin, sqrt
 
 G0 = K.value("G0")
 
@@ -74,6 +74,15 @@ def oberth_factor(orbital_velocity, delta_v):
     return 2.0 * orbital_velocity / abs_(delta_v) + 1.0
 
 
+def speed_gap(v1, v2, r1, r2):
+    """|v₁ − v₂| of the circular speeds v = √(μ/r) at two radii, from v₁² − v₂² = μ/r₁ − μ/r₂ (A21, A29): the speeds can agree to nearly every digit."""
+    v, near, far = (v2, r2, r1) if r2 < r1 else (v1, r1, r2)
+    total = v1 + v2
+    if total == 0.0:
+        return 0.0
+    return v * v * ((far - near) / far) / total
+
+
 def low_thrust_spiral(r1, r2, mu, thrust_acceleration):
     require_positive(r1, "r1")
     require_positive(r2, "r2")
@@ -81,9 +90,9 @@ def low_thrust_spiral(r1, r2, mu, thrust_acceleration):
     require_positive(thrust_acceleration, "thrust acceleration")
     v1 = sqrt(mu / r1)
     v2 = sqrt(mu / r2)
-    delta_v = abs_(v1 - v2)
+    delta_v = speed_gap(v1, v2, r1, r2)
     transfer_time = delta_v / thrust_acceleration
-    revolutions = abs_(powi(v1, 4) - powi(v2, 4)) / (8.0 * PI * mu * thrust_acceleration)
+    revolutions = div(delta_v * (v1 + v2) * (v1 * v1 + v2 * v2), 8.0 * PI * mu * thrust_acceleration)      # v₁⁴ − v₂⁴ in its factors
     return LowThrustTransfer(delta_v, transfer_time, v1, v2, revolutions)
 
 
@@ -96,6 +105,6 @@ def edelbaum_delta_v(r1, r2, delta_inclination, mu):
         raise invalid(f"Edelbaum's approximation is valid for Δi ≤ 2 rad (114.6°), got {shown(delta_inclination)}")
     v1 = sqrt(mu / r1)
     v2 = sqrt(mu / r2)
-    dv = v1 * v1 * ((r2 - r1) / r2) / (v1 + v2)                  # v₁ − v₂, from v₁² − v₂² = μ/r₁ − μ/r₂
+    dv = speed_gap(v1, v2, r1, r2)
     s = sin(0.5 * (FRAC_PI_2 * delta_inclination))
     return sqrt(dv * dv + 4.0 * v1 * v2 * s * s)

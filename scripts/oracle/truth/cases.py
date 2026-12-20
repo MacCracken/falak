@@ -604,6 +604,7 @@ OLD = {
     "perturbation.third_body_acceleration": lambda *v: v110.third_body_acceleration(v[:3], v[3:6], v[6]),
     "maneuver.propellant_mass_fraction": v110.propellant_mass_fraction,
     "maneuver.max_delta_v": v110.max_delta_v,
+    "maneuver.low_thrust_spiral": v110.low_thrust_spiral,
     "maneuver.edelbaum_delta_v": v110.edelbaum_delta_v,
     "frame.ecef_to_geodetic": lambda *v: v110.ecef_to_geodetic(v),
     "frame.true_obliquity": v110.true_obliquity,

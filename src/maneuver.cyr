@@ -1,0 +1,485 @@
+# maneuver.cyr — burns and plans of them, the rocket equation, escape and capture, and low-thrust spirals.
+# spec: maneuver.rs
+#
+# Speeds and Δv are in m/s, distances in metres, times in seconds and μ in m³/s². A function that can fail returns a
+# code and leaves its `out` as it was: FALAK_ERR_NON_FINITE for a NaN or an infinity, FALAK_ERR_INVALID_PARAMETER for a
+# value out of range.
+
+# FALAK_ERR_NONE when `value` is finite and not negative, or the code of what it is.
+fn _falak_require_non_negative(value: f64, what: cstring, err: *FalakError): i64 {
+    var code = falak_require_finite(value, what, err);
+    if (code != FALAK_ERR_NONE || value >= 0.0) { return code; }
+    return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "{s} must be non-negative, got {}", what, value);
+}
+
+# ── burns ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# A burn that takes no time.
+struct FalakImpulsiveBurn {
+    # The change of velocity in the orbit's own frame: x along the velocity, y along the orbit's normal, z away from the
+    # centre.
+    delta_v: FalakVec3;
+    # Its length.
+    magnitude: f64;
+}
+
+# A burn and when it is, from the start of its plan.
+struct FalakScheduledBurn {
+    time: f64;
+    burn: FalakImpulsiveBurn;
+}
+
+# The fields of a burn in its JSON.
+const _FALAK_BURN_SHAPE = "3delta_v\01magnitude\0";
+
+# Makes `out` the burn of this change of velocity.
+fn falak_impulsive_burn_new(out: *FalakImpulsiveBurn, prograde: f64, normal: f64, radial: f64): i64 {
+    var at = out;
+    _falak_vec3_set(at + offsetof(FalakImpulsiveBurn, delta_v), prograde, normal, radial);
+    out.magnitude = f64_sqrt(prograde * prograde + normal * normal + radial * radial);
+    return FALAK_ERR_NONE;
+}
+
+# Makes `out` a burn along the velocity.
+fn falak_impulsive_burn_prograde(out: *FalakImpulsiveBurn, delta_v: f64): i64 {
+    return falak_impulsive_burn_new(out, delta_v, 0.0, 0.0);
+}
+
+# Makes `out` a burn against the velocity, whatever the sign of `delta_v`.
+fn falak_impulsive_burn_retrograde(out: *FalakImpulsiveBurn, delta_v: f64): i64 {
+    var size: f64 = f64_abs(delta_v);
+    return falak_impulsive_burn_new(out, -size, 0.0, 0.0);
+}
+
+# Makes `out` a burn along the orbit's normal, which turns its plane.
+fn falak_impulsive_burn_normal(out: *FalakImpulsiveBurn, delta_v: f64): i64 {
+    return falak_impulsive_burn_new(out, 0.0, delta_v, 0.0);
+}
+
+# Makes `out` a burn away from the centre.
+fn falak_impulsive_burn_radial(out: *FalakImpulsiveBurn, delta_v: f64): i64 {
+    return falak_impulsive_burn_new(out, 0.0, 0.0, delta_v);
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_impulsive_burn_eq(a: *FalakImpulsiveBurn, b: *FalakImpulsiveBurn): i64 {
+    return _falak_same_f64s(a, b, 4);
+}
+
+# Appends the burn as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_impulsive_burn_to_json(burn: *FalakImpulsiveBurn, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, burn, _FALAK_BURN_SHAPE);
+}
+
+# Reads the `n` bytes at `p` as the JSON of a burn into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0. The magnitude is as written: it
+# is not held against the vector, as in 1.1.0.
+fn falak_impulsive_burn_from_json(out: *FalakImpulsiveBurn, p, n, err: *FalakError): i64 {
+    return _falak_json_read_record(out, _FALAK_BURN_SHAPE, p, n, err);
+}
+
+# The burn of a scheduled one.
+#must_use
+fn _falak_scheduled_burn_burn(s): *FalakImpulsiveBurn {
+    return s + offsetof(FalakScheduledBurn, burn);
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_scheduled_burn_eq(a: *FalakScheduledBurn, b: *FalakScheduledBurn): i64 {
+    return _falak_same_f64s(a, b, 5);
+}
+
+# Appends the scheduled burn as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_scheduled_burn_to_json(s: *FalakScheduledBurn, out: *FalakBuf): i64 {
+    var before = out.len;
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "time") | _falak_json_put_f64(out, s.time);
+    e = e | _falak_json_put_key(out, "burn") | falak_impulsive_burn_to_json(_falak_scheduled_burn_burn(s), out);
+    e = e | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# The node `v` as a scheduled burn, whose five cells go to `cells`.
+fn _falak_json_scheduled_burn(r: *FalakJson, v, cells): i64 {
+    v = _falak_json_struct(r, v, 2);
+    var time: f64 = _falak_json_f64(r, _falak_json_field(r, v, 0, "time"));
+    store64(cells, load64(&time));
+    return _falak_json_record(r, _falak_json_field(r, v, 1, "burn"), cells + 8, _FALAK_BURN_SHAPE);
+}
+
+# Reads the `n` bytes at `p` as the JSON of a scheduled burn into `out`, as falak_impulsive_burn_from_json does.
+fn falak_scheduled_burn_from_json(out: *FalakScheduledBurn, p, n, err: *FalakError): i64 {
+    var r: FalakJson;
+    var read: f64[5];
+    _falak_json_scheduled_burn(&r, _falak_json_open(&r, p, n, err), &read);
+    var e = _falak_json_close(&r);
+    if (e == FALAK_ERR_NONE) { memcpy(out, &read, sizeof(FalakScheduledBurn)); }
+    return e;
+}
+
+# ── a plan ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Burns in the order of their times. It owns them: make it with falak_maneuver_plan_init or _new, and give its memory
+# back with falak_maneuver_plan_drop.
+struct FalakManeuverPlan {
+    # FalakScheduledBurns, sizeof(FalakScheduledBurn) bytes each.
+    burns: FalakBuf;
+}
+
+# The burns of a plan, as the array they are.
+#must_use
+fn _falak_plan_burns(plan: *FalakManeuverPlan): *FalakBuf {
+    return plan;
+}
+
+# The address of burn k of a plan, which has it.
+#must_use
+fn _falak_plan_burn(plan: *FalakManeuverPlan, k): *FalakScheduledBurn {
+    var b: *FalakBuf = _falak_plan_burns(plan);
+    return b.ptr + k * sizeof(FalakScheduledBurn);
+}
+
+# Makes `plan` a new and empty one, whose memory comes from the Allocator `owner` (0: the freelist).
+fn falak_maneuver_plan_init(plan: *FalakManeuverPlan, owner): i64 {
+    return falak_buf_init(_falak_plan_burns(plan), owner);
+}
+
+# Makes `out` a new and empty plan, its memory from the freelist.
+fn falak_maneuver_plan_new(out: *FalakManeuverPlan): i64 {
+    return falak_maneuver_plan_init(out, 0);
+}
+
+# 1.1.0's default, which is a new plan.
+fn falak_maneuver_plan_default(out: *FalakManeuverPlan): i64 {
+    return falak_maneuver_plan_new(out);
+}
+
+# Frees what `plan` holds and leaves it empty, with the same owner.
+fn falak_maneuver_plan_drop(plan: *FalakManeuverPlan): i64 {
+    return falak_buf_drop(_falak_plan_burns(plan));
+}
+
+# Makes `dst`, a new plan, a copy of `src` with memory of its own from the same owner. FALAK_ERR_OUT_OF_MEMORY leaves it
+# empty.
+fn falak_maneuver_plan_clone(dst: *FalakManeuverPlan, src: *FalakManeuverPlan): i64 {
+    return _falak_buf_clone(_falak_plan_burns(dst), _falak_plan_burns(src), sizeof(FalakScheduledBurn));
+}
+
+# Adds a burn at `time`, in its place by time, after any at the same time. Times are ordered as Rust's total_cmp has
+# them, so one that is a NaN goes last, and makes falak_maneuver_plan_total_time a NaN. Returns FALAK_ERR_NONE, or
+# FALAK_ERR_OUT_OF_MEMORY with the plan as it was.
+fn falak_maneuver_plan_add_burn(plan: *FalakManeuverPlan, time: f64, burn: *FalakImpulsiveBurn): i64 {
+    var b: *FalakBuf = _falak_plan_burns(plan);
+    var size = sizeof(FalakScheduledBurn);
+    var one: FalakScheduledBurn;              # a copy first: `burn` may be one of the plan's own, which growing moves
+    one.time = time;
+    memcpy(&one + offsetof(FalakScheduledBurn, burn), burn, sizeof(FalakImpulsiveBurn));
+    var code = _falak_buf_reserve(b, b.len + 1, size);
+    if (code != FALAK_ERR_NONE) { return code; }
+    # The first burn later than `time` lies in lo..hi.
+    var lo = 0;
+    var hi = b.len;
+    while (lo < hi) {
+        var mid = (lo + hi) / 2;
+        var s: *FalakScheduledBurn = _falak_plan_burn(plan, mid);
+        if (_falak_total_cmp(s.time, time) <= 0) { lo = mid + 1; } else { hi = mid; }
+    }
+    var at = b.ptr + lo * size;
+    memmove(at + size, at, (b.len - lo) * size);
+    memcpy(at, &one, size);
+    b.len = b.len + 1;
+    return FALAK_ERR_NONE;
+}
+
+# Takes burn `index`, from 0, out of the plan and puts it at `out`, which may be 0. Returns 1, or 0 when the plan has no
+# such burn, with both as they were.
+fn falak_maneuver_plan_remove_burn(out: *FalakScheduledBurn, plan: *FalakManeuverPlan, index): i64 {
+    var b: *FalakBuf = _falak_plan_burns(plan);
+    if (index < 0 || index >= b.len) { return 0; }
+    var size = sizeof(FalakScheduledBurn);
+    var at = b.ptr + index * size;
+    if (out != 0) { memcpy(out, at, size); }
+    b.len = b.len - 1;
+    memmove(at, at + size, (b.len - index) * size);
+    return 1;
+}
+
+# The sum of the burns' magnitudes; of none it is −0.0, as Rust's sum of no f64s is.
+#must_use
+fn falak_maneuver_plan_total_delta_v(plan: *FalakManeuverPlan): f64 {
+    var b: *FalakBuf = _falak_plan_burns(plan);
+    return _falak_sum_magnitudes(b.ptr + offsetof(FalakScheduledBurn, burn), b.len, sizeof(FalakScheduledBurn));
+}
+
+# The time (s) from the first burn to the last: 0 for fewer than two.
+#must_use
+fn falak_maneuver_plan_total_time(plan: *FalakManeuverPlan): f64 {
+    var n = falak_maneuver_plan_len(plan);
+    if (n == 0) { return 0.0; }
+    var first: *FalakScheduledBurn = _falak_plan_burn(plan, 0);
+    var last: *FalakScheduledBurn = _falak_plan_burn(plan, n - 1);
+    return last.time - first.time;
+}
+
+# How many burns the plan has.
+#must_use
+fn falak_maneuver_plan_len(plan: *FalakManeuverPlan): i64 {
+    var b: *FalakBuf = _falak_plan_burns(plan);
+    return b.len;
+}
+
+# 1 when the plan has no burn.
+#must_use
+fn falak_maneuver_plan_is_empty(plan: *FalakManeuverPlan): i64 {
+    return falak_maneuver_plan_len(plan) == 0;
+}
+
+# 1 when the two have equal burns in the same order, as Rust's `==` has it.
+#must_use
+fn falak_maneuver_plan_eq(a: *FalakManeuverPlan, b: *FalakManeuverPlan): i64 {
+    var n = falak_maneuver_plan_len(a);
+    if (falak_maneuver_plan_len(b) != n) { return 0; }
+    return _falak_same_f64s(_falak_plan_burn(a, 0), _falak_plan_burn(b, 0), 5 * n);
+}
+
+# Appends the plan as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_maneuver_plan_to_json(plan: *FalakManeuverPlan, out: *FalakBuf): i64 {
+    var before = out.len;
+    var n = falak_maneuver_plan_len(plan);
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "burns") | _falak_buf_cstr(out, "[");
+    var k = 0;
+    while (k < n && e == FALAK_ERR_NONE) {
+        if (k > 0) { e = e | _falak_buf_cstr(out, ","); }
+        e = e | falak_scheduled_burn_to_json(_falak_plan_burn(plan, k), out);
+        k = k + 1;
+    }
+    e = e | _falak_buf_cstr(out, "]}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Reads the `n` bytes at `p` as the JSON of a plan into `out`, which is one already: its burns are freed, and the new
+# ones come from the same owner. They are in the document's order, which is not checked, as in 1.1.0. Returns
+# FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`,
+# which may be 0.
+fn falak_maneuver_plan_from_json(out: *FalakManeuverPlan, p, n, err: *FalakError): i64 {
+    var old: *FalakBuf = _falak_plan_burns(out);
+    var fresh: FalakBuf;
+    falak_buf_init(&fresh, old.owner);
+    var r: FalakJson;
+    var v = _falak_json_struct(&r, _falak_json_open(&r, p, n, err), 1);
+    var list = _falak_json_field(&r, v, 0, "burns");
+    _falak_json_array(&r, list, 0 - 1);
+    var size = sizeof(FalakScheduledBurn);
+    var count = 0;
+    if (r.code == FALAK_ERR_NONE) {
+        count = bayan_json_v_arr_len(list);
+        if (_falak_buf_reserve(&fresh, count, size) != FALAK_ERR_NONE) { _falak_json_no_room(&r); }
+    }
+    while (fresh.len < count && r.code == FALAK_ERR_NONE) {
+        _falak_json_scheduled_burn(&r, bayan_json_v_arr_get(list, fresh.len), fresh.ptr + fresh.len * size);
+        fresh.len = fresh.len + 1;
+    }
+    var e = _falak_json_close(&r);
+    if (e != FALAK_ERR_NONE) {
+        falak_buf_drop(&fresh);
+        return e;
+    }
+    falak_buf_drop(old);
+    memcpy(old, &fresh, sizeof(FalakBuf));
+    return FALAK_ERR_NONE;
+}
+
+# The sum of the magnitudes of `n` burns, the first at `p` and each `step` bytes after the one before.
+#must_use
+fn _falak_sum_magnitudes(p, n, step): f64 {
+    var total: f64 = -0.0;                    # lit: what Rust's sum of f64s starts from
+    while (n > 0) {
+        var one: f64 = load64(p + offsetof(FalakImpulsiveBurn, magnitude));
+        total = total + one;
+        p = p + step;
+        n = n - 1;
+    }
+    return total;
+}
+
+# The sum of the magnitudes of the `n` FalakImpulsiveBurns at `burns`; of none it is −0.0, as Rust's is.
+#must_use
+fn falak_total_delta_v(burns, n): f64 {
+    return _falak_sum_magnitudes(burns, n, sizeof(FalakImpulsiveBurn));
+}
+
+# ── the rocket equation ─────────────────────────────────────────────────────────────────────────────────────────────
+
+# Puts at `out` the part of the initial mass that a Δv takes as propellant, 1 − exp(−Δv/(Isp·g₀)), for a specific
+# impulse in seconds. Δv is not negative and the impulse is positive. By expm1, so a small Δv keeps its digits (ADR 007
+# row A20).
+fn falak_propellant_mass_fraction(out, delta_v: f64, isp: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::maneuver::propellant_mass_fraction");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var code = _falak_require_non_negative(delta_v, "delta_v", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(isp, "specific impulse", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var ve: f64 = isp * _FALAK_G0;
+    return _falak_give(out, _falak_expm1(-delta_v / ve), 1);
+}
+
+# Puts at `out` the Δv that this part of the initial mass gives as propellant: Isp·g₀·ln(1/(1 − fraction)). The fraction
+# is in [0, 1) and the specific impulse (s) positive. By log1p, as above.
+fn falak_max_delta_v(out, propellant_fraction: f64, isp: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::maneuver::max_delta_v");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    if (!(propellant_fraction >= 0.0 && propellant_fraction < 1.0)) {
+        var range = "propellant fraction must be in [0, 1), got {}";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, range, propellant_fraction, 0);
+    }
+    var code = _falak_require_positive(isp, "specific impulse", err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var ve: f64 = isp * _FALAK_G0;
+    var logarithm: f64 = _falak_log1p(-propellant_fraction);
+    return _falak_give(out, -ve * logarithm, 0);
+}
+
+# ── escape and capture ──────────────────────────────────────────────────────────────────────────────────────────────
+
+# Puts at `out` the Δv from a circular orbit of this radius to a hyperbola whose speed far away is `v_infinity`, which
+# is not negative; 0 gives the least that escapes. The radius and μ are positive.
+fn falak_escape_delta_v(out, radius: f64, mu: f64, v_infinity: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::maneuver::escape_delta_v");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var code = _falak_require_positive(radius, "radius", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "mu", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_non_negative(v_infinity, "v_infinity", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var v_circ: f64 = f64_sqrt(mu / radius);
+    var v_esc: f64 = f64_sqrt(2.0 * mu / radius);
+    var v_departure: f64 = f64_sqrt(v_infinity * v_infinity + v_esc * v_esc);
+    return _falak_give(out, v_departure - v_circ, 0);
+}
+
+# Puts at `out` the Δv from a hyperbola into a circular orbit, which is the same as out of it: falak_escape_delta_v's.
+fn falak_capture_delta_v(out, radius: f64, mu: f64, v_infinity: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::maneuver::capture_delta_v");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    return falak_escape_delta_v(out, radius, mu, v_infinity, err);
+}
+
+# How many times the energy of a burn from rest the same burn gives along the velocity at this speed: 2v/|Δv| + 1. It is
+# 1 for no burn.
+#must_use
+fn falak_oberth_factor(orbital_velocity: f64, delta_v: f64): f64 {
+    var size: f64 = f64_abs(delta_v);
+    if (size < 0.000000000000000000000000000001) { return 1.0; }
+    return 2.0 * orbital_velocity / size + 1.0;
+}
+
+# ── low thrust ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# A spiral between two circular orbits under a small and steady thrust.
+struct FalakLowThrustTransfer {
+    delta_v: f64;
+    transfer_time: f64;
+    # The circular speeds where it starts and ends.
+    v_initial: f64;
+    v_final: f64;
+    # How many times it goes round.
+    revolutions: f64;
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_low_thrust_transfer_eq(a: *FalakLowThrustTransfer, b: *FalakLowThrustTransfer): i64 {
+    return _falak_same_f64s(a, b, 5);
+}
+
+# The fields of a spiral in its JSON.
+const _FALAK_SPIRAL_SHAPE = "1delta_v\01transfer_time\01v_initial\01v_final\01revolutions\0";
+
+# Appends the transfer as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_low_thrust_transfer_to_json(t: *FalakLowThrustTransfer, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, t, _FALAK_SPIRAL_SHAPE);
+}
+
+# Reads the `n` bytes at `p` as the JSON of a transfer into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_low_thrust_transfer_from_json(out: *FalakLowThrustTransfer, p, n, err: *FalakError): i64 {
+    return _falak_json_read_record(out, _FALAK_SPIRAL_SHAPE, p, n, err);
+}
+
+# The size of v₁ − v₂, two circular speeds v = √(μ/r), from v₁² − v₂² = μ/r₁ − μ/r₂. Beside each other the speeds agree
+# to most of their digits, and their difference has only the rest (ADR 007 rows A21 and A29).
+#must_use
+fn _falak_speed_gap(v1: f64, v2: f64, r1: f64, r2: f64): f64 {
+    var v: f64 = v1;                          # the inner orbit's, which keeps the ratio below 1
+    var near: f64 = r1;
+    var far: f64 = r2;
+    if (r2 < r1) {
+        v = v2;
+        near = r2;
+        far = r1;
+    }
+    var total: f64 = v1 + v2;
+    if (total == 0.0) { return 0.0; }
+    return v * v * ((far - near) / far) / total;
+}
+
+# Puts at `out` the spiral from one circular orbit to another by a steady acceleration (m/s²) along the velocity, or
+# against it. Its Δv is |v₁ − v₂|, more than Hohmann's. It goes round (v₁⁴ − v₂⁴)/(8πμa) times, as long as each turn is
+# nearly a circle. Both radii, μ and the acceleration are positive.
+fn falak_low_thrust_spiral(out: *FalakLowThrustTransfer, r1: f64, r2: f64, mu: f64, thrust_acceleration: f64,
+  err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::maneuver::low_thrust_spiral");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var code = _falak_require_positive(r1, "r1", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(r2, "r2", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "mu", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(thrust_acceleration, "thrust acceleration", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var v1: f64 = f64_sqrt(mu / r1);
+    var v2: f64 = f64_sqrt(mu / r2);
+    var gap: f64 = _falak_speed_gap(v1, v2, r1, r2);
+    out.delta_v = gap;
+    out.transfer_time = gap / thrust_acceleration;
+    out.v_initial = v1;
+    out.v_final = v2;
+    out.revolutions = gap * (v1 + v2) * (v1 * v1 + v2 * v2) / (8.0 * _FALAK_PI * mu * thrust_acceleration);
+    return FALAK_ERR_NONE;
+}
+
+# Puts at `out` Edelbaum's Δv for a low-thrust transfer between circular orbits that also turns the plane by
+# `delta_inclination` (rad): √(v₁² + v₂² − 2v₁v₂ cos(π/2·Δi)). The radii and μ are positive, and Δi is from 0 to 2, past
+# which the formula does not hold. Worked out as √((v₁ − v₂)² + 4v₁v₂ sin²(π/4·Δi)), which keeps the digits of a small
+# one (ADR 007 row A21).
+fn falak_edelbaum_delta_v(out, r1: f64, r2: f64, delta_inclination: f64, mu: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::maneuver::edelbaum_delta_v");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var code = _falak_require_positive(r1, "r1", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(r2, "r2", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mu, "mu", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_non_negative(delta_inclination, "inclination change", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (delta_inclination > 2.0) {
+        var range = "Edelbaum's approximation is valid for Δi ≤ 2 rad (114.6°), got {}";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, range, delta_inclination, 0);
+    }
+    var v1: f64 = f64_sqrt(mu / r1);
+    var v2: f64 = f64_sqrt(mu / r2);
+    var gap: f64 = _falak_speed_gap(v1, v2, r1, r2);
+    var s: f64 = _falak_sin(0.5 * (_FALAK_FRAC_PI_2 * delta_inclination));    # lit: ADR 007 row A21
+    var turn: f64 = 4.0 * v1 * v2 * s * s;                                    # lit: ADR 007 row A21
+    return _falak_give(out, f64_sqrt(gap * gap + turn), 0);
+}
