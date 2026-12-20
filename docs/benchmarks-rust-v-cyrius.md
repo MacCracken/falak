@@ -8,7 +8,7 @@ plan §9). Speed is measured, never gated; a claim of a speedup carries its numb
 "folded" and a twin has nothing to be compared with.
 
 **Method for the twins**: the least of five runs on one pinned core, less a floor (the same loop with no call). A run counts only if
-other processes used under 3 % of the host while it ran. All 35 were taken on 2026-12-19 at cyrius 6.7.23; their minima
+other processes used under 3 % of the host while it ran. All 39 were taken on 2026-12-19 at cyrius 6.7.23; their minima
 spread by 1 to 9 % from run to run. 6.7.23 keeps the values of a float expression in registers, which took 21 to 38 % off most of those also taken at
 6.7.22 and 6 to 44 % off the rest. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
 
@@ -31,8 +31,8 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `ecef_to_geodetic` | 159 | 1,148 (7.2×) |
 | `calendar_to_jd` | 8.6 | 18 (2.0×) |
 | `gmst` | folded | 18 |
-| `propagate::kepler(1_period)` | 56.2 | — |
-| `propagate::cowell(100s;dt=10)` | 436 | — |
+| `propagate::kepler(1_period)` | 56.2 | 306 (5.4×) |
+| `propagate::cowell(100s;dt=10)` | 436 | 1,817 (4.2×) |
 | `j2_acceleration` | folded | 16 |
 | `propellant_mass_fraction` | 7.4 | 75 (10.2×) |
 | `escape_delta_v` | 8.0 | 40 (5.0×) |
@@ -47,12 +47,12 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `nutation` | 147 | 991 (6.7×) |
 | `rise_transit_set` | 61.7 | 468 (7.6×) |
 | `osculating_to_mean` | 198 | — |
-| `propagate::encke(600s;dt=10;J2)` | 26,045 | — |
+| `propagate::encke(600s;dt=10;J2)` | 26,045 | 155,097 (6.0×) |
 | `barnes_hut(200;theta=0.5)` | 186,700 | 469,567 (2.5×) |
 | `nutation_iau1980(106_terms)` | 1,457 | 10,125 (6.9×) |
 | `osculating_to_mean_brouwer` | 226 | — |
 | `mean_to_osculating` | 413 | — |
-| `propagate::encke_rectified(1d;dt=60;J2;1e-3)` | 402,990 | — |
+| `propagate::encke_rectified(1d;dt=60;J2;1e-3)` | 402,990 | 3,069,000 (7.6×) |
 | `lambert_multi_rev(N=1;100deg)` | 1,123 | 5,597 (5.0×) |
 | `combined_maneuver_optimal(LEO->GEO;28.5deg)` | 383 | 4,713 (12.3×) |
 | `planetary_position(Mars)` | 157 | 1,170 (7.5×) |

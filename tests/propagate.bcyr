@@ -1,0 +1,90 @@
+# propagate.bcyr — the twins of 1.1.0's criterion benches of propagation, with their inputs. The Rust column is
+# docs/benchmarks-rust-v-cyrius.md's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+include "src/nutation_data.cyr"
+include "src/frame.cyr"
+include "src/ephemeris_data.cyr"
+include "src/ephemeris.cyr"
+include "src/perturbation.cyr"
+include "src/cr3bp.cyr"
+include "src/maneuver.cyr"
+include "src/transfer.cyr"
+include "src/lambert_data.cyr"
+include "src/lambert.cyr"
+include "src/propagate.cyr"
+
+const WINDOWS = 15;       # the least of these is the figure to read on a busy host
+const MU = 398600441800000.0;
+
+var leo: f64[6];          # FalakOrbitalElements
+var low: f64[6];          # the same
+var state: f64[6];        # a FalakStateVector
+var out: f64[6];
+var period: f64 = 0.0;
+var sink = 0;
+
+# J2, for the runs by Encke's method.
+fn j2(ctx, call): i64 {
+    return falak_j2_acceleration(call + offsetof(FalakPerturbCall, acceleration), call, MU, FALAK_J2_EARTH,
+      FALAK_R_EARTH);
+}
+
+# One bench by number; 0 is the loop's floor.
+fn call(which): i64 {
+    if (which == 0) { return 0; }
+    if (which == 1) { return falak_propagate_kepler(&out, &leo, MU, period, 0); }
+    if (which == 2) { return falak_propagate_cowell(&out, &state, MU, 100.0, 10.0, 0, 0, 0); }
+    if (which == 3) { return falak_propagate_encke(&out, &low, MU, 600.0, 10.0, &j2, 0, 0); }
+    return falak_propagate_encke_rectified(&out, &low, MU, 86400.0, 60.0, &j2, 0, 0.001, 0);
+}
+
+# Times WINDOWS windows of `calls` calls of bench `which`.
+fn measure(name, which, calls) {
+    var b = bench_new(name);
+    var w = 0;
+    while (w < WINDOWS) {
+        var i = 0;
+        bench_batch_start(b);
+        while (i < calls) {
+            sink = sink + call(which) + load64(&out);
+            i = i + 1;
+        }
+        bench_batch_stop(b, calls);
+        w = w + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# Runs the benches.
+# rust benches/benchmarks.rs: propagate::kepler(1_period), propagate::cowell(100s;dt=10)
+# rust benches/benchmarks.rs: propagate::encke(600s;dt=10;J2), propagate::encke_rectified(1d;dt=60;J2;1e-3)
+fn main(): i64 {
+    alloc_init();
+    falak_orbital_elements_new(&leo, 7000000.0, 0.01, 0.5, 1.0, 0.5, 0.0, 0);
+    falak_orbital_elements_new(&low, 7000000.0, 0.01, 0.9, 1.0, 0.5, 0.0, 0);
+    falak_elements_to_state(&state, &leo, MU, 0);
+    falak_orbital_period(&period, 7000000.0, MU, 0);
+    measure("propagate_floor", 0, 1024);
+    measure("propagate::kepler(1_period)", 1, 1024);
+    measure("propagate::cowell(100s;dt=10)", 2, 1024);
+    measure("propagate::encke(600s;dt=10;J2)", 3, 16);
+    measure("propagate::encke_rectified(1d;dt=60;J2;1e-3)", 4, 1);
+    if (sink == 1) { println("sink"); }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

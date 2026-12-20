@@ -21,7 +21,7 @@ nor a row fails the surface gate. `docs/guides/migration-2.0.md` (M9) is written
 | 2 | `Result<T, FalakError>`, `FalakError` | the function returns a `FALAK_ERR_*` code, `FALAK_ERR_NONE` on success, fills its result through an out-pointer, and takes an `err: *FalakError`, which may be 0, for the message | code and text, class A |
 | 3 | `From<std::io::Error> for FalakError` | not carried: falak does no I/O. The `IO` code stays, so 1.x's variant order holds | — |
 | 4 | `[f64; 3]`, `[f64; 6]`, and tuples of more than three values | inline records passed by pointer, results through an out-pointer (D9) | element-wise |
-| 5 | `&PerturbationFn`, `Option<&PerturbationFn>` | `cb(ctx, call)`; a null `cb` is `None` ([ADR 011](011-perturbation-callbacks.md)) | class T |
+| 5 | `&PerturbationFn`, `Option<&PerturbationFn>` | `cb(ctx, call)`; a null `cb` is `None`, and for Encke's method, which takes no `None` in 1.1.0, no perturbation ([ADR 011](011-perturbation-callbacks.md)) | class T |
 | 6 | `Option<T>` results and fields | a presence flag plus the value | class A |
 | 7 | `Vec` and `String` fields | owned arrays and byte strings with `_init`, `_drop` and `_clone`; an allocation failure returns `FALAK_ERR_OUT_OF_MEMORY` where Rust aborts | element-wise |
 | 8 | `step_leapfrog`, `step_rk4` and `compute_accelerations*` cannot fail | they allocate, so they return a code (D11) | class T |

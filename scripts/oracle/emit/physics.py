@@ -16,8 +16,8 @@ import struct
 from typing import Callable, NamedTuple
 
 import golden as G
-from emit import error
-from model import bridge, cr3bp, ephemeris, frame, kepler, maneuver, orbit, perturbation, transfer
+from emit import error, propagate as trajectories
+from model import bridge, cr3bp, ephemeris, frame, kepler, maneuver, orbit, perturbation, propagate, transfer
 from model.num import FalakError, asin, atan2, sqrt
 from truth import cases as T
 
@@ -130,6 +130,8 @@ FNS = [
     Fn("transfer::lambert", "falak_lambert", "VVffi", "!ffffff", "D", lambda a, b, t, m, way: transfer.lambert(a, b, t, m, bool(way))),
     Fn("transfer::lambert_multi_rev", "falak_lambert_multi_rev", "VVffii", "!i" + "f" * 12, "D", lambda a, b, t, m, way, n: transfer.lambert_multi_rev(a, b, t, m, bool(way), n)),
     Fn("transfer::lambert_min_time_of_flight", "falak_lambert_min_time_of_flight", "VVfii", "!f", "D", lambda a, b, m, way, n: transfer.lambert_min_time_of_flight(a, b, m, bool(way), n)),
+    Fn("propagate::kepler", "falak_propagate_kepler", "Eff", "!ffffff", "D", propagate.kepler),
+    Fn("propagate::kepler_to_state", "falak_propagate_kepler_to_state", "Eff", "!ffffff", "D", propagate.kepler_to_state),
     Fn("bridge::stellar_mass_to_mu", "falak_stellar_mass_to_mu", "f", "f", "B", bridge.stellar_mass_to_mu),
     Fn("bridge::luminosity_to_habitable_zone_au", "falak_luminosity_to_habitable_zone_au", "f", "f", "B", bridge.luminosity_to_habitable_zone_au),
     Fn("bridge::orbital_to_gravity_force", "falak_orbital_to_gravity_force", "Vff", "f", "B", bridge.orbital_to_gravity_force),
@@ -497,7 +499,14 @@ def lambert_edges():
 
 
 EDGES |= dict(zip(("transfer::lambert", "transfer::lambert_multi_rev", "transfer::lambert_min_time_of_flight"), lambert_edges()))
+ELLIPSE = (7e6, 0.1, 0.5, 1.0, 0.5)
+for _n in ("kepler", "kepler_to_state"):
+    EDGES[f"propagate::{_n}"] = ([(*ELLIPSE, nu, MU_E, t) for nu in ANGLE for t in (0.0, -0.0, 1000.0, -1000.0)] + [(7e6, e, *ELLIPSE[2:], nu, MU_E, t) for e in ECC for nu, t in ((0.0, 0.0), (1.0, 100.0), (-1e-9, 1e-7), (3.0, -1e5))]
+                                 + [(*ELLIPSE, 1.0, MU_E, t) for t in (*WILD, 1e12, 1e17, 1e300, 5e-320)] + [(7e6, 0.1, i, 1.0, 0.5, 1.0, MU_E, 10.0) for i in (0.0, -0.0, -5e-324, *about(PI), -0.1)]
+                                 + [(a, 0.1, 0.5, 1.0, 0.5, 1.0, MU_E, 10.0) for a in (*SIGNS, 1e-200, 1e200)] + [(*ELLIPSE, 1.0, m, 10.0) for m in (*SIGNS, 1e300)] + each_wild((*ELLIPSE, 1.0, MU_E, 10.0))
+                                 + [(-7e6, 1.5, *ELLIPSE[2:], 0.5, MU_E, 10.0), (-7e6, NAN, 4.0, 1.0, 0.5, 1.0, -1.0, INF), (-7e6, 0.1, 4.0, 1.0, 0.5, 1.0, -1.0, 1.0), (7e6, 0.1, 4.0, 1.0, 0.5, 1.0, -1.0, 1.0)])
 SAMPLES = {c.name: c.sample for c in T.CASES}
+SAMPLES["propagate.kepler"] = SAMPLES["propagate.kepler_to_state"]
 SAMPLES["transfer.lambert"] = lambda r: (lambda a: (*a[:8], int(a[8])))(T.lambert_args(r))
 SAMPLES["transfer.lambert_multi_rev"] = lambda r: (lambda a: (*a[:8], int(a[8]), a[9]))(T.multi_args(r))
 SAMPLES["transfer.lambert_min_time_of_flight"] = lambda r: (lambda a: (*a[:6], a[7], int(a[8]), a[9]))(T.multi_args(r))
@@ -589,6 +598,8 @@ def module(name):
             m.row(fn.rust, fn.cls, ins, [token(k, x) for k, x in zip(outs, got, strict=True)])
     if name == "maneuver":
         plans(m)
+    if name == "propagate":
+        trajectories.runs(m)
     return m
 
 

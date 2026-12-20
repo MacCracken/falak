@@ -33,12 +33,32 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M5 part 1: transfers between circular orbits | done 2026-12-19 (a0d7ce6) |
 | M5 part 2: Lambert's problem, single and multi-revolution, and the milestone's close | done 2026-12-19 (0f51fd8). **M5 is complete** |
 | M6 part 1: bodies and systems, direct gravity, the integrators | done 2026-12-19 (c541952) |
-| M6 part 2: the Barnes–Hut tree, and the milestone's close | done 2026-12-19, to be committed. **M6 is complete** |
-| M7: propagation | next |
+| M6 part 2: the Barnes–Hut tree, and the milestone's close | done 2026-12-19 (b849475). **M6 is complete** |
+| M7 part 1: propagation by Kepler's, Cowell's and Encke's methods | done 2026-12-19, to be committed |
+| M7 part 2: the Brouwer–Lyddane mean elements, and the milestone's close | next |
 | M8–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M7 part 1, 2026-12-19
+
+- **`src/propagate.cyr`**: Kepler's motion as elements and as a state, Cowell's method, and Encke's with its reference kept or renewed on the way. Rows A16 and A17 of
+  [ADR 007](../adr/007-port-api-divergences.md); no new one. A perturbation is called as [ADR 011](../adr/011-perturbation-callbacks.md) has it: the suite drives a plain function, one with a
+  context, a closure with what it caught, none at all, and one that writes over what it was asked.
+- **Measured, and ported as it is**: Battin's form of Encke's term is within K = 16 until the deviation is some 15 times the reference's distance, and loses digits past that. Five runs were
+  stepped beside exact arithmetic to see whether it shows: where a deviation gets that far, the method's own steps miss by some 10¹⁰ m and rounding by at most 48. The plain difference, which is
+  better there, is worse where the method is meant to be used. The other parts hold far past the gate's range, at worst 6.9 of 16 over 4,400 rows.
+- **The model was wrong in one place**: 1.1.0 refuses an inclination outside [0, π] in `kepler_to_state`, and the model did not. Its own test ran again: 574 literals, none unexplained.
+- **2,080 golden rows**: whole runs of up to 40 steps under seven perturbations, forward and back, with every refusal and its text; Encke's term and the renewed reference by themselves.
+- **1.0.1's recorded runs** come out to 1.3·10⁻¹⁴ with 1.1.0's J2. The port's own J2 (A4) moves them by 9·10⁻⁷, as it should.
+- **The five tests of Lambert's problem** that fly its solutions are here too. The integration that counts their turns takes steps set by the distance, where 1.1.0 takes 10,000 equal ones a turn:
+  it is as strict, and the suite stays quick on the emulated targets.
+- **Planted faults**: 83. Fourteen were missed at first. Six change no result. The other eight are caught now, by rows built for them: a push that is infinite in the last stage alone, a deviation
+  on its bound to the last bit, and an arc whose e rounds to 1 among them.
+- **The gate**: all 56 steps pass in 335 s, none skipped; 100 % of the 237 public functions run.
+- **Four benches**: 306 ns for Kepler's motion, 1.8 µs for ten steps of Cowell's, 155 µs for sixty of Encke's and 3.1 ms for a day with its reference renewed, 4.2 to 7.6 times Rust's
+  ([benchmarks](../benchmarks-rust-v-cyrius.md)).
 
 ### M6 part 2, 2026-12-19
 
@@ -394,15 +414,15 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: twenty-five modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+- **Cyrius port**: twenty-six modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
   `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated), `ephemeris`, `perturbation`,
-  `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert`, `nbody`, `barnes_hut` and `bridge`.
+  `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert`, `nbody`, `barnes_hut`, `propagate` and `bridge`.
 
 ## Tests
 
-2,385 assertions in nineteen suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
-`frame` 66, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `nbody` 288, `numtext` 60, `orbit` 60, `parity` 19, `perturbation` 48,
-`state` 86, `transfer` 143. They replay 55,519 golden rows. Two fuzz harnesses. The Rust test ledger stands at 317 of 403 (389 unit, 5 integration,
+4,230 assertions in twenty suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
+`frame` 66, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `nbody` 288, `numtext` 60, `orbit` 60, `parity` 20, `perturbation` 48, `propagate` 1,844,
+`state` 86, `transfer` 143. They replay 57,599 golden rows. Two fuzz harnesses. The Rust test ledger stands at 353 of 403 (389 unit, 5 integration,
 9 doc).
 
 ## Dependencies
@@ -416,4 +436,4 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M7**: propagation. Kepler's, Cowell's and Encke's methods with the callbacks of ADR 011, then the mean elements of Brouwer and Lyddane.
+**M7 part 2**: the mean elements of Brouwer and Lyddane, with and without the long-period terms, their secular motion and the way back: 23 tests and 3 benches, and the milestone's close.

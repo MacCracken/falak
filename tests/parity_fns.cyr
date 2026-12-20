@@ -366,6 +366,14 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
           load64(in_at + 64), err);
         return 1 + _par_got_code(code, &out, "f", err, text);
     }
+    if (_par_eq(p, n, "propagate::kepler") == 1) {
+        var code = falak_propagate_kepler(&out, in_at + 0, x6, x7, err);
+        return 1 + _par_got_code(code, &out, "ffffff", err, text);
+    }
+    if (_par_eq(p, n, "propagate::kepler_to_state") == 1) {
+        var code = falak_propagate_kepler_to_state(&out, in_at + 0, x6, x7, err);
+        return 1 + _par_got_code(code, &out, "ffffff", err, text);
+    }
     if (_par_eq(p, n, "bridge::stellar_mass_to_mu") == 1) {
         return 1 + _par_got_f(falak_stellar_mass_to_mu(x0));
     }

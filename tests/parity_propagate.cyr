@@ -1,0 +1,98 @@
+# parity_propagate.cyr — how tests/parity.tcyr replays the runs of the golden module `propagate`
+# (scripts/oracle/emit/propagate.py).
+
+# The perturbation that the number at `ctx` stands for, the run's μ beside it. 0 is none and is not called.
+fn _par_push(ctx, call): i64 {
+    var kind = load64(ctx);
+    var mu: f64 = load64(ctx + 8);
+    var p = call + offsetof(FalakPerturbCall, position);
+    var v: *FalakVec3 = _falak_vec3_at(call + offsetof(FalakPerturbCall, velocity));
+    var t: f64 = load64(call + offsetof(FalakPerturbCall, time));
+    var a: *FalakVec3 = _falak_vec3_at(call + offsetof(FalakPerturbCall, acceleration));
+    if (kind == 1) { return falak_j2_acceleration(a, p, mu, FALAK_J2_EARTH, FALAK_R_EARTH); }
+    if (kind == 2) {
+        var air: FalakAtmosphereParams;
+        var drag: FalakVec3;
+        falak_atmosphere_params_new(&air, 2.2, 0.02, 0.000000000003, 400000.0, 60000.0, FALAK_R_EARTH);
+        falak_j2_acceleration(a, p, mu, FALAK_J2_EARTH, FALAK_R_EARTH);
+        falak_drag_acceleration(&drag, p, v, &air);
+        return _falak_vec3_set(a, a.x + drag.x, a.y + drag.y, a.z + drag.z);
+    }
+    if (kind == 3) {
+        return _falak_vec3_set(a, 0.0000001 * t - 0.000001 * v.x, -0.0000002 * t - 0.000001 * v.y,
+          0.0000003 * t - 0.000001 * v.z);
+    }
+    if (kind == 4) {
+        var s: f64 = 2.0 / f64_sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+        return _falak_vec3_set(a, s * v.x, s * v.y, s * v.z);
+    }
+    if (kind == 5) { return _falak_vec3_set(a, F64_NAN, F64_NAN, F64_NAN); }
+    if (kind == 6 && t > 50.0) { a.z = F64_INFINITY; }
+    return 0;
+}
+
+# A run's outcome: its state, and for a rectified one how often the reference was renewed.
+fn _par_got_run(code, out, count, err: *FalakError, text: *FalakBuf): i64 {
+    _par_got_code(code, out, "ffffff", err, text);
+    if (code == FALAK_ERR_NONE && count >= 0) { _par_got(105, count); }
+    return 1;
+}
+
+# propagate: one run, 1, or 0 for another function.
+fn _par_propagate(fp, n, err: *FalakError, text: *FalakBuf): i64 {
+    if (n < 11 || memeq(fp, "propagate::", 11) == 0) { return 0; }
+    var at = &_par_in_val;
+    var mu: f64 = load64(at + 48);
+    var total: f64 = load64(at + 56);
+    var dt: f64 = load64(at + 64);
+    var ctx: i64[2];
+    ctx[0] = load64(at + 72);
+    ctx[1] = load64(at + 48);
+    var cb: *fn = &_par_push;
+    var term = _par_eq(fp, n, "propagate::encke_deviation_accel");
+    if (term == 1) {
+        ctx[0] = load64(at + 112);
+        ctx[1] = load64(at + 96);
+    }
+    if (ctx[0] == 0) { cb = 0; }
+    var out: f64[6];
+    var again: f64[6];
+    var k = 0;
+    while (k < 6) {
+        out[k] = 7.0;
+        again[k] = 7.0;
+        k = k + 1;
+    }
+    var code = 0;
+    if (term == 1) {
+        _falak_encke_rate(&out, at, at + 48, load64(at + 96), load64(at + 104), cb, &ctx);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(fp, n, "propagate::cowell") == 1) {
+        code = falak_propagate_cowell(&out, at, mu, total, dt, cb, &ctx, err);
+        if (ctx[0] == 0) {
+            var same = falak_propagate_two_body(&again, at, mu, total, dt, 0);
+            if (same != code || memeq(&again, &out, 48) == 0) { _par_got(105, 0); }
+        }
+        return _par_got_run(code, &out, -1, err, text);
+    }
+    if (_par_eq(fp, n, "propagate::encke") == 1) {
+        code = falak_propagate_encke(&out, at, mu, total, dt, cb, &ctx, err);
+        return _par_got_run(code, &out, -1, err, text);
+    }
+    if (_par_eq(fp, n, "propagate::encke_rectified") == 1) {
+        var most: f64 = load64(at + 80);
+        var renewals = 0;
+        code = _falak_encke(&out, at, mu, total, dt, cb, &ctx, 1, most, &renewals, err);
+        var public_code = falak_propagate_encke_rectified(&again, at, mu, total, dt, cb, &ctx, most, 0);
+        if (public_code != code || memeq(&again, &out, 48) == 0) { _par_got(105, 0); }
+        return _par_got_run(code, &out, renewals, err, text);
+    }
+    if (_par_eq(fp, n, "propagate::KeplerArc") == 1) {
+        var arc: FalakKeplerArc;
+        code = _falak_kepler_arc_new(&arc, at, load64(at + 48), load64(at + 56), "test", err);
+        if (code == FALAK_ERR_NONE) { code = _falak_kepler_arc_at(&out, &arc, load64(at + 64), err); }
+        return _par_got_run(code, &out, -1, err, text);
+    }
+    return 0;
+}

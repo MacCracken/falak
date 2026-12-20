@@ -7627,6 +7627,571 @@ fn falak_nbody_compute_accelerations_barnes_hut(out: *FalakBuf, system: *FalakSy
     return falak_nbody_compute_accelerations_barnes_hut_with(out, system, theta, FALAK_OPENING_CRITERION_GEOMETRIC);
 }
 
+# --- propagate.cyr ---
+
+# propagate.cyr — where an orbit goes: Kepler's motion, and perturbed motion by Cowell's method and by Encke's, whose
+# reference orbit may be renewed on the way.
+# spec: propagate.rs
+#
+# Lengths are in metres, times in seconds, angles in radians and μ in m³/s²; a time below 0 goes back. A function that
+# fails leaves its `out` as it was.
+
+# ── perturbations ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+# What a perturbation is asked, and its answer (ADR 011). falak calls `cb(ctx, call)` with the pointer `ctx` that came
+# with `cb` and a `call` of this type, in which the callee writes `acceleration`. What it returns is not looked at.
+struct FalakPerturbCall {
+    # The place and the velocity, in the frame of the state or of the elements given.
+    position: FalakVec3;
+    velocity: FalakVec3;
+    # The time since the start, below 0 on the way back.
+    time: f64;
+    # What is added to the pull of the central body (m/s²); 0 when the callee is called.
+    acceleration: FalakVec3;
+}
+
+# Fills `call` with the state and the time and has `cb` answer it; with no `cb` the acceleration is 0.
+fn _falak_perturb(call: *FalakPerturbCall, state: *FalakStateVector, time: f64, cb: *fn, ctx): i64 {
+    var at = call;
+    memcpy(at, state, sizeof(FalakStateVector));
+    call.time = time;
+    _falak_vec3_set(at + offsetof(FalakPerturbCall, acceleration), 0.0, 0.0, 0.0);
+    if (cb != 0) { callptr(cb, ctx, call); }
+    return 0;
+}
+
+# ── parts ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# An angle taken to [0, 2π). The remainder of a small negative one can round up to 2π itself, which is 0.
+#must_use
+fn _falak_wrap_two_pi(angle: f64): f64 {
+    var r: f64 = _falak_rem_euclid(angle, _FALAK_TAU);
+    if (r >= _FALAK_TAU) { return 0.0; }
+    return r;
+}
+
+# An angle taken to (−π, π].
+#must_use
+fn _falak_wrap_pi(angle: f64): f64 {
+    var r: f64 = _falak_wrap_two_pi(angle);
+    if (r > _FALAK_PI) { return r - _FALAK_TAU; }
+    return r;
+}
+
+# a · b
+#must_use
+fn _falak_dot(a: *FalakVec3, b: *FalakVec3): f64 {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+# The position and the velocity of a state, as the vectors they are.
+#must_use
+fn _falak_position(state): *FalakVec3 {
+    return state;
+}
+#must_use
+fn _falak_velocity(state): *FalakVec3 {
+    return state + offsetof(FalakStateVector, velocity);
+}
+
+# Makes `out` the state a + b, part by part.
+fn _falak_state_add(out: *FalakStateVector, a: *FalakStateVector, b: *FalakStateVector): i64 {
+    out.position.x = a.position.x + b.position.x;
+    out.position.y = a.position.y + b.position.y;
+    out.position.z = a.position.z + b.position.z;
+    out.velocity.x = a.velocity.x + b.velocity.x;
+    out.velocity.y = a.velocity.y + b.velocity.y;
+    out.velocity.z = a.velocity.z + b.velocity.z;
+    return 0;
+}
+
+# Makes every part of a state `x`.
+fn _falak_state_fill(state: *FalakStateVector, x: f64): i64 {
+    _falak_vec3_set(_falak_position(state), x, x, x);
+    return _falak_vec3_set(_falak_velocity(state), x, x, x);
+}
+
+# Refuses a μ that is not finite and positive.
+fn _falak_check_mu(mu: f64, context: cstring, err: *FalakError): i64 {
+    var code = falak_require_finite(mu, context, err);
+    if (code != FALAK_ERR_NONE || mu > 0.0) { return code; }
+    return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "{s}: mu must be positive, got {}", context, mu);
+}
+
+# Copies the state to `out` when it is finite, and fails otherwise.
+fn _falak_finite_state(out: *FalakStateVector, state: *FalakStateVector, context: cstring, err: *FalakError): i64 {
+    if (falak_require_all_finite(state, 6, "", 0) != FALAK_ERR_NONE) {
+        return _falak_fail(err, FALAK_ERR_MATH, "{s}: integration produced a non-finite state", context, 0);
+    }
+    memcpy(out, state, sizeof(FalakStateVector));
+    return FALAK_ERR_NONE;
+}
+
+# Plans steps of `dt` over `total_time`: a code, how many, and their size with the sign of the time. Step k goes from k
+# to k + 1 times that size, but the last ends at `total_time` itself: it can be shorter, or longer by a millionth, for a
+# remainder of rounding takes no step of its own. No time takes no step.
+fn _falak_plan_steps(total_time: f64, dt: f64, context: cstring, err: *FalakError): (i64, i64, f64) {
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var code = falak_require_finite(dt, context, err);
+    if (code != FALAK_ERR_NONE) { return (code, 0, 0.0); }
+    if (dt <= 0.0) {
+        return (_falak_fail(err, bad, "{s}: time step must be positive, got {}", context, dt), 0, 0.0);
+    }
+    code = falak_require_finite(total_time, context, err);
+    if (code != FALAK_ERR_NONE || total_time == 0.0) { return (code, 0, dt); }
+    var ratio: f64 = f64_abs(total_time) / dt;
+    if (ratio > _FALAK_MAX_STEPS) {
+        var many = "{s}: |total_time| / dt = {} exceeds the supported 2^53 integration steps";
+        return (_falak_fail(err, bad, many, context, ratio), 0, 0.0);
+    }
+    var steps: f64 = _falak_max(f64_ceil(ratio - _FALAK_STEP_SNAP), 1.0);
+    return (FALAK_ERR_NONE, f64_to(steps), _falak_copysign(dt, total_time));
+}
+
+# The times at which step k of `n` of size h begins and ends.
+#must_use
+fn _falak_step_bounds(k, n, h: f64, total_time: f64): (f64, f64) {
+    var start: f64 = f64_from(k) * h;
+    if (k + 1 == n) { return (start, total_time); }
+    return (start, f64_from(k + 1) * h);
+}
+
+# One stage of the classical Runge–Kutta method for x″ = `rate`: the rates at `at` join the sums with weight `weight`,
+# and `at` goes to `ahead` of them from where the step began.
+fn _falak_stage(at: *FalakStateVector, start: *FalakStateVector, sum: *FalakStateVector, rate: *FalakVec3, weight: f64,
+  ahead: f64): i64 {
+    sum.position.x = sum.position.x + weight * at.velocity.x;
+    sum.position.y = sum.position.y + weight * at.velocity.y;
+    sum.position.z = sum.position.z + weight * at.velocity.z;
+    sum.velocity.x = sum.velocity.x + weight * rate.x;
+    sum.velocity.y = sum.velocity.y + weight * rate.y;
+    sum.velocity.z = sum.velocity.z + weight * rate.z;
+    at.position.x = start.position.x + ahead * at.velocity.x;
+    at.position.y = start.position.y + ahead * at.velocity.y;
+    at.position.z = start.position.z + ahead * at.velocity.z;
+    at.velocity.x = start.velocity.x + ahead * rate.x;
+    at.velocity.y = start.velocity.y + ahead * rate.y;
+    at.velocity.z = start.velocity.z + ahead * rate.z;
+    return 0;
+}
+
+# Makes `at` the step's result, `sixth` being a sixth of the step.
+fn _falak_step_end(at: *FalakStateVector, start: *FalakStateVector, sum: *FalakStateVector, sixth: f64): i64 {
+    at.position.x = start.position.x + sixth * sum.position.x;
+    at.position.y = start.position.y + sixth * sum.position.y;
+    at.position.z = start.position.z + sixth * sum.position.z;
+    at.velocity.x = start.velocity.x + sixth * sum.velocity.x;
+    at.velocity.y = start.velocity.y + sixth * sum.velocity.y;
+    at.velocity.z = start.velocity.z + sixth * sum.velocity.z;
+    return 0;
+}
+
+# ── Kepler's motion ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Refuses elements, a μ or a time that are not finite, and an orbit that is no ellipse.
+fn _falak_check_kepler(elements: *FalakOrbitalElements, mu: f64, dt: f64, err: *FalakError): i64 {
+    var code = falak_require_all_finite(elements, 6, "propagate::kepler: elements", err);
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite(mu, "propagate::kepler: mu", err); }
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite(dt, "propagate::kepler: dt", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var e: f64 = elements.eccentricity;
+    if (e >= 0.0 && e < 1.0) { return FALAK_ERR_NONE; }
+    var range = "two-body propagation requires elliptical orbit (0 <= e < 1), got e={}";
+    return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, range, e, 0);
+}
+
+# Makes `out` the elements after a time `dt` of unperturbed motion: only the true anomaly moves, and it is in [0, 2π).
+# No error builds up with the time. Returns FALAK_ERR_NONE, FALAK_ERR_NON_FINITE, or FALAK_ERR_INVALID_PARAMETER for an
+# orbit that is no ellipse or a μ or a semi-major axis that is not positive.
+fn falak_propagate_kepler(out: *FalakOrbitalElements, elements: *FalakOrbitalElements, mu: f64, dt: f64,
+  err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::propagate::kepler");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var n: f64 = 0.0;
+    var nu: f64 = 0.0;
+    var a: f64 = elements.semi_major_axis;
+    var e: f64 = elements.eccentricity;
+    var code = _falak_check_kepler(elements, mu, dt, err);
+    if (code == FALAK_ERR_NONE) { code = falak_mean_motion(&n, a, mu, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var m0: f64 = falak_true_to_mean_anomaly(elements.true_anomaly, e);
+    code = falak_mean_to_true_anomaly(&nu, m0 + n * dt, e, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    return falak_orbital_elements_new(out, a, e, elements.inclination, elements.raan, elements.argument_of_periapsis,
+      _falak_wrap_two_pi(nu), err);
+}
+
+# Makes `out` the state after a time `dt` of unperturbed motion, straight from the eccentric anomaly (ADR 007 row A17).
+# It fails as falak_propagate_kepler does.
+fn falak_propagate_kepler_to_state(out: *FalakStateVector, elements: *FalakOrbitalElements, mu: f64, dt: f64,
+  err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::propagate::kepler_to_state");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var n: f64 = 0.0;
+    var ecc_anom: f64 = 0.0;
+    var a: f64 = elements.semi_major_axis;
+    var e: f64 = elements.eccentricity;
+    var code = _falak_check_kepler(elements, mu, dt, err);
+    if (code == FALAK_ERR_NONE) { code = falak_mean_motion(&n, a, mu, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var m0: f64 = falak_true_to_mean_anomaly(elements.true_anomaly, e);
+    code = _falak_kepler_signed(&ecc_anom, m0 + n * dt, e, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var valid: FalakOrbitalElements;
+    code = falak_orbital_elements_new(&valid, a, e, elements.inclination, elements.raan,
+      elements.argument_of_periapsis, 0.0, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    # r = a(1 − e cos E) = a((1 − e) + 2e sin²(E/2)), and x = a(cos E − e) = a((1 − e) − 2 sin²(E/2)).
+    var s: f64 = _falak_sin(0.5 * ecc_anom);                                 # lit: ADR 007 row A17
+    var half_r: f64 = e * s * s;
+    var r: f64 = a * ((1.0 - e) + 2.0 * half_r);                             # lit: ADR 007 row A17
+    var eta: f64 = f64_sqrt((1.0 - e) * (1.0 + e));                          # lit: ADR 007 row A17
+    var sine, cosine = _falak_sin_cos(ecc_anom);
+    var rate: f64 = f64_sqrt(mu * a) / r;
+    var x: f64 = a * ((1.0 - e) - 2.0 * s * s);                              # lit: ADR 007 row A17
+    return _falak_from_perifocal(out, elements, x, a * eta * sine, -rate * sine, rate * eta * cosine);
+}
+
+# ── Cowell's method ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Makes `out` the acceleration at a state and a time: the central body's pull, none at its very centre, and the
+# perturbation's, if there is one.
+fn _falak_cowell_rate(out: *FalakVec3, state: *FalakStateVector, mu: f64, time: f64, cb: *fn, ctx): i64 {
+    var x: f64 = state.position.x;
+    var y: f64 = state.position.y;
+    var z: f64 = state.position.z;
+    var r2: f64 = x * x + y * y + z * z;
+    var r3: f64 = r2 * f64_sqrt(r2);
+    var pull: f64 = 0.0;
+    if (r3 > 0.000000000000000000000000000001) { pull = mu / r3; }
+    _falak_vec3_set(out, -pull * x, -pull * y, -pull * z);
+    if (cb == 0) { return 0; }
+    var call: FalakPerturbCall;
+    _falak_perturb(&call, state, time, cb, ctx);
+    out.x = out.x + call.acceleration.x;
+    out.y = out.y + call.acceleration.y;
+    out.z = out.z + call.acceleration.z;
+    return 0;
+}
+
+# Takes the state one Runge–Kutta step of `dt` on from the time `t`. The sums start from −0.0, which leaves the first
+# rate as it is.
+fn _falak_cowell_step(state: *FalakStateVector, mu: f64, t: f64, dt: f64, cb: *fn, ctx): i64 {
+    var start: FalakStateVector;
+    var sum: FalakStateVector;
+    var rate: FalakVec3;
+    memcpy(&start, state, sizeof(FalakStateVector));
+    _falak_state_fill(&sum, -0.0);                      # lit: the zero that changes nothing
+    var half: f64 = 0.5 * dt;
+    _falak_cowell_rate(&rate, state, mu, t, cb, ctx);
+    _falak_stage(state, &start, &sum, &rate, 1.0, half);
+    _falak_cowell_rate(&rate, state, mu, t + half, cb, ctx);
+    _falak_stage(state, &start, &sum, &rate, 2.0, half);
+    _falak_cowell_rate(&rate, state, mu, t + half, cb, ctx);
+    _falak_stage(state, &start, &sum, &rate, 2.0, dt);
+    _falak_cowell_rate(&rate, state, mu, t + dt, cb, ctx);
+    _falak_stage(state, &start, &sum, &rate, 1.0, dt);
+    return _falak_step_end(state, &start, &sum, dt / 6.0);
+}
+
+# Makes `out` the state after `total_time`, integrated with fixed Runge–Kutta steps of `dt`, the last one shortened to
+# end there. `cb` gives the perturbation, called as `cb(ctx, call)` four times a step (FalakPerturbCall), or is 0 for
+# none. Returns FALAK_ERR_NONE; FALAK_ERR_NON_FINITE for an input that is a NaN or an infinity;
+# FALAK_ERR_INVALID_PARAMETER for a μ or a `dt` that is not positive, or more than 2⁵³ steps; or FALAK_ERR_MATH when the
+# state stops being finite, as it does when a perturbation is a NaN.
+fn falak_propagate_cowell(out: *FalakStateVector, state: *FalakStateVector, mu: f64, total_time: f64, dt: f64, cb: *fn,
+  ctx, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_DEBUG, "falak::propagate::cowell");
+    defer { sakshi_span_exit_at(SK_DEBUG); }
+    #endif
+    var context = "propagate::cowell";
+    var code = _falak_check_mu(mu, context, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    code = falak_require_finite_vec3(_falak_position(state), "propagate::cowell: state.position", err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    code = falak_require_finite_vec3(_falak_velocity(state), "propagate::cowell: state.velocity", err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var planned, n, h = _falak_plan_steps(total_time, dt, context, err);
+    if (planned != FALAK_ERR_NONE) { return planned; }
+    var now: FalakStateVector;
+    memcpy(&now, state, sizeof(FalakStateVector));
+    var k = 0;
+    while (k < n) {
+        var t0, t1 = _falak_step_bounds(k, n, h, total_time);
+        _falak_cowell_step(&now, mu, t0, t1 - t0, cb, ctx);
+        k = k + 1;
+    }
+    return _falak_finite_state(out, &now, context, err);
+}
+
+# falak_propagate_cowell with the central body alone. falak_propagate_kepler_to_state does that without the
+# integration's error.
+fn falak_propagate_two_body(out: *FalakStateVector, state: *FalakStateVector, mu: f64, total_time: f64, dt: f64,
+  err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_DEBUG, "falak::propagate::two_body");
+    defer { sakshi_span_exit_at(SK_DEBUG); }
+    #endif
+    return falak_propagate_cowell(out, state, mu, total_time, dt, 0, 0, err);
+}
+
+# ── Encke's method ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Makes `out` the second derivative of the deviation δ from the reference orbit at ρ, in Battin's form:
+#
+#     a − (μ/ρ³)(δ + f(q)·r), r = ρ + δ, q = δ·(δ − 2r)/r², f(q) = (1 + q)^(3/2) − 1
+#
+# with f(q) worked out without its subtraction, so that a small deviation keeps its digits. `a` is the perturbation's
+# acceleration at r. (Past 15 times ρ, δ leaves f(q) fewer digits than its own; a run is then off by far more through
+# the size of its steps.)
+fn _falak_encke_rate(out: *FalakVec3, reference: *FalakStateVector, deviation: *FalakStateVector, mu: f64, time: f64,
+  cb: *fn, ctx): i64 {
+    var now: FalakStateVector;
+    _falak_state_add(&now, reference, deviation);
+    var r: *FalakVec3 = _falak_position(&now);
+    var rho: *FalakVec3 = _falak_position(reference);
+    var d: *FalakVec3 = _falak_position(deviation);
+    var back: FalakVec3;
+    _falak_vec3_set(&back, d.x - 2.0 * r.x, d.y - 2.0 * r.y, d.z - 2.0 * r.z);
+    var q: f64 = _falak_dot(d, &back) / _falak_dot(r, r);
+    var cubed: f64 = _falak_powi(f64_sqrt(1.0 + q), 3);
+    var f: f64 = q * (3.0 + 3.0 * q + q * q) / (1.0 + cubed);
+    var rho2: f64 = _falak_dot(rho, rho);
+    var pull: f64 = mu / (rho2 * f64_sqrt(rho2));
+    var call: FalakPerturbCall;
+    _falak_perturb(&call, &now, time, cb, ctx);
+    out.x = call.acceleration.x - pull * (d.x + f * r.x);
+    out.y = call.acceleration.y - pull * (d.y + f * r.y);
+    out.z = call.acceleration.z - pull * (d.z + f * r.z);
+    return 0;
+}
+
+# Takes the deviation one Runge–Kutta step on, from t0 by way of `mid` to t1, at which times the reference orbit is at
+# the three states given.
+fn _falak_encke_step(deviation: *FalakStateVector, at_start: *FalakStateVector, at_mid: *FalakStateVector,
+  at_end: *FalakStateVector, t0: f64, mid: f64, t1: f64, mu: f64, cb: *fn, ctx): i64 {
+    var start: FalakStateVector;
+    var sum: FalakStateVector;
+    var rate: FalakVec3;
+    memcpy(&start, deviation, sizeof(FalakStateVector));
+    _falak_state_fill(&sum, -0.0);                      # lit: the zero that changes nothing
+    var step: f64 = t1 - t0;
+    var half: f64 = 0.5 * step;
+    _falak_encke_rate(&rate, at_start, deviation, mu, t0, cb, ctx);
+    _falak_stage(deviation, &start, &sum, &rate, 1.0, half);
+    _falak_encke_rate(&rate, at_mid, deviation, mu, mid, cb, ctx);
+    _falak_stage(deviation, &start, &sum, &rate, 2.0, half);
+    _falak_encke_rate(&rate, at_mid, deviation, mu, mid, cb, ctx);
+    _falak_stage(deviation, &start, &sum, &rate, 2.0, step);
+    _falak_encke_rate(&rate, at_end, deviation, mu, t1, cb, ctx);
+    _falak_stage(deviation, &start, &sum, &rate, 1.0, step);
+    return _falak_step_end(deviation, &start, &sum, step / 6.0);
+}
+
+# The ellipse through a state at a time: what Encke's method goes on from once it has renewed its reference. It is made
+# from the state itself and not from elements, so it is exact there, and as good for a circle or an orbit over the
+# equator.
+struct FalakKeplerArc {
+    start: FalakStateVector;
+    epoch: f64;
+    # The distance at the start, the semi-major axis a, √(μa) and the mean motion.
+    r0: f64;
+    a: f64;
+    root: f64;
+    n: f64;
+    # The eccentricity, e cos E₀, e sin E₀, and the eccentric and the mean anomaly at the start.
+    e: f64;
+    ecos: f64;
+    esin: f64;
+    ecc0: f64;
+    m0: f64;
+}
+
+# Makes `arc` the one through `state` at `epoch`. FALAK_ERR_MATH, naming `context`, when that is no ellipse: when the
+# body escapes, or moves on a line through the centre, whose e of 1 can round to less.
+fn _falak_kepler_arc_new(arc: *FalakKeplerArc, state: *FalakStateVector, epoch: f64, mu: f64, context: cstring,
+  err: *FalakError): i64 {
+    var p: *FalakVec3 = _falak_position(state);
+    var v: *FalakVec3 = _falak_velocity(state);
+    var r0: f64 = f64_sqrt(_falak_dot(p, p));
+    var v2: f64 = _falak_dot(v, v);
+    var alpha: f64 = 2.0 / r0 - v2 / mu;                # 1/a, from the energy
+    var a: f64 = 1.0 / alpha;
+    var root: f64 = f64_sqrt(mu * a);
+    var ecos: f64 = 1.0 - r0 * alpha;
+    var esin: f64 = _falak_dot(p, v) / root;
+    var e: f64 = _falak_hypot(ecos, esin);
+    var h: FalakVec3;
+    _falak_vec3_set(&h, p.y * v.z - p.z * v.y, p.z * v.x - p.x * v.z, p.x * v.y - p.y * v.x);
+    var on_a_line = f64_sqrt(_falak_dot(&h, &h)) <= 0.00000000000001 * r0 * f64_sqrt(v2);
+    var ellipse = alpha > 0.0 && _falak_is_finite(a) == 1 && _falak_is_finite(root) == 1 && e < 1.0;
+    if (ellipse == 0 || on_a_line == 1) {
+        var open = "{s}: the re-osculated two-body orbit is not elliptical (1/a = {} 1/m, e = {}); "
+            + "Encke's method needs an elliptic reference, use cowell instead";
+        return _falak_fail4(err, FALAK_ERR_MATH, open, context, alpha, e, 0);
+    }
+    memcpy(arc, state, sizeof(FalakStateVector));
+    arc.epoch = epoch;
+    arc.r0 = r0;
+    arc.a = a;
+    arc.root = root;
+    arc.n = root / (a * a);
+    arc.e = e;
+    arc.ecos = ecos;
+    arc.esin = esin;
+    arc.ecc0 = _falak_atan2(esin, ecos);
+    arc.m0 = falak_eccentric_to_mean_anomaly(arc.ecc0, e);
+    return FALAK_ERR_NONE;
+}
+
+# Makes `out` the arc's state at the time `t`, by the functions f and g of the change ΔE of the eccentric anomaly.
+fn _falak_kepler_arc_at(out: *FalakStateVector, arc: *FalakKeplerArc, t: f64, err: *FalakError): i64 {
+    var dm: f64 = arc.n * (t - arc.epoch);
+    var ecc_anom: f64 = 0.0;
+    var code = _falak_kepler_signed(&ecc_anom, arc.m0 + dm, arc.e, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    # That ΔE is good to the last digit of E, which a short step does not forgive. One step of Newton's method on
+    # Kepler's equation for the change, (r₀/a)ΔE + e cos E₀(ΔE − sin ΔE) + e sin E₀(1 − cos ΔE) = ΔM, makes it good to
+    # its own.
+    var change: f64 = _falak_wrap_pi(ecc_anom - arc.ecc0);
+    var near: f64 = arc.r0 / arc.a;
+    var sh: f64 = _falak_sin(0.5 * change);
+    var off: f64 = near * change + arc.ecos * _falak_x_minus_sin(change) + arc.esin * (2.0 * sh * sh) - dm;
+    off = off - _FALAK_TAU * f64_floor(off / _FALAK_TAU + 0.5);              # lit: the nearest whole turn
+    var slope: f64 = near + arc.ecos * (2.0 * sh * sh) + arc.esin * _falak_sin(change);
+    change = change - off / slope;
+    var s: f64 = _falak_sin(change);
+    sh = _falak_sin(0.5 * change);
+    var versine: f64 = 2.0 * sh * sh;
+    var r: f64 = arc.r0 + arc.a * (arc.ecos * versine + arc.esin * s);
+    var f: f64 = 1.0 - arc.a / arc.r0 * versine;
+    var g: f64 = (near * s + arc.esin * versine) / arc.n;
+    var f_dot: f64 = -arc.root * s / (r * arc.r0);
+    var g_dot: f64 = 1.0 - arc.a / r * versine;
+    var p: *FalakVec3 = _falak_position(arc);
+    var v: *FalakVec3 = _falak_velocity(arc);
+    out.position.x = f * p.x + g * v.x;
+    out.position.y = f * p.y + g * v.y;
+    out.position.z = f * p.z + g * v.z;
+    out.velocity.x = f_dot * p.x + g_dot * v.x;
+    out.velocity.y = f_dot * p.y + g_dot * v.y;
+    out.velocity.z = f_dot * p.z + g_dot * v.z;
+    return FALAK_ERR_NONE;
+}
+
+# Makes `out` the reference's state at the time `t`: on the elements' own orbit until it has been renewed, and then on
+# the arc.
+fn _falak_encke_reference(out: *FalakStateVector, elements: *FalakOrbitalElements, arc: *FalakKeplerArc, renewed,
+  mu: f64, t: f64, err: *FalakError): i64 {
+    if (renewed == 0) { return falak_propagate_kepler_to_state(out, elements, mu, t, err); }
+    return _falak_kepler_arc_at(out, arc, t, err);
+}
+
+# Both forms of Encke's method. With `renew` the reference is renewed where the deviation is over `max_deviation` of its
+# distance, and the word at `renewals` counts that; without it neither is looked at.
+fn _falak_encke(out: *FalakStateVector, elements: *FalakOrbitalElements, mu: f64, total_time: f64, dt: f64, cb: *fn,
+  ctx, renew, max_deviation: f64, renewals, err: *FalakError): i64 {
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var context = "propagate::encke";
+    var what = "propagate::encke: elements";
+    if (renew == 1) {
+        context = "propagate::encke_rectified";
+        what = "propagate::encke_rectified: elements";
+    }
+    var code = _falak_check_mu(mu, context, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var planned, n, h = _falak_plan_steps(total_time, dt, context, err);
+    if (planned != FALAK_ERR_NONE) { return planned; }
+    code = falak_require_all_finite(elements, 6, what, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (renew == 1) {
+        code = falak_require_finite(max_deviation, "propagate::encke_rectified: max_deviation", err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        if (max_deviation <= 0.0) {
+            return _falak_fail(err, bad, "{s}: max_deviation must be positive, got {}", context, max_deviation);
+        }
+    }
+    if (!(elements.eccentricity >= 0.0 && elements.eccentricity < 1.0)) {
+        return _falak_fail(err, bad, "Encke's method requires elliptical reference orbit", 0, 0);
+    }
+    var arc: FalakKeplerArc;
+    var at_start: FalakStateVector;
+    var at_mid: FalakStateVector;
+    var at_end: FalakStateVector;
+    var deviation: FalakStateVector;
+    var now: FalakStateVector;
+    var renewed = 0;
+    _falak_state_fill(&deviation, 0.0);
+    code = falak_propagate_kepler_to_state(&at_start, elements, mu, 0.0, err);
+    var k = 0;
+    while (k < n && code == FALAK_ERR_NONE) {
+        var t0, t1 = _falak_step_bounds(k, n, h, total_time);
+        var mid: f64 = t0 + 0.5 * (t1 - t0);
+        code = _falak_encke_reference(&at_mid, elements, &arc, renewed, mu, mid, err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        code = _falak_encke_reference(&at_end, elements, &arc, renewed, mu, t1, err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        _falak_encke_step(&deviation, &at_start, &at_mid, &at_end, t0, mid, t1, mu, cb, ctx);
+        memcpy(&at_start, &at_end, sizeof(FalakStateVector));
+        k = k + 1;
+        if (renew == 1 && k < n) {                      # at the very end it would change nothing
+            var d: *FalakVec3 = _falak_position(&deviation);
+            var rho: *FalakVec3 = _falak_position(&at_start);
+            if (f64_sqrt(_falak_dot(d, d)) > max_deviation * f64_sqrt(_falak_dot(rho, rho))) {
+                _falak_state_add(&now, &at_start, &deviation);
+                code = _falak_finite_state(&at_start, &now, context, err);
+                if (code == FALAK_ERR_NONE) { code = _falak_kepler_arc_new(&arc, &now, t1, mu, context, err); }
+                _falak_state_fill(&deviation, 0.0);
+                renewed = renewed + 1;
+            }
+        }
+    }
+    if (code != FALAK_ERR_NONE) { return code; }
+    _falak_state_add(&now, &at_start, &deviation);
+    store64(renewals, renewed);
+    return _falak_finite_state(out, &now, context, err);
+}
+
+# Makes `out` the state after `total_time`, by integrating how far the body strays from its unperturbed orbit, an
+# ellipse: more accurate than Cowell's method at the same step while that is little. Over a long time it is not, and
+# falak_propagate_encke_rectified is the better one. `cb` and `ctx` are as for falak_propagate_cowell. It fails as that
+# does, and for an orbit that is no ellipse.
+fn falak_propagate_encke(out: *FalakStateVector, elements: *FalakOrbitalElements, mu: f64, total_time: f64, dt: f64,
+  cb: *fn, ctx, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_DEBUG, "falak::propagate::encke");
+    defer { sakshi_span_exit_at(SK_DEBUG); }
+    #endif
+    var renewals = 0;
+    return _falak_encke(out, elements, mu, total_time, dt, cb, ctx, 0, 0.0, &renewals, err);
+}
+
+# falak_propagate_encke with its reference renewed after each step that ends with the deviation over `max_deviation` of
+# the reference's distance: the new one is the unperturbed orbit from the state that the body has then. With a
+# `max_deviation` that is never reached the result is falak_propagate_encke's, to the bit. Renewing costs little, and
+# the error falls with it: 10⁻⁴ to 10⁻³ is a good one. FALAK_ERR_MATH, besides, when the body is escaping at such a
+# time: Encke's method needs an ellipse, and falak_propagate_cowell does not.
+fn falak_propagate_encke_rectified(out: *FalakStateVector, elements: *FalakOrbitalElements, mu: f64, total_time: f64,
+  dt: f64, cb: *fn, ctx, max_deviation: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_DEBUG, "falak::propagate::encke_rectified");
+    defer { sakshi_span_exit_at(SK_DEBUG); }
+    #endif
+    var renewals = 0;
+    var code = _falak_encke(out, elements, mu, total_time, dt, cb, ctx, 1, max_deviation, &renewals, err);
+    #ifdef FALAK_LOGGING
+    if (code == FALAK_ERR_NONE) {
+        _falak_event(SK_DEBUG, "falak::propagate", "encke_rectified finished", "rectifications", renewals);
+    }
+    #endif
+    return code;
+}
+
 # --- bridge.cyr ---
 
 # bridge.cyr — 1.1.0's conversions between falak's quantities and those of the other AGNOS science libraries. They take

@@ -95,6 +95,7 @@ def kepler_to_state(elements, mu, dt):
     validate_kepler(elements, mu, dt)
     a, e, i, raan, argp, _ = elements
     ecc_anom = kep.kepler_signed(kep.true_to_mean_anomaly(elements.true_anomaly, e) + kep.mean_motion(a, mu) * dt, e)
+    orbit.new(a, e, i, raan, argp, 0.0)                          # 1.1.0 makes the new elements, which refuses an inclination past π
     s = sin(0.5 * ecc_anom)
     half_r = e * s * s                                           # r = a(1 − e cos E) = a((1 − e) + 2e sin²(E/2))
     r = a * ((1.0 - e) + 2.0 * half_r)

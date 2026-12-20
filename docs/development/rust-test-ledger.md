@@ -5,7 +5,7 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**317 of 403 tests, 35 of 42 benches, 0 of 5 examples accounted for**.
+**353 of 403 tests, 39 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
@@ -15,7 +15,7 @@
 | M4 | 73 of 73 | 5 of 5 |  |
 | M5 | 52 of 52 | 7 of 7 |  |
 | M6 | 48 of 48 | 5 of 5 |  |
-| M7 | 0 of 59 | 0 of 7 |  |
+| M7 | 36 of 59 | 4 of 7 |  |
 | M8 | 0 of 13 |  |  |
 | M9 | 0 of 14 |  | 0 of 5 |
 
@@ -300,33 +300,33 @@
 | `src/perturbation.rs` | `third_body_zero` | M4 | `tests/perturbation.tcyr:151` |
 | `src/perturbation.rs` | `j2_secular_rates_validate_eccentricity` | M4 | `tests/perturbation.tcyr:85` |
 | `src/perturbation.rs` | `atmosphere_relative_velocity_equatorial_leo` | M4 | `tests/perturbation.tcyr:109` |
-| `src/propagate.rs` | `kepler_full_period` | M7 | — |
-| `src/propagate.rs` | `kepler_half_period` | M7 | — |
-| `src/propagate.rs` | `kepler_backward` | M7 | — |
-| `src/propagate.rs` | `kepler_to_state_roundtrip` | M7 | — |
-| `src/propagate.rs` | `kepler_hyperbolic_rejected` | M7 | — |
-| `src/propagate.rs` | `cowell_two_body_orbit` | M7 | — |
-| `src/propagate.rs` | `cowell_with_j2` | M7 | — |
-| `src/propagate.rs` | `cowell_matches_kepler_unperturbed` | M7 | — |
-| `src/propagate.rs` | `two_body_convenience` | M7 | — |
-| `src/propagate.rs` | `cowell_invalid` | M7 | — |
-| `src/propagate.rs` | `encke_matches_cowell_j2` | M7 | — |
-| `src/propagate.rs` | `encke_high_eccentricity` | M7 | — |
-| `src/propagate.rs` | `encke_very_high_eccentricity` | M7 | — |
-| `src/propagate.rs` | `encke_invalid` | M7 | — |
+| `src/propagate.rs` | `kepler_full_period` | M7 | `tests/propagate.tcyr:157` |
+| `src/propagate.rs` | `kepler_half_period` | M7 | `tests/propagate.tcyr:157` |
+| `src/propagate.rs` | `kepler_backward` | M7 | `tests/propagate.tcyr:157` |
+| `src/propagate.rs` | `kepler_to_state_roundtrip` | M7 | `tests/propagate.tcyr:157` |
+| `src/propagate.rs` | `kepler_hyperbolic_rejected` | M7 | `tests/propagate.tcyr:158` |
+| `src/propagate.rs` | `cowell_two_body_orbit` | M7 | `tests/propagate.tcyr:241` |
+| `src/propagate.rs` | `cowell_with_j2` | M7 | `tests/propagate.tcyr:241` |
+| `src/propagate.rs` | `cowell_matches_kepler_unperturbed` | M7 | `tests/propagate.tcyr:241` |
+| `src/propagate.rs` | `two_body_convenience` | M7 | `tests/propagate.tcyr:242` |
+| `src/propagate.rs` | `cowell_invalid` | M7 | `tests/propagate.tcyr:242` |
+| `src/propagate.rs` | `encke_matches_cowell_j2` | M7 | `tests/propagate.tcyr:375` |
+| `src/propagate.rs` | `encke_high_eccentricity` | M7 | `tests/propagate.tcyr:375` |
+| `src/propagate.rs` | `encke_very_high_eccentricity` | M7 | `tests/propagate.tcyr:375` |
+| `src/propagate.rs` | `encke_invalid` | M7 | `tests/propagate.tcyr:375` |
 | `src/propagate.rs` | `osculating_to_mean_preserves_scale` | M7 | — |
 | `src/propagate.rs` | `mean_elements_secular_raan_drift` | M7 | — |
 | `src/propagate.rs` | `mean_elements_invalid` | M7 | — |
-| `src/propagate.rs` | `encke_deviation_accel_matches_exact_difference` | M7 | — |
-| `src/propagate.rs` | `encke_matches_cowell_j2_six_hours` | M7 | — |
-| `src/propagate.rs` | `encke_backward_matches_cowell` | M7 | — |
-| `src/propagate.rs` | `encke_rejects_non_finite_inputs` | M7 | — |
-| `src/propagate.rs` | `cowell_step_count_exact` | M7 | — |
-| `src/propagate.rs` | `cowell_short_final_step_matches_kepler` | M7 | — |
-| `src/propagate.rs` | `cowell_backward_matches_kepler` | M7 | — |
-| `src/propagate.rs` | `cowell_rejects_non_finite_and_unbounded_time` | M7 | — |
-| `src/propagate.rs` | `kepler_true_anomaly_in_zero_two_pi` | M7 | — |
-| `src/propagate.rs` | `kepler_rejects_non_finite` | M7 | — |
+| `src/propagate.rs` | `encke_deviation_accel_matches_exact_difference` | M7 | `tests/propagate.tcyr:433` |
+| `src/propagate.rs` | `encke_matches_cowell_j2_six_hours` | M7 | `tests/propagate.tcyr:376` |
+| `src/propagate.rs` | `encke_backward_matches_cowell` | M7 | `tests/propagate.tcyr:376` |
+| `src/propagate.rs` | `encke_rejects_non_finite_inputs` | M7 | `tests/propagate.tcyr:377` |
+| `src/propagate.rs` | `cowell_step_count_exact` | M7 | `tests/propagate.tcyr:242` |
+| `src/propagate.rs` | `cowell_short_final_step_matches_kepler` | M7 | `tests/propagate.tcyr:243` |
+| `src/propagate.rs` | `cowell_backward_matches_kepler` | M7 | `tests/propagate.tcyr:243` |
+| `src/propagate.rs` | `cowell_rejects_non_finite_and_unbounded_time` | M7 | `tests/propagate.tcyr:244` |
+| `src/propagate.rs` | `kepler_true_anomaly_in_zero_two_pi` | M7 | `tests/propagate.tcyr:158` |
+| `src/propagate.rs` | `kepler_rejects_non_finite` | M7 | `tests/propagate.tcyr:158` |
 | `src/propagate.rs` | `mean_elements_new_validates` | M7 | — |
 | `src/propagate.rs` | `osculating_to_mean_removes_j2_short_period` | M7 | — |
 | `src/propagate.rs` | `osculating_to_mean_molniya_and_retrograde` | M7 | — |
@@ -338,7 +338,7 @@
 | `src/propagate.rs` | `propagate_mean_elements_matches_integrated_j2` | M7 | — |
 | `src/propagate.rs` | `propagate_mean_elements_validates_and_normalises` | M7 | — |
 | `src/propagate.rs` | `osculating_to_mean_matches_1_0` | M7 | — |
-| `src/propagate.rs` | `encke_matches_1_0` | M7 | — |
+| `src/propagate.rs` | `encke_matches_1_0` | M7 | `tests/propagate.tcyr:376` |
 | `src/propagate.rs` | `osculating_to_mean_brouwer_removes_long_period_j2` | M7 | — |
 | `src/propagate.rs` | `osculating_to_mean_brouwer_retrograde_long_period` | M7 | — |
 | `src/propagate.rs` | `brouwer_map_matches_basilisk_port` | M7 | — |
@@ -348,12 +348,12 @@
 | `src/propagate.rs` | `brouwer_conversions_near_circular_and_equatorial` | M7 | — |
 | `src/propagate.rs` | `brouwer_conversions_without_j2_are_identity` | M7 | — |
 | `src/propagate.rs` | `brouwer_conversions_reject_invalid_inputs` | M7 | — |
-| `src/propagate.rs` | `kepler_arc_matches_kepler_to_state` | M7 | — |
-| `src/propagate.rs` | `encke_rectified_without_rectification_is_bit_identical` | M7 | — |
-| `src/propagate.rs` | `encke_rectified_long_arc_beats_plain_encke` | M7 | — |
-| `src/propagate.rs` | `encke_rectified_backward_matches_cowell` | M7 | — |
-| `src/propagate.rs` | `encke_rectified_reports_escape` | M7 | — |
-| `src/propagate.rs` | `encke_rectified_rejects_invalid_inputs` | M7 | — |
+| `src/propagate.rs` | `kepler_arc_matches_kepler_to_state` | M7 | `tests/propagate.tcyr:483` |
+| `src/propagate.rs` | `encke_rectified_without_rectification_is_bit_identical` | M7 | `tests/propagate.tcyr:537` |
+| `src/propagate.rs` | `encke_rectified_long_arc_beats_plain_encke` | M7 | `tests/propagate.tcyr:538` |
+| `src/propagate.rs` | `encke_rectified_backward_matches_cowell` | M7 | `tests/propagate.tcyr:538` |
+| `src/propagate.rs` | `encke_rectified_reports_escape` | M7 | `tests/propagate.tcyr:539` |
+| `src/propagate.rs` | `encke_rectified_rejects_invalid_inputs` | M7 | `tests/propagate.tcyr:539` |
 | `src/transfer.rs` | `hohmann_leo_to_geo` | M5 | `tests/transfer.tcyr:41` |
 | `src/transfer.rs` | `hohmann_symmetric` | M5 | `tests/transfer.tcyr:41` |
 | `src/transfer.rs` | `hohmann_same_orbit` | M5 | `tests/transfer.tcyr:41` |
@@ -370,7 +370,7 @@
 | `src/transfer.rs` | `phasing_basic` | M5 | `tests/transfer.tcyr:148` |
 | `src/transfer.rs` | `phasing_invalid` | M5 | `tests/transfer.tcyr:148` |
 | `src/transfer.rs` | `phasing_rejects_unphysical_orbit` | M5 | `tests/transfer.tcyr:148` |
-| `src/transfer.rs` | `lambert_recovers_known_orbit` | M7 | — |
+| `src/transfer.rs` | `lambert_recovers_known_orbit` | M7 | `tests/propagate.tcyr:737` |
 | `src/transfer.rs` | `lambert_circular_orbit` | M5 | `tests/lambert.tcyr:136` |
 | `src/transfer.rs` | `lambert_textbook_examples` | M5 | `tests/lambert.tcyr:136` |
 | `src/transfer.rs` | `lambert_near_hohmann` | M5 | `tests/lambert.tcyr:136` |
@@ -394,12 +394,12 @@
 | `src/transfer.rs` | `lambert_long_way_stays_zero_revolution` | M5 | `tests/lambert.tcyr:301` |
 | `src/transfer.rs` | `lambert_near_parabolic` | M5 | `tests/lambert.tcyr:252` |
 | `src/transfer.rs` | `lambert_small_transfer_angles` | M5 | `tests/lambert.tcyr:302` |
-| `src/transfer.rs` | `lambert_multi_rev_der_example` | M7 | — |
-| `src/transfer.rs` | `lambert_multi_rev_reaches_target` | M7 | — |
+| `src/transfer.rs` | `lambert_multi_rev_der_example` | M7 | `tests/propagate.tcyr:737` |
+| `src/transfer.rs` | `lambert_multi_rev_reaches_target` | M7 | `tests/propagate.tcyr:794` |
 | `src/transfer.rs` | `lambert_min_tof_matches_brute_force_scan` | M5 | `tests/lambert.tcyr:429` |
 | `src/transfer.rs` | `lambert_multi_rev_circular_orbit` | M5 | `tests/lambert.tcyr:456` |
-| `src/transfer.rs` | `lambert_multi_rev_at_and_below_min_tof` | M7 | — |
-| `src/transfer.rs` | `lambert_multi_rev_many_revolutions` | M7 | — |
+| `src/transfer.rs` | `lambert_multi_rev_at_and_below_min_tof` | M7 | `tests/propagate.tcyr:794` |
+| `src/transfer.rs` | `lambert_multi_rev_many_revolutions` | M7 | `tests/propagate.tcyr:795` |
 | `src/transfer.rs` | `lambert_multi_rev_tof_curve_is_unimodal` | M5 | `tests/lambert.tcyr:598` |
 | `src/transfer.rs` | `lambert_multi_rev_invalid_inputs` | M5 | `tests/lambert.tcyr:456` |
 | `src/transfer.rs` | `lambert_multi_rev_serde_roundtrip` | M5 | `tests/lambert.tcyr:457` |
@@ -439,8 +439,8 @@
 | `benches/benchmarks.rs` | `ecef_to_geodetic` | M3 | `tests/frame.bcyr:56` |
 | `benches/benchmarks.rs` | `calendar_to_jd` | M3 | `tests/ephemeris.bcyr:57` |
 | `benches/benchmarks.rs` | `gmst` | M3 | `tests/ephemeris.bcyr:57` |
-| `benches/benchmarks.rs` | `propagate::kepler(1_period)` | M7 | — |
-| `benches/benchmarks.rs` | `propagate::cowell(100s;dt=10)` | M7 | — |
+| `benches/benchmarks.rs` | `propagate::kepler(1_period)` | M7 | `tests/propagate.bcyr:72` |
+| `benches/benchmarks.rs` | `propagate::cowell(100s;dt=10)` | M7 | `tests/propagate.bcyr:72` |
 | `benches/benchmarks.rs` | `j2_acceleration` | M4 | `tests/forces.bcyr:61` |
 | `benches/benchmarks.rs` | `propellant_mass_fraction` | M4 | `tests/forces.bcyr:62` |
 | `benches/benchmarks.rs` | `escape_delta_v` | M4 | `tests/forces.bcyr:62` |
@@ -455,12 +455,12 @@
 | `benches/benchmarks.rs` | `nutation` | M3 | `tests/frame.bcyr:56` |
 | `benches/benchmarks.rs` | `rise_transit_set` | M3 | `tests/ephemeris.bcyr:57` |
 | `benches/benchmarks.rs` | `osculating_to_mean` | M7 | — |
-| `benches/benchmarks.rs` | `propagate::encke(600s;dt=10;J2)` | M7 | — |
+| `benches/benchmarks.rs` | `propagate::encke(600s;dt=10;J2)` | M7 | `tests/propagate.bcyr:73` |
 | `benches/benchmarks.rs` | `barnes_hut(200;theta=0.5)` | M6 | `tests/barnes_hut.bcyr:81` |
 | `benches/benchmarks.rs` | `nutation_iau1980(106_terms)` | M3 | `tests/frame.bcyr:57` |
 | `benches/benchmarks.rs` | `osculating_to_mean_brouwer` | M7 | — |
 | `benches/benchmarks.rs` | `mean_to_osculating` | M7 | — |
-| `benches/benchmarks.rs` | `propagate::encke_rectified(1d;dt=60;J2;1e-3)` | M7 | — |
+| `benches/benchmarks.rs` | `propagate::encke_rectified(1d;dt=60;J2;1e-3)` | M7 | `tests/propagate.bcyr:73` |
 | `benches/benchmarks.rs` | `lambert_multi_rev(N=1;100deg)` | M5 | `tests/lambert.bcyr:61` |
 | `benches/benchmarks.rs` | `combined_maneuver_optimal(LEO->GEO;28.5deg)` | M5 | `tests/transfer.bcyr:54` |
 | `benches/benchmarks.rs` | `planetary_position(Mars)` | M3 | `tests/ephemeris.bcyr:57` |

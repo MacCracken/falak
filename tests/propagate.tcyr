@@ -1,0 +1,918 @@
+# propagate.tcyr — 1.1.0's tests of Kepler's, Cowell's and Encke's methods, those of Lambert's problem that fly its
+# solutions by them, and the rules of a perturbation's callback. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+include "src/nutation_data.cyr"
+include "src/frame.cyr"
+include "src/ephemeris_data.cyr"
+include "src/ephemeris.cyr"
+include "src/perturbation.cyr"
+include "src/cr3bp.cyr"
+include "src/maneuver.cyr"
+include "src/transfer.cyr"
+include "src/lambert_data.cyr"
+include "src/lambert.cyr"
+include "src/propagate.cyr"
+
+const MU_EARTH = 398600441800000.0;
+const DAY = 86400.0;
+
+# Asserts that `got` is within `tol` of `want`.
+fn near(got: f64, want: f64, tol: f64, what: cstring): i64 {
+    return assert(f64_abs(got - want) < tol, what);
+}
+
+# Asserts that `err` holds `want`, and empties it.
+fn says(err: *FalakError, want: cstring, what: cstring): i64 {
+    var text: FalakBuf;
+    falak_buf_init(&text, 0);
+    var e = falak_error_display(err, &text);
+    assert(e == FALAK_ERR_NONE && text.len == strlen(want) && memeq(text.ptr, want, text.len) == 1, what);
+    falak_buf_drop(&text);
+    return falak_error_drop(err);
+}
+
+# How far two places, or two velocities, are apart.
+fn apart(a: *FalakVec3, b: *FalakVec3): f64 {
+    var d: FalakVec3;
+    _falak_vec3_set(&d, a.x - b.x, a.y - b.y, a.z - b.z);
+    return f64_sqrt(_falak_dot(&d, &d));
+}
+
+# How far the places of two states are apart.
+fn off(a: *FalakStateVector, b: *FalakStateVector): f64 {
+    return apart(_falak_position(a), _falak_position(b));
+}
+
+# ... and their velocities.
+fn off_v(a: *FalakStateVector, b: *FalakStateVector): f64 {
+    return apart(_falak_velocity(a), _falak_velocity(b));
+}
+
+# A state's distance from the centre.
+fn radius(s: *FalakStateVector): f64 {
+    return f64_sqrt(_falak_dot(_falak_position(s), _falak_position(s)));
+}
+
+# ... and its speed.
+fn speed(s: *FalakStateVector): f64 {
+    return f64_sqrt(_falak_dot(_falak_velocity(s), _falak_velocity(s)));
+}
+
+# Makes `out` these elements, which are valid.
+fn orbit(out: *FalakOrbitalElements, a: f64, e: f64, i: f64, raan: f64, argp: f64, nu: f64): i64 {
+    return assert_eq(falak_orbital_elements_new(out, a, e, i, raan, argp, nu, 0), FALAK_ERR_NONE, "an orbit");
+}
+
+# The low orbit of 1.1.0's tests.
+fn leo(out: *FalakOrbitalElements): i64 {
+    return orbit(out, 7000000.0, 0.01, 0.5, 1.0, 0.5, 0.0);
+}
+
+# ... and its state.
+fn leo_state(out: *FalakStateVector): i64 {
+    var el: FalakOrbitalElements;
+    leo(&el);
+    return falak_elements_to_state(out, &el, MU_EARTH, 0);
+}
+
+# The state after a time on the unperturbed orbit.
+fn coast(out: *FalakStateVector, el: *FalakOrbitalElements, t: f64): i64 {
+    return assert_eq(falak_propagate_kepler_to_state(out, el, MU_EARTH, t, 0), FALAK_ERR_NONE, "Kepler's motion");
+}
+
+# The period of these elements about the Earth.
+fn period_of(a: f64): f64 {
+    var t: f64 = 0.0;
+    falak_orbital_period(&t, a, MU_EARTH, 0);
+    return t;
+}
+
+# ── perturbations ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+# J2 alone.
+fn j2_only(ctx, call): i64 {
+    return falak_j2_acceleration(call + offsetof(FalakPerturbCall, acceleration),
+      call + offsetof(FalakPerturbCall, position), MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH);
+}
+
+# The same with 1.1.0's J2, 1.08263e-3, which ADR 007 row A4 corrects: what its recorded runs rest on.
+fn j2_of_1_1(ctx, call): i64 {
+    return falak_j2_acceleration(call + offsetof(FalakPerturbCall, acceleration),
+      call + offsetof(FalakPerturbCall, position), MU_EARTH, 0.00108263, FALAK_R_EARTH);
+}
+
+# J2 and the drag of an exponential atmosphere, 3e-12 kg/m³ at 400 km, for a body of 0.02 m²/kg and a Cd of 2.2.
+fn j2_and_drag(ctx, call): i64 {
+    var a: *FalakVec3 = _falak_vec3_at(call + offsetof(FalakPerturbCall, acceleration));
+    var p: *FalakVec3 = _falak_vec3_at(call);
+    var v: *FalakVec3 = _falak_vec3_at(call + offsetof(FalakPerturbCall, velocity));
+    var r: f64 = f64_sqrt(_falak_dot(p, p));
+    var rho: f64 = 0.000000000003 * _falak_exp(-(r - FALAK_R_EARTH - 400000.0) / 60000.0);
+    var k: f64 = -0.5 * rho * 2.2 * 0.02 * f64_sqrt(_falak_dot(v, v));
+    j2_only(ctx, call);
+    return _falak_vec3_set(a, a.x + k * v.x, a.y + k * v.y, a.z + k * v.z);
+}
+
+# Nothing, counted in the word at `ctx`.
+fn counted(ctx, call): i64 {
+    store64(ctx, load64(ctx) + 1);
+    return 0;
+}
+
+# A NaN.
+fn broken(ctx, call): i64 {
+    var a: *FalakVec3 = _falak_vec3_at(call + offsetof(FalakPerturbCall, acceleration));
+    return _falak_vec3_set(a, F64_NAN, F64_NAN, F64_NAN);
+}
+
+# 2 m/s² along the velocity.
+fn thrust(ctx, call): i64 {
+    var a: *FalakVec3 = _falak_vec3_at(call + offsetof(FalakPerturbCall, acceleration));
+    var v: *FalakVec3 = _falak_vec3_at(call + offsetof(FalakPerturbCall, velocity));
+    var s: f64 = 2.0 / f64_sqrt(_falak_dot(v, v));
+    return _falak_vec3_set(a, s * v.x, s * v.y, s * v.z);
+}
+
+# J2, from a callee that then writes over what it was asked.
+fn careless(ctx, call): i64 {
+    j2_only(ctx, call);
+    memset(call, 255, offsetof(FalakPerturbCall, acceleration));
+    return 7;
+}
+
+# ── Kepler's motion ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+# rust src/propagate.rs: kepler_full_period, kepler_half_period, kepler_backward, kepler_to_state_roundtrip
+# rust src/propagate.rs: kepler_hyperbolic_rejected, kepler_true_anomaly_in_zero_two_pi, kepler_rejects_non_finite
+fn kepler() {
+    test_group("Kepler's motion");
+    var el: FalakOrbitalElements;
+    var to: FalakOrbitalElements;
+    var back: FalakOrbitalElements;
+    leo(&el);
+    var period: f64 = period_of(7000000.0);
+    assert_eq(falak_propagate_kepler(&to, &el, MU_EARTH, period, 0), FALAK_ERR_NONE, "a whole turn");
+    near(_falak_wrap_pi(to.true_anomaly - el.true_anomaly), 0.0, 0.00000001, "... comes back");
+    assert(to.semi_major_axis == el.semi_major_axis && to.eccentricity == el.eccentricity, "... on the same orbit");
+    falak_propagate_kepler(&to, &el, MU_EARTH, 0.3 * period, 0);
+    falak_propagate_kepler(&back, &to, MU_EARTH, -0.3 * period, 0);
+    near(_falak_wrap_pi(back.true_anomaly - el.true_anomaly), 0.0, 0.00000001, "on and back again");
+    orbit(&el, 7000000.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    falak_propagate_kepler(&to, &el, MU_EARTH, 0.5 * period, 0);
+    near(to.true_anomaly, _FALAK_PI, 0.000001, "half a turn of a circle");
+    falak_propagate_kepler(&to, &el, MU_EARTH, 0.75 * period, 0);
+    near(to.true_anomaly, 1.5 * _FALAK_PI, 0.000000001, "three quarters of one");
+    orbit(&el, 9000000.0, 0.3, 0.4, 0.0, 0.0, 0.2);
+    var times: f64[7];
+    times[0] = -5000.0;
+    times[1] = -100.0;
+    times[2] = 0.0;
+    times[3] = 100.0;
+    times[4] = 4000.0;
+    times[5] = 6000.0;
+    times[6] = 1000000.0;
+    var wrong = 0;
+    var k = 0;
+    while (k < 7) {
+        falak_propagate_kepler(&to, &el, MU_EARTH, times[k], 0);
+        if (!(to.true_anomaly >= 0.0 && to.true_anomaly < _FALAK_TAU)) { wrong = wrong + 1; }
+        k = k + 1;
+    }
+    assert_eq(wrong, 0, "the true anomaly is in [0, 2π)");
+    var s: FalakStateVector;
+    var t: FalakStateVector;
+    leo(&el);
+    leo_state(&s);
+    coast(&t, &el, 0.0);
+    assert(off(&s, &t) < 0.0001, "no time leaves the state");
+
+    var err: FalakError;
+    falak_error_init(&err, 0);
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var none: f64 = F64_NAN;
+    assert_eq(falak_propagate_kepler(&to, &el, none, 10.0, &err), FALAK_ERR_NON_FINITE, "a μ that is a NaN");
+    says(&err, "non-finite input in propagate::kepler: mu: NaN", "... says so");
+    assert_eq(falak_propagate_kepler(&to, &el, MU_EARTH, F64_INFINITY, 0), FALAK_ERR_NON_FINITE, "a time without end");
+    el.true_anomaly = none;
+    assert_eq(falak_propagate_kepler(&to, &el, MU_EARTH, 10.0, 0), FALAK_ERR_NON_FINITE, "an anomaly that is a NaN");
+    assert_eq(falak_propagate_kepler_to_state(&s, &el, MU_EARTH, 10.0, 0), FALAK_ERR_NON_FINITE, "... for a state too");
+    leo(&el);
+    el.eccentricity = -0.1;
+    assert_eq(falak_propagate_kepler(&to, &el, MU_EARTH, 10.0, &err), bad, "an eccentricity below 0");
+    var range = "invalid parameter: two-body propagation requires elliptical orbit (0 <= e < 1), got e=-0.1";
+    says(&err, range, "... says so");
+    orbit(&el, -10000000.0, 1.5, 0.0, 0.0, 0.0, 0.5);
+    assert_eq(falak_propagate_kepler(&to, &el, MU_EARTH, 100.0, 0), bad, "a hyperbola");
+    leo(&el);
+    el.inclination = 4.0;
+    memcpy(&t, &s, sizeof(FalakStateVector));
+    assert_eq(falak_propagate_kepler_to_state(&s, &el, MU_EARTH, 10.0, &err), bad, "an inclination past π");
+    says(&err, "invalid parameter: inclination must be in [0, pi], got 4", "... says so");
+    assert_eq(falak_state_vector_eq(&s, &t), 1, "... and leaves its output");
+    leo(&el);
+    var code = falak_propagate_kepler(&el, &el, MU_EARTH, 100.0, 0);
+    return assert_eq(code, FALAK_ERR_NONE, "elements in their own place");
+}
+
+# ── Cowell's method ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Asserts that a run refuses these with `code`, and leaves its output.
+fn refused(mu: f64, total_time: f64, dt: f64, code, what: cstring): i64 {
+    var s: FalakStateVector;
+    var out: FalakStateVector;
+    leo_state(&s);
+    _falak_state_fill(&out, 7.0);
+    assert_eq(falak_propagate_cowell(&out, &s, mu, total_time, dt, 0, 0, 0), code, what);
+    return assert(out.position.x == 7.0 && out.velocity.z == 7.0, "... and leaves its output");
+}
+
+# rust src/propagate.rs: cowell_two_body_orbit, cowell_with_j2, cowell_matches_kepler_unperturbed
+# rust src/propagate.rs: two_body_convenience, cowell_invalid, cowell_step_count_exact
+# rust src/propagate.rs: cowell_short_final_step_matches_kepler, cowell_backward_matches_kepler
+# rust src/propagate.rs: cowell_rejects_non_finite_and_unbounded_time
+fn cowell() {
+    test_group("Cowell's method");
+    var el: FalakOrbitalElements;
+    var s: FalakStateVector;
+    var to: FalakStateVector;
+    var want: FalakStateVector;
+    leo(&el);
+    leo_state(&s);
+    var period: f64 = period_of(7000000.0);
+    assert_eq(falak_propagate_cowell(&to, &s, MU_EARTH, period, 10.0, 0, 0, 0), FALAK_ERR_NONE, "a whole turn");
+    assert(off(&to, &s) / 7000000.0 < 0.001, "... closes");
+    falak_propagate_cowell(&to, &s, MU_EARTH, 1000.0, 10.0, &j2_only, 0, 0);
+    near(radius(&to) / 7000000.0, 1.0, 0.01, "J2 keeps the orbit's size");
+    falak_propagate_cowell(&to, &s, MU_EARTH, 500.0, 1.0, 0, 0, 0);
+    coast(&want, &el, 500.0);
+    assert(off(&to, &want) < 100.0, "without it the body is where Kepler has it");
+    assert_eq(falak_propagate_two_body(&to, &s, MU_EARTH, 100.0, 10.0, 0), FALAK_ERR_NONE, "the central body alone");
+    near(radius(&to) / 7000000.0, 1.0, 0.02, "... keeps it too");
+    var calls = 0;
+    falak_propagate_cowell(&to, &s, MU_EARTH, 1000.0, 0.1, &counted, &calls, 0);
+    assert_eq(calls, 40000, "1000 s in steps of 0.1 are 10000, of four calls");
+    calls = 0;
+    falak_propagate_cowell(&to, &s, MU_EARTH, 105.0, 10.0, &counted, &calls, 0);
+    assert_eq(calls, 44, "105 s in steps of 10 are ten and a short one");
+    falak_propagate_cowell(&to, &s, MU_EARTH, 1234.5, 1.0, 0, 0, 0);
+    coast(&want, &el, 1234.5);
+    assert(off(&to, &want) < 0.01, "a short last step ends on time");
+    var first: FalakStateVector;
+    falak_propagate_cowell(&first, &s, MU_EARTH, 1234.0, 1.0, 0, 0, 0);
+    falak_propagate_cowell(&first, &first, MU_EARTH, 0.5, 1.0, 0, 0, 0);
+    assert_eq(falak_state_vector_eq(&first, &to), 1, "... as do two runs, the second in its own place");
+    falak_propagate_cowell(&to, &s, MU_EARTH, -1500.0, 1.0, 0, 0, 0);
+    coast(&want, &el, -1500.0);
+    assert(off(&to, &want) < 0.01 && off(&to, &s) > 1000000.0, "back in time");
+    var none: f64 = F64_NAN;
+    var inf: f64 = F64_INFINITY;
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    refused(MU_EARTH, none, 10.0, FALAK_ERR_NON_FINITE, "a time that is a NaN");
+    refused(MU_EARTH, inf, 10.0, FALAK_ERR_NON_FINITE, "a time without end");
+    refused(MU_EARTH, -inf, 10.0, FALAK_ERR_NON_FINITE, "... or beginning");
+    refused(MU_EARTH, 100.0, none, FALAK_ERR_NON_FINITE, "a step that is a NaN");
+    refused(MU_EARTH, 100.0, inf, FALAK_ERR_NON_FINITE, "an infinite step");
+    refused(MU_EARTH, 100000000000000000000.0, 1.0, bad, "more steps than an f64 counts");
+    refused(MU_EARTH, 1.0, 0x01A56E1FC2F8F359, bad, "... by a step of 1e-300 s");
+    refused(MU_EARTH, 100.0, 0.0, bad, "no step");
+    refused(MU_EARTH, 100.0, -1.0, bad, "a step back");
+    refused(none, 100.0, 10.0, FALAK_ERR_NON_FINITE, "a μ that is a NaN");
+    refused(-1.0, 100.0, 10.0, bad, "a negative μ");
+    var err: FalakError;
+    falak_error_init(&err, 0);
+    falak_propagate_cowell(&to, &s, 0.0, 100.0, 10.0, 0, 0, &err);
+    says(&err, "invalid parameter: propagate::cowell: mu must be positive, got 0", "a μ of 0 says so");
+    falak_propagate_cowell(&to, &s, MU_EARTH, 100.0, 0.0, 0, 0, &err);
+    says(&err, "invalid parameter: propagate::cowell: time step must be positive, got 0", "no step says so");
+    falak_propagate_cowell(&to, &s, MU_EARTH, -18014398509481984.0, 1.0, 0, 0, &err);
+    var many = "invalid parameter: propagate::cowell: |total_time| / dt = 18014398509481984 exceeds the supported 2^53 "
+        + "integration steps";
+    says(&err, many, "too many steps say so");
+    assert_eq(falak_propagate_cowell(&to, &s, MU_EARTH, 10.0, 1.0, &broken, 0, &err), FALAK_ERR_MATH, "a broken push");
+    says(&err, "math error: propagate::cowell: integration produced a non-finite state", "... says so");
+    falak_propagate_cowell(&to, &s, MU_EARTH, 0.0, 10.0, 0, 0, 0);
+    assert_eq(falak_state_vector_eq(&to, &s), 1, "no time is no step");
+    s.velocity.y = none;
+    return assert_eq(falak_propagate_cowell(&to, &s, MU_EARTH, 100.0, 10.0, 0, 0, 0), FALAK_ERR_NON_FINITE,
+      "a velocity that is a NaN");
+}
+
+# ── the callback ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# ADR 011: a function, a closure with what it caught, none, and a callee that spoils what it was asked.
+fn callbacks() {
+    test_group("a perturbation's callback");
+    var el: FalakOrbitalElements;
+    var s: FalakStateVector;
+    var plain: FalakStateVector;
+    var to: FalakStateVector;
+    leo(&el);
+    leo_state(&s);
+    falak_propagate_cowell(&plain, &s, MU_EARTH, 600.0, 10.0, &j2_only, 0, 0);
+    falak_propagate_cowell(&to, &s, MU_EARTH, 600.0, 10.0, &careless, 0, 0);
+    assert_eq(falak_state_vector_eq(&to, &plain), 1, "what the callee does to its question changes nothing");
+    var mu: f64 = MU_EARTH;
+    var calls = 0;
+    var tally = &calls;
+    var caught = |ctx, call| {
+        store64(tally, load64(tally) + 1);
+        falak_j2_acceleration(call + offsetof(FalakPerturbCall, acceleration), call, mu, FALAK_J2_EARTH, FALAK_R_EARTH);
+        return 0;
+    };
+    falak_propagate_cowell(&to, &s, MU_EARTH, 600.0, 10.0, caught, 0, 0);
+    assert_eq(falak_state_vector_eq(&to, &plain), 1, "a closure pushes as a function does");
+    assert_eq(calls, 240, "... four times a step");
+    falak_propagate_encke(&plain, &el, MU_EARTH, 600.0, 10.0, &j2_only, 0, 0);
+    falak_propagate_encke(&to, &el, MU_EARTH, 600.0, 10.0, &careless, 0, 0);
+    assert_eq(falak_state_vector_eq(&to, &plain), 1, "... and so for Encke's method");
+    falak_propagate_encke(&to, &el, MU_EARTH, 600.0, 10.0, 0, 0, 0);
+    coast(&plain, &el, 600.0);
+    return assert_eq(falak_state_vector_eq(&to, &plain), 1, "which without one is Kepler's motion");
+}
+
+# ── Encke's method ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+# What 1.0.1 gave for the low orbit under J2, in three runs.
+var recorded: i64[18] = {
+    0x4156C5C3B6AFCD45, 0xC13AA50B5D973F1F, 0xC148A0CA5998AB07,
+    0x40A3C5C9382AC86C, 0x40BB708ADA7B09FB, 0x408FED6AC18B59B9,
+    0xC152B765887B2C90, 0xC15303AF7EA1CD5F, 0x41285F1C49DBA96B,
+    0x40B13BC92E9A4484, 0xC0B365951DD1125C, 0xC0AB459526017FEB,
+    0xC156E02FEF86513F, 0x4137C6AF5E1FA069, 0x41487F85838D4A04,
+    0xC0A31A101D74A778, 0xC0BBB6804BB82AF5, 0xC08E96CAB2D06BC4
+};
+
+# Asserts that Encke's method gives the recorded state `k`, to 1e-11 of each number.
+fn as_recorded(k, t: f64, dt: f64): i64 {
+    var el: FalakOrbitalElements;
+    var s: FalakStateVector;
+    leo(&el);
+    falak_propagate_encke(&s, &el, MU_EARTH, t, dt, &j2_of_1_1, 0, 0);
+    var at = &s;
+    var wrong = 0;
+    var j = 0;
+    while (j < 6) {
+        var got: f64 = load64(at + 8 * j);
+        var want: f64 = load64(&recorded + 8 * (6 * k + j));
+        if (!(f64_abs(got - want) <= 0.00000000001 * _falak_max(f64_abs(want), 1.0))) { wrong = wrong + 1; }
+        j = j + 1;
+    }
+    return assert_eq(wrong, 0, "what 1.0.1 gave");
+}
+
+# rust src/propagate.rs: encke_matches_cowell_j2, encke_high_eccentricity, encke_very_high_eccentricity, encke_invalid
+# rust src/propagate.rs: encke_matches_cowell_j2_six_hours, encke_backward_matches_cowell, encke_matches_1_0
+# rust src/propagate.rs: encke_rejects_non_finite_inputs
+fn encke() {
+    test_group("Encke's method");
+    var el: FalakOrbitalElements;
+    var s: FalakStateVector;
+    var by_cowell: FalakStateVector;
+    var to: FalakStateVector;
+    leo(&el);
+    leo_state(&s);
+    falak_propagate_cowell(&by_cowell, &s, MU_EARTH, 500.0, 1.0, &j2_only, 0, 0);
+    assert_eq(falak_propagate_encke(&to, &el, MU_EARTH, 500.0, 1.0, &j2_only, 0, 0), FALAK_ERR_NONE, "500 s under J2");
+    assert(off(&to, &by_cowell) < 1000.0, "... are Cowell's");
+    falak_propagate_cowell(&by_cowell, &s, MU_EARTH, 21600.0, 2.0, &j2_only, 0, 0);
+    falak_propagate_encke(&to, &el, MU_EARTH, 21600.0, 10.0, &j2_only, 0, 0);
+    assert(off(&to, &by_cowell) < 0.5 && off_v(&to, &by_cowell) < 0.001, "six hours at a fifth of the steps");
+    falak_propagate_cowell(&by_cowell, &s, MU_EARTH, -3600.0, 1.0, &j2_only, 0, 0);
+    falak_propagate_encke(&to, &el, MU_EARTH, -3600.0, 10.0, &j2_only, 0, 0);
+    assert(off(&to, &by_cowell) < 0.1, "an hour back");
+    coast(&s, &el, -3600.0);
+    assert(off(&to, &s) > 1000.0, "... on which J2 acts");
+    as_recorded(0, 21600.0, 10.0);
+    as_recorded(1, -3600.0, 10.0);
+    as_recorded(2, 1234.5, 7.0);
+
+    orbit(&el, 26560000.0, 0.74, 1.1, 0.0, 4.7, 0.0);
+    falak_elements_to_state(&s, &el, MU_EARTH, 0);
+    falak_propagate_cowell(&by_cowell, &s, MU_EARTH, 1000.0, 1.0, &j2_only, 0, 0);
+    falak_propagate_encke(&to, &el, MU_EARTH, 1000.0, 1.0, &j2_only, 0, 0);
+    assert(off(&to, &by_cowell) < 5000.0, "an orbit of e = 0.74");
+    orbit(&el, 40000000.0, 0.95, 0.5, 0.0, 0.0, 0.0);
+    falak_propagate_encke(&to, &el, MU_EARTH, 500.0, 1.0, &j2_only, 0, 0);
+    assert(radius(&to) > 1000000.0 && radius(&to) < 1000000000.0, "... and one of 0.95");
+
+    leo(&el);
+    var none: f64 = F64_NAN;
+    var inf: f64 = F64_INFINITY;
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var odd = FALAK_ERR_NON_FINITE;
+    assert_eq(falak_propagate_encke(&to, &el, -1.0, 100.0, 10.0, 0, 0, 0), bad, "a negative μ");
+    assert_eq(falak_propagate_encke(&to, &el, MU_EARTH, 100.0, -1.0, 0, 0, 0), bad, "a step back");
+    assert_eq(falak_propagate_encke(&to, &el, MU_EARTH, 100.0, 0.0, 0, 0, 0), bad, "no step");
+    assert_eq(falak_propagate_encke(&to, &el, MU_EARTH, none, 10.0, 0, 0, 0), odd, "a time that is a NaN");
+    assert_eq(falak_propagate_encke(&to, &el, MU_EARTH, inf, 10.0, 0, 0, 0), odd, "a time without end");
+    assert_eq(falak_propagate_encke(&to, &el, MU_EARTH, 100.0, none, 0, 0, 0), odd, "a step that is a NaN");
+    assert_eq(falak_propagate_encke(&to, &el, MU_EARTH, 100.0, inf, 0, 0, 0), odd, "an infinite step");
+    assert_eq(falak_propagate_encke(&to, &el, none, 100.0, 10.0, 0, 0, 0), odd, "a μ that is a NaN");
+    falak_propagate_encke(&to, &el, MU_EARTH, 0.0, 10.0, 0, 0, 0);
+    leo_state(&s);
+    assert(off(&to, &s) < 0.000001, "no time is the state there is");
+    el.raan = none;
+    var err: FalakError;
+    falak_error_init(&err, 0);
+    assert_eq(falak_propagate_encke(&to, &el, MU_EARTH, 100.0, 10.0, 0, 0, &err), odd, "a node that is a NaN");
+    return says(&err, "non-finite input in propagate::encke: elements: NaN", "... says so");
+}
+
+# rust src/propagate.rs: encke_deviation_accel_matches_exact_difference
+fn battin() {
+    test_group("Battin's form");
+    var reference: FalakStateVector;
+    var still: FalakStateVector;
+    var got: FalakVec3;
+    var exact: FalakVec3;
+    var at: f64[15];
+    at[0] = 1000.0;
+    at[1] = 0.0;
+    at[2] = 0.0;
+    at[3] = 10000.0;
+    at[4] = 5000.0;
+    at[5] = 0.0;
+    at[6] = 100000.0;
+    at[7] = 50000.0;
+    at[8] = 20000.0;
+    at[9] = 0.0;
+    at[10] = 100000.0;
+    at[11] = 0.0;
+    at[12] = -30000.0;
+    at[13] = 2000.0;
+    at[14] = -70000.0;
+    _falak_state_fill(&reference, 0.0);
+    reference.position.x = 7000000.0;
+    reference.velocity.y = 7500.0;
+    var k = 0;
+    while (k < 5) {
+        _falak_state_fill(&still, 0.0);
+        still.position.x = at[3 * k];
+        still.position.y = at[3 * k + 1];
+        still.position.z = at[3 * k + 2];
+        _falak_encke_rate(&got, &reference, &still, MU_EARTH, 0.0, 0, 0);
+        var x: f64 = 7000000.0 + still.position.x;
+        var y: f64 = still.position.y;
+        var z: f64 = still.position.z;
+        var r2: f64 = x * x + y * y + z * z;
+        var by: f64 = MU_EARTH / (r2 * f64_sqrt(r2));
+        _falak_vec3_set(&exact, MU_EARTH / 49000000000000.0 - by * x, -by * y, -by * z);
+        var size: f64 = f64_sqrt(_falak_dot(&exact, &exact));
+        assert(apart(&got, &exact) <= 0.0000000001 * size, "the difference of the two pulls");
+        k = k + 1;
+    }
+    _falak_state_fill(&still, 0.0);
+    _falak_vec3_set(_falak_position(&still), 100000.0, 50000.0, 20000.0);
+    _falak_encke_rate(&got, &reference, &still, MU_EARTH, 0.0, 0, 0);
+    _falak_vec3_set(&exact, 0.228215131854, -0.055679491285, -0.022271796513);
+    return assert(apart(&got, &exact) < 0.000000001, "... as worked out elsewhere");
+}
+
+# rust src/propagate.rs: kepler_arc_matches_kepler_to_state
+fn arcs() {
+    test_group("the arc through a state");
+    var el: FalakOrbitalElements;
+    var s: FalakStateVector;
+    var got: FalakStateVector;
+    var want: FalakStateVector;
+    var arc: FalakKeplerArc;
+    var times: f64[7];
+    times[0] = 0.0;
+    times[1] = 10.0;
+    times[2] = -10.0;
+    times[3] = 1000.0;
+    times[4] = -3000.0;
+    times[5] = 250000.0;
+    times[6] = -250000.0;
+    var which = 0;
+    while (which < 5) {
+        if (which == 0) { orbit(&el, 7000000.0, 0.01, 0.5, 1.0, 0.5, 0.3); }
+        if (which == 1) { orbit(&el, 7000000.0, 0.0, 0.0, 0.0, 0.0, 2.0); }
+        if (which == 2) { orbit(&el, 26560000.0, 0.74, 1.1, 0.0, 4.7, 3.0); }
+        if (which == 3) { orbit(&el, 40000000.0, 0.95, 0.5, 0.2, 0.1, 0.0); }
+        if (which == 4) {
+            orbit(&el, 7200000.0, 0.02, _falak_to_radians(140.0), 5.9, _falak_to_radians(40.0), 2.5);
+        }
+        falak_elements_to_state(&s, &el, MU_EARTH, 0);
+        assert_eq(_falak_kepler_arc_new(&arc, &s, 1234.5, MU_EARTH, "test", 0), FALAK_ERR_NONE, "an arc");
+        var wrong = 0;
+        var k = 0;
+        while (k < 7) {
+            wrong = wrong + _falak_kepler_arc_at(&got, &arc, 1234.5 + times[k], 0);
+            coast(&want, &el, times[k]);
+            if (off(&got, &want) >= 0.000000001 * _falak_max(radius(&want), el.semi_major_axis)) { wrong = wrong + 1; }
+            if (off_v(&got, &want) >= 0.000000001 * _falak_max(speed(&want), 1000.0)) { wrong = wrong + 1; }
+            k = k + 1;
+        }
+        assert_eq(wrong, 0, "... is the orbit's own, on and back, for days");
+        which = which + 1;
+    }
+    _falak_state_fill(&s, 0.0);
+    s.position.x = 7000000.0;
+    s.velocity.y = 12000.0;
+    var code = _falak_kepler_arc_new(&arc, &s, 0.0, MU_EARTH, "test", 0);
+    assert_eq(code, FALAK_ERR_MATH, "a body that escapes has none");
+    s.velocity.y = 0.0;
+    s.velocity.x = 1000.0;
+    return assert_eq(_falak_kepler_arc_new(&arc, &s, 0.0, MU_EARTH, "test", 0), FALAK_ERR_MATH, "nor one that falls");
+}
+
+# A rectified run, its renewals at `count`.
+fn renewed(out: *FalakStateVector, el: *FalakOrbitalElements, t: f64, dt: f64, cb: *fn, most: f64, count): i64 {
+    return _falak_encke(out, el, MU_EARTH, t, dt, cb, 0, 1, most, count, 0);
+}
+
+# rust src/propagate.rs: encke_rectified_without_rectification_is_bit_identical
+# rust src/propagate.rs: encke_rectified_long_arc_beats_plain_encke, encke_rectified_backward_matches_cowell
+# rust src/propagate.rs: encke_rectified_reports_escape, encke_rectified_rejects_invalid_inputs
+fn rectified() {
+    test_group("Encke's method with its reference renewed");
+    var el: FalakOrbitalElements;
+    var s: FalakStateVector;
+    var plain: FalakStateVector;
+    var to: FalakStateVector;
+    var count = 0;
+    leo(&el);
+    var times: f64[4];
+    var steps: f64[4];
+    times[0] = 21600.0;
+    times[1] = -3600.0;
+    times[2] = 1234.5;
+    times[3] = 0.0;
+    steps[0] = 10.0;
+    steps[1] = 10.0;
+    steps[2] = 7.0;
+    steps[3] = 10.0;
+    var k = 0;
+    while (k < 4) {
+        falak_propagate_encke(&plain, &el, MU_EARTH, times[k], steps[k], &j2_only, 0, 0);
+        count = 7;
+        assert_eq(renewed(&to, &el, times[k], steps[k], &j2_only, 1000.0, &count), FALAK_ERR_NONE, "never renewed");
+        assert(count == 0 && falak_state_vector_eq(&to, &plain) == 1, "... it is the plain one");
+        falak_propagate_encke_rectified(&to, &el, MU_EARTH, times[k], steps[k], &j2_only, 0, 1000.0, 0);
+        assert_eq(falak_state_vector_eq(&to, &plain), 1, "... by its public name too");
+        k = k + 1;
+    }
+
+    # Three days of a low orbit under J2 and drag at 60 s, against Cowell's method at 2 s.
+    var truth: FalakStateVector;
+    orbit(&el, FALAK_R_EARTH + 400000.0, 0.0005, _falak_to_radians(51.6), 0.3, 0.5, 1.0);
+    falak_elements_to_state(&s, &el, MU_EARTH, 0);
+    falak_propagate_cowell(&truth, &s, MU_EARTH, 3.0 * DAY, 2.0, &j2_and_drag, 0, 0);
+    coast(&to, &el, 3.0 * DAY);
+    assert(off(&to, &truth) > 1000000.0, "two bodies alone are 1000 km off in three days");
+    falak_propagate_cowell(&to, &s, MU_EARTH, 3.0 * DAY, 60.0, &j2_and_drag, 0, 0);
+    var by_cowell: f64 = off(&to, &truth);
+    falak_propagate_encke(&to, &el, MU_EARTH, 3.0 * DAY, 60.0, &j2_and_drag, 0, 0);
+    var by_encke: f64 = off(&to, &truth);
+    assert(by_cowell > 10000.0 && by_encke > 10000.0, "either method 10 km, at a step of 60 s");
+    var most: f64 = 0.01;
+    var bound: f64 = 400.0;
+    var before: f64 = by_encke;
+    k = 0;
+    while (k < 3) {
+        count = 0;
+        renewed(&to, &el, 3.0 * DAY, 60.0, &j2_and_drag, most, &count);
+        var missed: f64 = off(&to, &truth);
+        assert(count > 0 && missed < bound && missed < before, "renewed, less, and the less the oftener");
+        if (k == 1) {
+            assert(missed * 100.0 < by_encke && missed * 100.0 < by_cowell, "... a hundredth at 1e-3");
+            falak_propagate_encke_rectified(&plain, &el, MU_EARTH, 3.0 * DAY, 60.0, &j2_and_drag, 0, most, 0);
+            assert_eq(falak_state_vector_eq(&to, &plain), 1, "... by its public name too");
+        }
+        before = missed;
+        most = most / 10.0;
+        bound = 100.0;
+        if (k == 1) { bound = 15.0; }
+        k = k + 1;
+    }
+
+    leo(&el);
+    leo_state(&s);
+    falak_propagate_cowell(&truth, &s, MU_EARTH, -DAY, 2.0, &j2_only, 0, 0);
+    falak_propagate_encke(&plain, &el, MU_EARTH, -DAY, 60.0, &j2_only, 0, 0);
+    count = 0;
+    renewed(&to, &el, -DAY, 60.0, &j2_only, 0.001, &count);
+    assert(count > 10 && off(&to, &truth) < 10.0, "a day back");
+    assert(off(&to, &truth) * 100.0 < off(&plain, &truth), "... a hundredth of what the plain one misses by");
+
+    var hyperbola: FalakOrbitalElements;
+    falak_propagate_cowell(&to, &s, MU_EARTH, 7200.0, 1.0, &thrust, 0, 0);
+    falak_state_to_elements(&hyperbola, &to, MU_EARTH, 0);
+    assert(hyperbola.eccentricity > 1.0, "a thrust that lets the body escape");
+    var code = falak_propagate_encke_rectified(&to, &el, MU_EARTH, 7200.0, 10.0, &thrust, 0, 0.001, 0);
+    assert_eq(code, FALAK_ERR_MATH, "... leaves no reference");
+
+    var none: f64 = F64_NAN;
+    var inf: f64 = F64_INFINITY;
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var odd = FALAK_ERR_NON_FINITE;
+    assert_eq(renewed(&to, &el, 100.0, 10.0, 0, none, &count), odd, "a bound that is a NaN");
+    assert_eq(renewed(&to, &el, 100.0, 10.0, 0, inf, &count), odd, "an infinite one");
+    assert_eq(renewed(&to, &el, 100.0, 10.0, 0, -inf, &count), odd, "... and a negative one");
+    assert_eq(renewed(&to, &el, 100.0, 10.0, 0, 0.0, &count), bad, "one of 0");
+    assert_eq(renewed(&to, &el, 100.0, 10.0, 0, -0.001, &count), bad, "one below");
+    assert_eq(renewed(&to, &el, none, 10.0, 0, 0.001, &count), odd, "a time that is a NaN");
+    assert_eq(renewed(&to, &el, 100.0, inf, 0, 0.001, &count), odd, "an infinite step");
+    assert_eq(renewed(&to, &el, 100.0, 0.0, 0, 0.001, &count), bad, "no step");
+    code = falak_propagate_encke_rectified(&to, &el, -1.0, 100.0, 10.0, 0, 0, 0.001, 0);
+    assert_eq(code, bad, "a negative μ");
+    code = falak_propagate_encke_rectified(&to, &el, MU_EARTH, 100.0, 10.0, &broken, 0, 0.000001, 0);
+    assert_eq(code, FALAK_ERR_MATH, "a broken push");
+    falak_propagate_encke_rectified(&to, &el, MU_EARTH, 0.0, 10.0, 0, 0, 0.001, 0);
+    falak_propagate_encke(&plain, &el, MU_EARTH, 0.0, 10.0, 0, 0, 0);
+    assert_eq(falak_state_vector_eq(&to, &plain), 1, "no time is the state there is");
+    el.inclination = none;
+    assert_eq(renewed(&to, &el, 100.0, 10.0, 0, 0.001, &count), odd, "an inclination that is a NaN");
+    orbit(&el, -10000000.0, 1.5, 0.0, 0.0, 0.0, 0.5);
+    return assert_eq(renewed(&to, &el, 100.0, 10.0, 0, 0.001, &count), bad, "a hyperbola");
+}
+
+# ── Lambert's problem, flown ────────────────────────────────────────────────────────────────────────────────────────
+
+# Makes `out` the place at distance r and this angle in the plane of x and y.
+fn planar(out: *FalakVec3, r: f64, degrees: f64): i64 {
+    var s, c = _falak_sin_cos(_falak_to_radians(degrees));
+    return _falak_vec3_set(out, r * c, r * s, 0.0);
+}
+
+# The velocity of a solution where it leaves.
+fn leaving(s): *FalakVec3 {
+    return s;
+}
+
+# ... and where it arrives.
+fn arriving(s): *FalakVec3 {
+    return s + offsetof(FalakLambertSolution, v2);
+}
+
+# Makes `out` a × b.
+fn cross(out: *FalakVec3, a: *FalakVec3, b: *FalakVec3): i64 {
+    return _falak_vec3_set(out, a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+
+# The state after `tof` from r1 with the velocity v1, by the elements.
+fn arrival(out: *FalakStateVector, r1: *FalakVec3, v1: *FalakVec3, tof: f64, mu: f64): i64 {
+    var s: FalakStateVector;
+    var el: FalakOrbitalElements;
+    falak_state_vector_new(&s, r1, v1);
+    falak_state_to_elements(&el, &s, mu, 0);
+    return falak_propagate_kepler_to_state(out, &el, mu, tof, 0);
+}
+
+# The semi-major axis of the orbit through r1 with v1.
+fn axis(r1: *FalakVec3, v1: *FalakVec3, mu: f64): f64 {
+    return 1.0 / (2.0 / f64_sqrt(_falak_dot(r1, r1)) - _falak_dot(v1, v1) / mu);
+}
+
+# The angle from r1 on to `r` about the direction h, from 0 to 2π.
+fn angle_to(r1: *FalakVec3, r: *FalakVec3, h: *FalakVec3): f64 {
+    var c: FalakVec3;
+    cross(&c, r1, r);
+    var theta: f64 = _falak_atan2(f64_sqrt(_falak_dot(&c, &c)), _falak_dot(r1, r));
+    if (_falak_dot(&c, h) >= 0.0) { return theta; }
+    return _FALAK_TAU - theta;
+}
+
+# Checks a solution by flying it: by its elements, and by an integration that counts its turns. Returns its semi-major
+# axis. (1.1.0 takes 10000 equal steps a turn. These are a hundredth of the time that the distance sets, so they are
+# small where the body is fast: fewer, and nearer to the truth for a long ellipse.)
+fn checked(r1: *FalakVec3, r2: *FalakVec3, tof: f64, mu: f64, prograde, n, sol): f64 {
+    var to: FalakStateVector;
+    var v1: *FalakVec3 = leaving(sol);
+    var v2: *FalakVec3 = arriving(sol);
+    var far: f64 = f64_sqrt(_falak_dot(r2, r2));
+    arrival(&to, r1, v1, tof, mu);
+    assert(apart(_falak_position(&to), r2) < 0.000000001 * far, "a solution arrives");
+    var quick: f64 = f64_sqrt(_falak_dot(v2, v2));
+    assert(apart(_falak_velocity(&to), v2) < 0.000000001 * quick, "... with the velocity it says");
+    var a: f64 = axis(r1, v1, mu);
+    var periods: f64 = tof / (_FALAK_TAU * f64_sqrt(a * a * a / mu));
+    var whole: f64 = f64_from(n);
+    assert(periods > whole && periods < whole + 1.0, "... after its turns and before one more");
+    var h: FalakVec3;
+    var c: FalakVec3;
+    cross(&h, r1, v1);
+    assert_eq(h.z > 0.0, prograde, "... in the sense asked for");
+    var s: FalakStateVector;
+    falak_state_vector_new(&s, r1, v1);
+    var turns = 0;
+    var behind = 0;
+    var left: f64 = tof;
+    while (left > 0.0) {
+        var r: f64 = radius(&s);
+        var step: f64 = _falak_min(left, 0.01 * f64_sqrt(r * r * r / mu));
+        _falak_cowell_step(&s, mu, 0.0, step, 0, 0);
+        left = left - step;
+        cross(&c, r1, _falak_position(&s));
+        var is_behind = _falak_dot(&c, &h) < 0.0;
+        if (behind == 1 && is_behind == 0 && _falak_dot(r1, _falak_position(&s)) > 0.0) { turns = turns + 1; }
+        behind = is_behind;
+    }
+    var swept: f64 = _FALAK_TAU * f64_from(turns) + angle_to(r1, _falak_position(&s), &h);
+    near(swept, angle_to(r1, r2, &h) + _FALAK_TAU * whole, 0.0001, "... having gone round as often as asked");
+    assert(apart(_falak_position(&s), r2) < 0.0001 * far, "... and integrated it arrives too");
+    return a;
+}
+
+# Asserts that a velocity is within a millimetre a second of this one.
+fn is_at(v: *FalakVec3, x: f64, y: f64, z: f64): i64 {
+    near(v.x, x, 0.001, "Der's x");
+    near(v.y, y, 0.001, "... y");
+    return near(v.z, z, 0.001, "... and z");
+}
+
+# rust src/transfer.rs: lambert_recovers_known_orbit, lambert_multi_rev_der_example
+fn known_orbits() {
+    test_group("Lambert's problem for orbits that are known");
+    var el: FalakOrbitalElements;
+    var s: FalakStateVector;
+    var to: FalakStateVector;
+    var sol: FalakLambertSolution;
+    orbit(&el, 7000000.0, 0.1, 0.5, 1.0, 0.5, 0.0);
+    falak_elements_to_state(&s, &el, MU_EARTH, 0);
+    coast(&to, &el, 1200.0);
+    falak_lambert(&sol, _falak_position(&s), _falak_position(&to), 1200.0, MU_EARTH, 1, 0);
+    assert(apart(leaving(&sol), _falak_velocity(&s)) < 1.0, "20 minutes of an orbit give its velocity");
+    assert(apart(arriving(&sol), _falak_velocity(&to)) < 1.0, "... at either end");
+
+    var r1: FalakVec3;
+    var r2: FalakVec3;
+    var many: FalakLambertMultiRev;
+    _falak_vec3_set(&r1, 22592145.603, -1599915.239, -19783950.506);
+    _falak_vec3_set(&r2, 1922067.697, 4054157.051, -8925727.465);
+    assert_eq(falak_lambert_multi_rev(&many, &r1, &r2, 36000.0, MU_EARTH, 1, 1, 0), FALAK_ERR_NONE, "Der's example");
+    assert_eq(many.revolutions, 1, "... of one turn");
+    var short = _falak_multi_rev_solution(&many, 0);
+    var long = _falak_multi_rev_solution(&many, 1);
+    is_at(leaving(short), 503.3577, 618.69408, -1571.76904);
+    is_at(arriving(short), -4183.34626, -1132.62727, 6133.07091);
+    is_at(leaving(long), -2457.59553, 1169.45801, 431.61258);
+    is_at(arriving(long), -5538.4137, 18.2222, 5496.41054);
+    var a: f64 = checked(&r1, &r2, 36000.0, MU_EARTH, 1, 1, short);
+    var b: f64 = checked(&r1, &r2, 36000.0, MU_EARTH, 1, 1, long);
+    assert(a < b, "the short period's orbit is the smaller");
+    falak_lambert_multi_rev(&many, &r1, &r2, 36000.0, MU_EARTH, 0, 1, 0);
+    is_at(leaving(short), 1336.45655, -946.54565, 302.11211);
+    is_at(arriving(short), 4936.28678, 398.63416, -5615.93092);
+    is_at(leaving(long), -1388.61608, -478.36611, 2212.80154);
+    is_at(arriving(long), 3929.01545, 1508.71943, -6529.26969);
+    a = checked(&r1, &r2, 36000.0, MU_EARTH, 0, 1, short);
+    b = checked(&r1, &r2, 36000.0, MU_EARTH, 0, 1, long);
+    assert(a < b, "... backwards too");
+    var code = falak_lambert_multi_rev(&many, &r1, &r2, 18000.0, MU_EARTH, 1, 1, 0);
+    return assert_eq(code, FALAK_ERR_INVALID_PARAMETER, "in five hours there is no such way");
+}
+
+# Both solutions of n turns at `factor` times the least time.
+fn both(r1: *FalakVec3, r2: *FalakVec3, mu: f64, prograde, n, factor: f64): i64 {
+    var least: f64 = 0.0;
+    var many: FalakLambertMultiRev;
+    falak_lambert_min_time_of_flight(&least, r1, r2, mu, prograde, n, 0);
+    var tof: f64 = factor * least;
+    assert_eq(falak_lambert_multi_rev(&many, r1, r2, tof, mu, prograde, n, 0), FALAK_ERR_NONE, "two ways");
+    var short = _falak_multi_rev_solution(&many, 0);
+    var long = _falak_multi_rev_solution(&many, 1);
+    var a: f64 = checked(r1, r2, tof, mu, prograde, n, short);
+    var b: f64 = checked(r1, r2, tof, mu, prograde, n, long);
+    assert(a <= b, "the short period's orbit is no larger");
+    return assert(apart(leaving(short), leaving(long)) > 0.001, "... and another");
+}
+
+# rust src/transfer.rs: lambert_multi_rev_reaches_target, lambert_multi_rev_at_and_below_min_tof
+# rust src/transfer.rs: lambert_multi_rev_many_revolutions
+fn many_turns() {
+    test_group("Lambert's problem with whole turns");
+    var r1: FalakVec3;
+    var r2: FalakVec3;
+    var tof: f64 = 0.0;
+    var n = 0;
+    var k = 0;
+    while (k < 24) {
+        var mu: f64 = MU_EARTH;
+        planar(&r1, 7000000.0, 0.0);
+        if (k / 6 == 0) { planar(&r2, 9000000.0, 100.0); }
+        if (k / 6 == 1) { planar(&r2, 7500000.0, 300.0); }
+        if (k / 6 == 2) {
+            _falak_vec3_set(&r1, 7000000.0, 1000000.0, -2000000.0);
+            _falak_vec3_set(&r2, -3000000.0, 8000000.0, 4000000.0);
+        }
+        if (k / 6 == 3) {
+            mu = FALAK_MU_SUN;
+            _falak_vec3_set(&r1, 100000000000.0, 0.0, 0.0);
+            _falak_vec3_set(&r2, -60000000000.0, 140000000000.0, 10000000000.0);
+        }
+        n = k % 3 + 1;
+        if (n == 3) { n = 5; }
+        both(&r1, &r2, mu, k / 3 % 2, n, 1.000001);
+        both(&r1, &r2, mu, k / 3 % 2, n, 1.05);
+        both(&r1, &r2, mu, k / 3 % 2, n, 1.5);
+        both(&r1, &r2, mu, k / 3 % 2, n, 3.0);
+        k = k + 1;
+    }
+
+    var least: f64 = 0.0;
+    var many: FalakLambertMultiRev;
+    var short = _falak_multi_rev_solution(&many, 0);
+    var long = _falak_multi_rev_solution(&many, 1);
+    var err: FalakError;
+    var text: FalakBuf;
+    falak_error_init(&err, 0);
+    falak_buf_init(&text, 0);
+    planar(&r1, 7000000.0, 0.0);
+    planar(&r2, 9000000.0, 100.0);
+    n = 1;
+    while (n < 3) {
+        falak_lambert_min_time_of_flight(&least, &r1, &r2, MU_EARTH, 1, n, 0);
+        var code = falak_lambert_multi_rev(&many, &r1, &r2, 0.999 * least, MU_EARTH, 1, n, &err);
+        assert_eq(code, FALAK_ERR_INVALID_PARAMETER, "below the least time there is no way");
+        text.len = 0;
+        var e = _falak_buf_display(&text, least);
+        var m: *FalakBuf = _falak_error_msg(&err);
+        var found = 0;
+        var at = 0;
+        while (at + text.len <= m.len) {
+            if (memeq(m.ptr + at, text.ptr, text.len) == 1) { found = 1; }
+            at = at + 1;
+        }
+        assert(e == FALAK_ERR_NONE && found == 1, "... and the error names that time");
+        k = -1;
+        while (k < 2) {
+            tof = least * (1.0 + f64_from(k) * 0.0000000000001);
+            falak_lambert_multi_rev(&many, &r1, &r2, tof, MU_EARTH, 1, n, 0);
+            assert_eq(falak_lambert_solution_eq(short, long), 1, "at it the two are one");
+            checked(&r1, &r2, tof, MU_EARTH, 1, n, short);
+            k = k + 1;
+        }
+        both(&r1, &r2, MU_EARTH, 1, n, 1.000001);
+        falak_lambert_multi_rev(&many, &r1, &r2, least * 1.000000001, MU_EARTH, 1, n, 0);
+        assert_eq(falak_lambert_solution_eq(short, long), 0, "just above they are two");
+        checked(&r1, &r2, least * 1.000000001, MU_EARTH, 1, n, short);
+        checked(&r1, &r2, least * 1.000000001, MU_EARTH, 1, n, long);
+        n = n + 1;
+    }
+    falak_error_drop(&err);
+    falak_buf_drop(&text);
+
+    planar(&r2, 8000000.0, 135.0);
+    k = 0;
+    while (k < 6) {
+        n = 50;
+        var tol: f64 = 0.001;
+        if (k / 2 == 1) {
+            n = 1000;
+            tol = 0.01;
+        }
+        if (k / 2 == 2) {                               # 1.1.0 gives up here (ADR 007 row A26)
+            n = 10000000;
+            tol = 100.0;
+        }
+        falak_lambert_min_time_of_flight(&least, &r1, &r2, MU_EARTH, 1, n, 0);
+        tof = 1.01 * least;
+        assert_eq(falak_lambert_multi_rev(&many, &r1, &r2, tof, MU_EARTH, 1, n, 0), FALAK_ERR_NONE, "many turns");
+        var v1: *FalakVec3 = leaving(_falak_multi_rev_solution(&many, k % 2));
+        var to: FalakStateVector;
+        arrival(&to, &r1, v1, tof, MU_EARTH);
+        assert(apart(_falak_position(&to), &r2) < tol, "... arrive");
+        var a: f64 = axis(&r1, v1, MU_EARTH);
+        var periods: f64 = tof / (_FALAK_TAU * f64_sqrt(a * a * a / MU_EARTH));
+        assert(periods > f64_from(n) && periods < f64_from(n + 1), "... after as many as asked");
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();          # so that fl_live_count counts
+    var live = fl_live_count();
+    kepler();
+    cowell();
+    callbacks();
+    encke();
+    battin();
+    arcs();
+    rectified();
+    known_orbits();
+    many_turns();
+    assert_eq(fl_live_count(), live, "nothing is left behind");
+    assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);
