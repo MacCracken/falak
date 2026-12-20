@@ -446,7 +446,7 @@ Steps 2 and 3 start only when step 1 is done.
    - tara (Cyrius 2.1.0 in its repository);
    - badal only after its own port: it is still Rust (1.1.1), so it waits on the [roadmap](roadmap.md).
 
-   In four parts: `rust-old/` goes and the designs are written (ADRs 012 to 014); the stellar bridge; the physics bridge; the release.
+   In four parts: `rust-old/` goes and the designs are written (ADRs 012 to 014); the stellar bridge; the physics bridge; the release. Done on 2026-12-20.
 3. **Consumer corrections.** jyotish's `orbital` feature, when jyotish ports; soorat, for the visualization structs;
    kiran and joshua, when they have a Cyrius repository. `docs/guides/migration-2.0.md` is what each works from. Until
    then the Rust ones stay on crates.io 1.x (D19).

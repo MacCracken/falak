@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [2.1.0] - 2026-12-20
+
+Two bridges, each a bundle of its own that a program takes only if it wants it. The core, `dist/falak.cyr`, is 2.0.1's but for its version line.
 
 ### Added
 

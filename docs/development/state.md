@@ -5,7 +5,7 @@
 
 ## Version
 
-**2.0.1** in `VERSION`, since 2026-12-20: the audit's repairs of 2.0.0 (2026-12-19), which is the port of the Rust crate 1.1.0 (tag `1.1.0`, commit a6c623a, crates.io 2026-12-14), which is
+**2.1.0** in `VERSION`, since 2026-12-20: two bridges beside the core of 2.0.1 (2026-12-20), the audit's repairs of 2.0.0 (2026-12-19), which is the port of the Rust crate 1.1.0 (tag `1.1.0`, commit a6c623a, crates.io 2026-12-14), which is
 the last Rust release and the port's functional spec.
 
 ## Port progress
@@ -42,11 +42,18 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | The audit of 2.0.0 and its repairs; `VERSION` 2.0.1, by the maintainer's word | done 2026-12-20 (de3b0b6), and released. The zugot recipe and the agnosticos page name it |
 | 2.1.0 part 1: `rust-old/` deleted, and the bridges' designs (ADRs 012 to 014) | done 2026-12-20 (351550b); the ADRs are accepted |
 | 2.1.0 part 2: the stellar bridge, to tara | done 2026-12-20 (351550b) |
-| 2.1.0 part 3: the physics bridge, to impetus | done 2026-12-20, to be committed |
-| 2.1.0 part 4: the release | next |
+| 2.1.0 part 3: the physics bridge, to impetus | done 2026-12-20 (1c45e64) |
+| 2.1.0 part 4: `VERSION` 2.1.0, by the maintainer's word | done 2026-12-20, to be committed and tagged |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### 2.1.0 part 4, 2026-12-20
+
+- **`VERSION` is 2.1.0**, by the maintainer's word. `dist/falak.cyr` is 2.0.1's but for its version line.
+- **The release was rehearsed** in a scratch repository: each step of `release.yml`, the zugot recipe's build, check and install from the tarball, and a program that takes both bridges with tara and impetus through `cyrius deps`. It builds without a warning
+  and prints the same on the three targets.
+- **The gate**: all 101 steps pass in 639 s, none skipped; 100 % of the 311 public functions run.
 
 ### 2.1.0 part 3, 2026-12-20
 
@@ -57,7 +64,7 @@ before any module is written** (plan §5).
 - **No body falls asleep**: ADR 014 had meant to give a sleeper its velocity back, which impetus does not allow. Steps shorter than half a second make it needless, and longer ones are refused.
 - **Planted faults**: 54. Six were missed at first, and each has a test now.
 - **The gate**: 100 of 101 steps passed in 646 s, none skipped; 100 % of the 311 public functions run. The one that failed was hygiene, for a line of the new example that was too long. With that line wrapped, hygiene and the example's six steps
-  pass. The whole gate runs again for the release.
+  pass. The whole gate ran again for the release, above.
 - **Timed** on a quiet host, the stellar bridge too ([benchmarks](../benchmarks-rust-v-cyrius.md#the-bridges)): a step of ten bodies takes 45 µs, of which impetus's own is 12.
 
 ### 2.1.0 part 2, 2026-12-20
@@ -537,9 +544,9 @@ The core, the stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, gan
 
 ## Consumers
 
-jyotish 1.1.0 and kiran 1.0.0 (both Rust) stay on crates.io 1.x. Consumer and bridge work waits until the port, its audit and
-the repairs are done (plan §12).
+jyotish 1.1.0 and kiran 1.0.0 (both Rust) stay on crates.io 1.x. The port, its audit and the bridges are done, so consumer corrections
+can start, each when its library is ported (plan §12).
 
 ## Next
 
-**2.1.0 part 2**, the stellar bridge, once ADRs 012 and 013 are accepted: its exact values and model first, then `src/stellar.cyr`, its bundle, rows, tests, benches, example and guide.
+**After the tag**: the zugot recipe and the agnosticos page name 2.1.0 and the bridges. Then 2.2 of the [roadmap](roadmap.md), time and precision, or a consumer that is ready.
