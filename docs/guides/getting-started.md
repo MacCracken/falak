@@ -18,6 +18,7 @@ cyrius build docs/examples/hohmann_transfer.cyr build/hohmann_transfer && ./buil
 | `lagrange_points` | the five points of the Earth and the Moon, and the energy at each |
 | `nbody_simulation` | the Sun, the Earth and the Moon for a year, and how well their energy is kept |
 | `celestial_events` | the planets, an eclipse, and sunrise and sunset |
+| `planets` | planets about real stars, by the [bridge](bridges.md) to tara |
 
 Each prints its `.expected` file, which comes from the accurate model, and the gates compare the two on three targets.
 
@@ -30,12 +31,12 @@ cyrius test                              # run tests/*.tcyr
 bash scripts/gates.sh                    # every gate, on three targets: what CI runs
 ```
 
-- `src/<module>.cyr`: the library's modules, in dependency order in `cyrius.cyml` `[lib]`. No `src/` file includes another.
+- `src/<module>.cyr`: the library's modules, in dependency order in `cyrius.cyml` `[lib]`, and each [bridge](bridges.md)'s under `[lib.<name>]`. No `src/` file includes another.
   `src/main.cyr` is a binary that links none of them.
 - `tests/`: suites (`.tcyr`), benchmarks (`.bcyr`) and fuzz harnesses (`.fcyr`).
 - `scripts/oracle/`: the reference, in Python and MPFR.
-- `rust-old/`: the frozen Rust 1.1.0 crate, which says what the port had to carry. It is read as text and never built. It is not
-  the reference: correct values come from the two accuracy gates ([ADR 008](../adr/008-two-gates-truth-and-bits.md)).
+- The Rust crate 1.1.0, which says what the port had to carry, is at the tag `1.1.0`. It is not the reference: correct values
+  come from the two accuracy gates ([ADR 008](../adr/008-two-gates-truth-and-bits.md)).
 
 To add a module:
 

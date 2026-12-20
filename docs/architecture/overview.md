@@ -6,7 +6,7 @@ Falak is a Cyrius library since 2.0.0. This page gives its modules, then the map
 
 ## Module map
 
-One bundle, `dist/falak.cyr`. The order is the dependency order in `cyrius.cyml` `[lib]`, and no `src/` file includes another.
+The core is one bundle, `dist/falak.cyr`. The order is the dependency order in `cyrius.cyml` `[lib]`, and no `src/` file includes another.
 
 | Module | Ported in | Content |
 |---|---|---|
@@ -26,7 +26,15 @@ One bundle, `dist/falak.cyr`. The order is the dependency order in `cyrius.cyml`
 | `propagate`, `mean_elements` | M7 | Kepler, Cowell and Encke with the consumer's callback ([ADR 011](../adr/011-perturbation-callbacks.md)); the Brouwer–Lyddane maps |
 | `soorat` | M8 | visualization structs |
 
-## The functional spec: Rust 1.1.0 (`rust-old/src/`)
+A bridge is a bundle of its own, which needs the core and a sibling library ([ADR 012](../adr/012-how-bridges-are-built.md), [guide](../guides/bridges.md)):
+
+| Bundle | Modules | Stands on | Content |
+|---|---|---|---|
+| `dist/falak-stellar.cyr` | `stellar_data`, `stellar` | tara 2.1.1 | the generated limits of the habitable zone; a planet about a real star ([ADR 013](../adr/013-stellar-bridge.md)) |
+
+## The crate it was ported from: Rust 1.1.0
+
+Its source is at the tag `1.1.0`, and what follows is its map. The names are Rust's; [the migration guide](../guides/migration-2.0.md) gives the Cyrius ones.
 
 ### System diagram
 

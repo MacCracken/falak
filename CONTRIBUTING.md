@@ -1,14 +1,14 @@
 # Contributing to Falak
 
-Falak was ported from Rust to Cyrius in 2.0.0 ([port plan](docs/development/falak-port-plan.md)). The Rust crate 1.1.0 is frozen in
-`rust-old/` as the functional spec: it is read as text, never edited, compiled or run.
+Falak was ported from Rust to Cyrius in 2.0.0 ([port plan](docs/development/falak-port-plan.md)). The Rust crate 1.1.0 is at the tag
+`1.1.0`; what the tooling needs of it is recorded in `scripts/oracle/spec_facts.txt`, which never changes.
 
 ## Getting Started
 
 ```bash
 git clone https://github.com/MacCracken/falak.git
 cd falak
-cyrius deps                             # vendors the pinned stdlib into lib/
+cyrius deps --features stellar          # vendors the pinned stdlib, and what the bridges stand on, into lib/
 cyrius build src/main.cyr build/falak
 cyrius test
 ```
@@ -75,6 +75,8 @@ cyrius test                             # must be warning-free, not just passing
 cyrius test --bounds
 cyrius bench
 cyrius deps --locked
+cyrius distlib --all                    # writes dist/. A bridge needs the core, so it says so and exits 1
+cyrius distlib --check                  # dist/ is what src/ gives: 0
 cyrius audit                            # never pipe it: you would read the last command's exit status
 ```
 
@@ -108,7 +110,7 @@ The suites run on three targets, one at a time: x86_64 ELF, x86_64 PE (`cyrius t
 ## DO NOTs
 
 - Do not add unnecessary dependencies.
-- Do not edit `rust-old/` or `lib/`.
+- Do not edit `lib/` or `scripts/oracle/spec_facts.txt`.
 - Do not add Rust to the tooling.
 - Do not skip benchmarks before claiming performance improvements.
 - Physics functions must document units in their doc comments.

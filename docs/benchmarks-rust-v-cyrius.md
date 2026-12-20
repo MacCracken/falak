@@ -1,7 +1,7 @@
 # Benchmarks: Rust 1.1.0 against the Cyrius port
 
 The Rust column is falak 1.1.0's own record: 42 criterion benches, recorded 2026-12-14T10:26:59Z at commit `71a7a77-dirty` and copied as text
-from `rust-old/bench-history.csv`. No Rust is built or run for this file (ADR 006). Each Cyrius twin lands with its module (port
+from 1.1.0's `bench-history.csv`. No Rust is built or run for this file (ADR 006). Each Cyrius twin lands with its module (port
 plan §9). Speed is measured, never gated; a claim of a speedup carries its numbers here and in the CHANGELOG.
 
 **Five Rust rows are not measurements.** A result under 1 ns is a call the compiler folded away, so those rows are marked

@@ -19,6 +19,9 @@ Decisions about falak: what we chose, the context, and the consequences we accep
 | [009](009-correct-rounding-and-rust-float-semantics.md) | Correct rounding, and Rust's float semantics | Accepted |
 | [010](010-json-byte-compatible-with-1x.md) | JSON byte-compatible with 1.x | Accepted (P5 pending) |
 | [011](011-perturbation-callbacks.md) | The shape of a perturbation callback | Accepted |
+| [012](012-how-bridges-are-built.md) | How the bridges are built | Accepted |
+| [013](013-stellar-bridge.md) | The stellar bridge: orbits about a real star | Accepted |
+| [014](014-physics-bridge.md) | The physics bridge: a rigid-body world in orbit | Accepted |
 
 001–005 were written for the Rust crate and moved here from `docs/architecture/adr/` on 2026-12-18. The plan of record is
 the [port plan](../development/falak-port-plan.md). Why a decision was made lives here; what is non-obvious about the code

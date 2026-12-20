@@ -1,0 +1,138 @@
+# engulfment.tcyr — when an ageing star reaches its planet (falak_stellar_engulfment, ADR 013): against a search of
+# every age of the star, and against ages that tara was asked for one by one.
+
+include "dist/falak.cyr"
+include "lib/tara.cyr"
+include "src/stellar_data.cyr"
+include "src/stellar.cyr"
+include "tests/planet.cyr"
+
+# Asserts that no one of `n` ages up to the answer's, or of a whole life where there is none, has the planet reached.
+fn searched(mass: f64, z: f64, au: f64, e: f64, reached, what: cstring): i64 {
+    var model: TaraSseModel;
+    var t: TaraSseTimescales;
+    var el: FalakOrbitalElements;
+    var g: FalakEngulfment;
+    tara_sse_model_new(&model, z);
+    assert_eq(tara_sse_model_timescales(&t, &model, mass), 1, "a star with a life");
+    planet(&el, au, e, 0.1, 0.2, 0.3);
+    assert_eq(falak_stellar_engulfment(&g, mass, z, &el, 0), FALAK_ERR_NONE, what);
+    assert_eq(g.reached, reached, "... reached, or not");
+    var end: f64 = 1.05 * t.remnant_formation_myr * 1000000.0;
+    if (reached == 1) { end = g.age_years * 0.9999999; }
+    var most: f64 = 0.0;
+    var k = 0;
+    while (k < 160) {
+        # Ever closer to the end, where a star swells fastest.
+        var left: f64 = 1.0 - f64_from(k) / 160.0;
+        most = _falak_max(most, near_at(&model, mass, &el, end * (1.0 - left * left * left)));
+        k = k + 1;
+    }
+    assert(most < 1.0, "... and at no age before");
+    if (reached == 1) {
+        assert(near_at(&model, mass, &el, g.age_years * 1.0000001) > 0.98, "... when the star is there");
+        var surface: f64 = g.semi_major_axis * (1.0 - e);
+        return about(g.star_radius, surface, 0.02, "... its surface at the periapsis");
+    }
+    # Where it is nearest, no age of the search comes nearer.
+    var nearest: f64 = g.star_radius / (g.semi_major_axis * (1.0 - e));
+    return assert(nearest < 1.0 && most <= nearest * 1.000001, "... and it says how near it came");
+}
+
+# A star comes to `au` of a planet's orbit at birth, and at most a twentieth farther, `myr` million years on. Each is
+# the best of some 1,400 ages that tara was asked for one by one, spread about every change of the star.
+fn comes_to(mass: f64, z: f64, au: f64, myr: f64): i64 {
+    var el: FalakOrbitalElements;
+    var g: FalakEngulfment;
+    planet(&el, 2000.0, 0.0, 0.0, 0.0, 0.0);
+    assert_eq(falak_stellar_engulfment(&g, mass, z, &el, 0), FALAK_ERR_NONE, "a star followed to its end");
+    var most: f64 = 2000.0 * g.star_radius / g.semi_major_axis;
+    assert(most >= au && most < 1.05 * au, "... at its largest");
+    return about(g.age_years, myr * 1000000.0, 0.001, "... when it is that");
+}
+
+# A star swells twice, the first time just before its helium ignites and for a short while. A planet that this one
+# barely reaches is reached then, and not at the second and larger.
+fn first_swelling(mass: f64, z: f64): i64 {
+    var model: TaraSseModel;
+    var t: TaraSseTimescales;
+    var el: FalakOrbitalElements;
+    var g: FalakEngulfment;
+    tara_sse_model_new(&model, z);
+    assert_eq(tara_sse_model_timescales(&t, &model, mass), 1, "a star with a life");
+    planet(&el, 1.0, 0.0, 0.0, 0.0, 0.0);
+    var ignites: f64 = t.helium_ignition_myr * 1000000.0;
+    # The largest of it, by a scan of a thousandth of the star's life, and one of the fiftieth part about the best of
+    # that.
+    var most: f64 = 0.0;
+    var about_it: f64 = ignites;
+    var width: f64 = 0.001 * ignites;
+    var round = 0;
+    while (round < 3) {
+        var middle: f64 = about_it;
+        var k = 0;
+        while (k <= 100) {
+            var age: f64 = middle + width * (f64_from(k) / 100.0 - 0.5);
+            var ratio: f64 = near_at(&model, mass, &el, age);
+            if (ratio > most) {
+                most = ratio;
+                about_it = age;
+            }
+            k = k + 1;
+        }
+        width = width / 50.0;
+        round = round + 1;
+    }
+    planet(&el, most * 0.9999, 0.0, 0.0, 0.0, 0.0);
+    var code = falak_stellar_engulfment(&g, mass, z, &el, 0);
+    assert_eq(code, FALAK_ERR_NONE, "a planet at the edge of the first swelling");
+    assert(g.reached == 1 && f64_abs(g.age_years / ignites - 1.0) < 0.001, "... is reached in it");
+    planet(&el, most * 1.01, 0.0, 0.0, 0.0, 0.0);
+    falak_stellar_engulfment(&g, mass, z, &el, 0);
+    return assert(g.reached == 1 && g.age_years > ignites * 1.001, "... and one past that in the second");
+}
+
+# Planets about stars of several masses.
+fn engulfed() {
+    test_group("stars that swell");
+    searched(1.0, TARA_Z_SUN, 0.39, 0.2056, 1, "Mercury is reached");
+    searched(1.0, TARA_Z_SUN, 1.0, 0.0167, 0, "the Earth is not, with no tides");
+    searched(1.0, TARA_Z_SUN, 5.2, 0.0485, 0, "nor is Jupiter");
+    searched(2.5, TARA_Z_SUN, 1.0, 0.1, 1, "a star of 2.5 solar masses reaches 1 au");
+    searched(5.0, 0.001, 3.0, 0.3, 1, "one of 5, poor in metals");
+    searched(0.9, 0.01, 0.1, 0.0, 1, "a hot planet of a light star");
+    comes_to(1.3655822877322774, 0.02, 0.936772, 4196.7064);
+    comes_to(1.4415340215290942, 0.02, 0.982143, 3517.7420);
+    comes_to(2.356976584789359, 0.03, 1.627737, 997.5900);
+    comes_to(5.315818921510069, 0.03, 3.083288, 105.3648);
+    comes_to(18.44363208168369, 0.03, 3.573762, 9.1277);
+    comes_to(29.86882492555208, 0.02, 5.303073, 5.9817);
+    comes_to(51.32020219452283, 0.02, 6.669643, 4.2904);
+    comes_to(93.08197765558283, 0.02, 0.449857, 3.5627);
+    comes_to(39.24329105409524, 0.001, 1.974218, 5.5463);
+    comes_to(88.49159029874232, 0.0001, 0.4208, 3.6250);
+    first_swelling(1.2348, 0.001);
+    first_swelling(1.43, 0.008);
+    first_swelling(1.4295, 0.001);
+    var el: FalakOrbitalElements;
+    var after: FalakOrbitalElements;
+    planet(&el, 1.0, 0.0167, 0.5, 0.6, 0.7);
+    var code = falak_stellar_orbit_after_mass_loss(&after, &el, 1.0, 0.54, 0);
+    assert(code == FALAK_ERR_NONE && after.eccentricity == el.eccentricity, "the Sun as a white dwarf");
+    return about(after.semi_major_axis, 1.85 * FALAK_AU_METRES, 0.002, "... has the Earth at 1.85 au");
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();          # so that fl_live_count counts
+    var live = fl_live_count();
+    engulfed();
+    assert_eq(fl_live_count(), live, "nothing is left behind");
+    assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

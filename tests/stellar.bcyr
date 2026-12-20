@@ -1,0 +1,61 @@
+# stellar.bcyr — what the bridge to tara costs (ADR 013).
+
+include "dist/falak.cyr"
+include "lib/tara.cyr"
+include "src/stellar_data.cyr"
+include "src/stellar.cyr"
+
+const WINDOWS = 15;       # the least of these is the figure to read on a busy host
+
+var out: f64[6];
+var sink = 0;
+var sun: i64[9];          # a TaraStar
+var near: f64[6];         # an orbit of 0.05 au
+var far: f64[6];          # the Earth's
+
+# One bench by number; 0 is the loop's floor.
+fn call(which): i64 {
+    if (which == 0) { return 0; }
+    if (which == 1) { return falak_stellar_habitable_zone(&out, &sun, 0); }
+    if (which == 2) { return falak_stellar_insolation(&out, &sun, &far, 0); }
+    if (which == 3) { return falak_stellar_radial_velocity(&out, &sun, &far, 5972200000000000000000000.0, 0); }
+    if (which == 4) { return falak_stellar_transit(&out, &sun, &near, 71492000.0, 0); }
+    return falak_stellar_engulfment(&out, 1.0, TARA_Z_SUN, &far, 0);
+}
+
+# Times WINDOWS windows of `calls` calls of bench `which`.
+fn measure(name, which, calls) {
+    var b = bench_new(name);
+    var w = 0;
+    while (w < WINDOWS) {
+        var i = 0;
+        bench_batch_start(b);
+        while (i < calls) {
+            sink = sink + call(which) + load64(&out);
+            i = i + 1;
+        }
+        bench_batch_stop(b, calls);
+        w = w + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# Runs the benches.
+fn main(): i64 {
+    alloc_init();
+    if (tara_star_sun(&sun, 0) != TARA_ERR_NONE) { return 1; }
+    falak_orbital_elements_new(&near, 0.05 * FALAK_AU_METRES, 0.2, 1.55, 0.3, 1.2, 0.0, 0);
+    falak_orbital_elements_new(&far, FALAK_AU_METRES, 0.0167, 1.2, 0.3, 1.8, 0.7, 0);
+    measure("stellar_floor", 0, 16384);
+    measure("stellar_habitable_zone", 1, 16384);
+    measure("stellar_insolation", 2, 16384);
+    measure("stellar_radial_velocity", 3, 4096);
+    measure("stellar_transit", 4, 512);
+    measure("stellar_engulfment", 5, 2);
+    if (sink == 1) { println("sink"); }
+    return 0;
+}
+
+var exit_code = main();
+sys_exit_group(exit_code);

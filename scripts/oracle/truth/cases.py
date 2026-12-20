@@ -8,13 +8,14 @@ gives the truth what must not change with them: a branch, or a start beside the 
 import math
 from typing import Callable, NamedTuple
 
-from model import bridge, cr3bp, ephemeris, frame, kepler, maneuver, nbody, orbit, perturbation, propagate, soorat, transfer, v110
+from model import bridge, cr3bp, ephemeris, frame, kepler, maneuver, nbody, orbit, perturbation, propagate, soorat, stellar, transfer, v110
 from model.num import FalakError
 
 from . import forces as F
 from . import motion as M
 from . import real as TR
 from . import sky as S
+from . import stellar as ST
 from . import transfers as R
 
 PI, TAU = math.pi, 2 * math.pi
@@ -410,7 +411,46 @@ def any_conic(r):
     return elements(r) if r.random() < 0.5 else elements_open(r, 0.2)
 
 
+# ── stars and planets ───────────────────────────────────────────────────────────────────────────────────────────────
+
+def planet_orbit(r):
+    """a, e, i, ω, ν of a planet, from a hundredth of an au to a thousand."""
+    return lg(r, 1.5e9, 1.5e14), r.choice((0.0, lg(r, 1e-12, 1e-2), r.uniform(0.0, 0.95))), tilt(r), turn(r), turn(r)
+
+
+def star_light(r):
+    return lg(r, 1e-4, 1e5)
+
+
+def crossing(r):
+    """A star, an orbit and a planet, nine times in ten so that it crosses: M, R (the Sun's), a, e, i, ω, the planet's radius (m)."""
+    m, size = lg(r, 0.08, 20.0), lg(r, 0.01, 30.0)
+    rs = size * 6.957e8
+    planet = rs * r.choice((lg(r, 1e-3, 0.2), r.uniform(0.2, 0.9), r.uniform(1.0, 5.0)))
+    e, w = r.choice((0.0, lg(r, 1e-12, 1e-2), r.uniform(0.0, 0.95))), turn(r)
+    a = (rs + planet) / (1.0 - e) * r.choice((1.0 + lg(r, 1e-3, 1.0), lg(r, 2.0, 1e5)))
+    there = a * (1.0 - e * e) / (1.0 + e * math.sin(w))
+    b = r.choice((0.0, r.uniform(0.0, 1.2) * (1.0 + planet / rs), (1.0 + planet / rs) * (1.0 - lg(r, 1e-6, 0.1)), abs(1.0 - planet / rs) * (1.0 + sgn(r) * lg(r, 1e-6, 0.1))))
+    c = b * rs / there
+    i = tilt(r) if c > 1.0 or r.random() < 0.05 else r.choice((1.0, -1.0)) * math.asin(c) + PI / 2
+    return m, size, a, e, i, w, planet
+
+
+def star_orbit(a, e, i=0.5, w=0.5, nu=0.5):
+    return orbit.OrbitalElements(a, e, i, 0.5, w, nu)
+
+
 CASES = [
+    # the bridge to tara
+    Case("stellar.habitable_zone", lambda r: (r.uniform(2600.0, 7200.0), star_light(r)), stellar.habitable_zone, ST.habitable_zone, "rrrr"),
+    Case("stellar.insolation", lambda r: (star_light(r), *planet_orbit(r)[:2]), lambda l, a, e: stellar.insolation(l, star_orbit(a, e)), ST.insolation, "r"),
+    Case("stellar.equilibrium_temperature", lambda r: (star_light(r), *planet_orbit(r)[:2], r.choice((0.0, r.uniform(0.0, 1.0)))),
+         lambda l, a, e, d: stellar.equilibrium_temperature(l, star_orbit(a, e), d), ST.equilibrium_temperature, "r"),
+    Case("stellar.radial_velocity", lambda r: (lg(r, 0.08, 20.0), *planet_orbit(r), lg(r, 1e20, 1e29)),
+         lambda m, a, e, i, w, nu, p: stellar.radial_velocity(m, star_orbit(a, e, i, w, nu), p), ST.radial_velocity, "rr"),
+    Case("stellar.orbit_after_mass_loss", lambda r: (planet_orbit(r)[0], lg(r, 0.08, 20.0), lg(r, 0.08, 20.0)),
+         lambda a, m, n: stellar.orbit_after_mass_loss(star_orbit(a, 0.1), m, n)[:1], ST.orbit_after_mass_loss, "r"),
+    Case("stellar.transit", crossing, lambda m, s, a, e, i, w, p: stellar.transit(m, s, star_orbit(a, e, i, w), p), ST.transit, "rrrrr", 2),
     # orbit, kepler
     Case("orbit.distances", lambda r: any_conic(r)[:2], orbit_distances, M.distances, "rrr", e_at=1),
     Case("kepler.orbital_period", lambda r: (sma(r), mu_(r)), kepler.orbital_period, M.orbital_period, "r"),

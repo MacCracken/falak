@@ -39,10 +39,39 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M8: the soorat structs | done 2026-12-19 (c1da6b4). **M8 is complete**, and with it the surface: 390 of 390 items |
 | M9: the release | done 2026-12-19 (fb00940). **M9 is complete** |
 | `VERSION` 2.0.0, by the maintainer's word | done 2026-12-19 (2c4e05c), and released. The zugot recipe and the agnosticos page followed |
-| The audit of 2.0.0 and its repairs; `VERSION` 2.0.1, by the maintainer's word | done 2026-12-20, to be committed and tagged. All 89 gate steps pass on this tree in 380 s, none skipped |
+| The audit of 2.0.0 and its repairs; `VERSION` 2.0.1, by the maintainer's word | done 2026-12-20 (de3b0b6), and released. The zugot recipe and the agnosticos page name it |
+| 2.1.0 part 1: `rust-old/` deleted, and the bridges' designs (ADRs 012 to 014) | done 2026-12-20, to be committed; the ADRs are accepted |
+| 2.1.0 part 2: the stellar bridge, to tara | done 2026-12-20, to be committed |
+| 2.1.0 part 3: the physics bridge, to impetus | next |
+| 2.1.0 part 4: the release | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### 2.1.0 part 2, 2026-12-20
+
+- **The stellar bridge** is `dist/falak-stellar.cyr`: seven functions on tara 2.1.1 ([ADR 013](../adr/013-stellar-bridge.md), [guide](../guides/bridges.md)). `dist/falak.cyr` is the same to the byte.
+- **Exact values**: 1,992 rows of six closed forms, none past the bound; the worst is 3.26 of 16, for a transit. **2,966 golden rows** are bit for bit the model's on three targets.
+- **Published figures**: 1361 W/m² and 254.0 K at the Earth, the zone from 0.95 au, the Earth's transit of 84 ppm and 13 hours, Jupiter's 12.5 m/s, and HD 209458 b's depth, length and speed.
+- **Three suites, 1,077 assertions.** `tests/stellar.tcyr` has the rows, those figures, transits and speeds against the planet followed by falak's own motion, JSON, refusals, the corners of every argument of the ageing star, and memory that runs out at
+  each place. `tests/engulfment.tcyr` and `tests/engulfment_peaks.tcyr` have the ageing star. They were one suite until the gate's first run, which it made too slow for the 300 s that a suite has under qemu.
+- **The ageing star was wrong three times** before it was right. A sample of ages spread by a star of constant mass missed the largest size of half the stars looked at, by up to half of it, and the suite's own search was
+  spaced the same way. What holds it now is 613,030 ages that tara was asked for one by one, for 432 stars and 7,344 planets: all agree to the year but one star, 1.9 % short of a second top that tara's steps make.
+- **Planted faults**: the bridge's lines were made wrong in turn, some 200 faults over the search's versions. Those that pass now change nothing: they are guards, early ends, or ways that the search recovers by.
+- **Found by reading it once more**: for an orbit near the largest f64, the ageing star's function gave a success with nothing in it. It is refused now, and 54 corners of the arguments are tested.
+- **ADR 012 is amended**: a bridge may use falak's own private helpers, since both come from one tag. It had said public names only, of both sides.
+- **The gate**: all 95 steps pass in 802 s on a busy host, none skipped; 100 % of the 295 public functions run. The six new steps are the example on three targets.
+- **Not timed on a quiet host**: another session was benchmarking. On the busy one a transit took 16 µs, a habitable zone 0.19 µs, and an ageing star some 40 to 170 ms, nearly all of it tara's.
+
+### 2.1.0 part 1, 2026-12-20
+
+- **`rust-old/` is deleted**, by the maintainer's word. Its 37 files are at the tags `1.1.0` and `2.0.1`. The 214 facts recorded of it are the spec now, held to their sha256 by `spec_facts.py --check`, and the 550 lines
+  that parsed Rust went with it. Every tool gives what it gave before.
+- **Three designs**, accepted the same day: [how the bridges are built](../adr/012-how-bridges-are-built.md), [the stellar one](../adr/013-stellar-bridge.md) and [the physics one](../adr/014-physics-bridge.md). A probe built falak with tara and impetus into
+  one program on three targets, with no name in common and no warning, and held the designs' formulas to published values.
+- **What the probe decided**: giving impetus the pull in two halves, before and after its step, is 600 times closer over a turn than a force for the step: 2.4 mm against 1.5 m.
+- **badal is still Rust**, so its bridge waits on the roadmap.
+- **The gate**: all 89 steps pass in 392 s, none skipped.
 
 ### The audit of 2.0.0, 2026-12-19
 
@@ -477,21 +506,22 @@ The P(-1) pass. What was looked at and all 19 findings are in the [audit's recor
 
 ## Source
 
-- **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
+- **Rust spec**: 214 recorded facts of 1.1.0, in `scripts/oracle/spec_facts.txt`. Frozen. Its 17,453 lines, of which 5,155 are library code, are at the tag `1.1.0`.
 - **Cyrius port**: twenty-eight modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
   `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated), `ephemeris`, `perturbation`,
   `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert`, `nbody`, `barnes_hut`, `propagate`, `mean_elements`, `soorat` and `bridge`.
+- **Bridges**: `stellar_data` (generated) and `stellar` in `dist/falak-stellar.cyr`.
 
 ## Tests
 
-5,121 assertions in twenty-three suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 249, `foundation` 129, `frame` 70, `integration` 27,
+6,198 assertions in twenty-six suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `engulfment` 106, `engulfment_peaks` 154, `ephemeris` 249, `foundation` 129, `frame` 70, `integration` 27,
 `kepler` 61, `lambert` 201, `logging` 48, `maneuver` 143, `mathx` 16, `mean_elements` 576, `nbody` 290, `numtext` 60,
-`orbit` 62, `parity` 21, `perturbation` 48, `propagate` 1,851, `soorat` 225, `state` 92, `transfer` 149. They replay 63,026 golden rows. Two fuzz harnesses. The Rust test ledger is complete: 403 of 403 (389 unit, 5 integration,
+`orbit` 62, `parity` 21, `perturbation` 48, `propagate` 1,851, `soorat` 225, `state` 92, `stellar` 817, `transfer` 149. They replay 65,992 golden rows. Two fuzz harnesses. The Rust test ledger is complete: 403 of 403 (389 unit, 5 integration,
 9 doc), 42 of 42 benches and 5 of 5 examples.
 
 ## Dependencies
 
-stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita, bayan, float_text, freelist, sakshi; for tests, assert and bench.
+The core, the stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita, bayan, float_text, freelist, sakshi; for tests, assert and bench. The stellar bridge stands on tara 2.1.1 too, an optional dependency that `lib/` holds.
 
 ## Consumers
 
@@ -500,5 +530,4 @@ the repairs are done (plan §12).
 
 ## Next
 
-**The tag `2.0.1`**, the maintainer's; then the zugot recipe and the agnosticos page follow it. `rust-old/` is the maintainer's to delete now, and after that come
-bridges and consumers (port plan §12).
+**2.1.0 part 2**, the stellar bridge, once ADRs 012 and 013 are accepted: its exact values and model first, then `src/stellar.cyr`, its bundle, rows, tests, benches, example and guide.

@@ -100,6 +100,9 @@ SOURCES = {
     **{f"horizons_{name}.txt": (HORIZONS[name], _horizons(str(k), "500@10", "JD2378496.5", "7d", "AU-D"),
                                 f"JPL Horizons, DE441: {name} from the Sun, J2000 ecliptic, every 7 days over 1800–2050")
        for k, name in enumerate(("mercury", "venus", "emb", "mars", "jupiter", "saturn"), 1)},
+    "kopparapu2014.tar.gz": (
+        "69f2b8a31dddd5673efac7913c5640266cc2627da03087168d13ee714f6613fd", "https://arxiv.org/e-print/1404.5292",
+        "Kopparapu et al. (2014), ApJ 787 L29: the habitable zone's limits, Table 1 in the paper's own TeX. Read for its numbers only"),
     "horizons_moon.txt": (HORIZONS["moon"], _horizons("301", "500@399", "JD2433282.5", "1d", "KM-S"),
                           "JPL Horizons, DE441: the Moon from the Earth, J2000 ecliptic, every day over 1950–2050"),
 }
@@ -265,6 +268,22 @@ def iau2015_b3():
         out[key] = f"{a}.{b}e{e}"
     out["S"], out["T"] = one(r"1 S N [^=]{0,12}=(\d+)W", t), one(r"1 T N e[^=]{0,12}=(\d+)K", t)
     return out
+
+
+@reader
+def kopparapu2014():
+    """{limit: the stellar flux there for the Sun, then its four coefficients by power of T − 5780 K}, for a planet of one Earth's mass."""
+    with tarfile.open(DOWNLOADS / "kopparapu2014.tar.gz") as t:
+        tex = t.extractfile("ms.tex").read().decode("latin-1")
+    if one(r"T_\{\\star\} = T_\{eff\} - (\d+)\$ K", tex) != "5780" or one(r"in the range \$(\d+)\$ K \$ \\le T_\{eff\} \\le (\d+)\$ K", tex) != ("2600", "7200"):
+        raise ValueError("the fit's origin or its range has changed")
+    rows = []
+    for name in (r"S_\{eff\\odot\}\$ ", *(rf"{c}\$ " for c in "abcd")):
+        cells = one(rf"\n *\$ ?{name}\(\$1\$ M\$_\{{\\oplus\}}\$\) ?&([^\\]*(?:\\times[^\\]*)*)\\\\", tex).split("&")
+        rows.append([number(re.sub(r"\s*\\times\s*10\^\{(-?\d+)\}", r"e\1", c).replace("$", "")) for c in cells])
+    if [len(r) for r in rows] != [4] * 5:
+        raise ValueError(f"not four limits a row: {rows}")
+    return {limit: [r[k] for r in rows] for k, limit in enumerate(("recent_venus", "runaway_greenhouse", "maximum_greenhouse", "early_mars"))}
 
 
 @reader

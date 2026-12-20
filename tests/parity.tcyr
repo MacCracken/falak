@@ -36,24 +36,13 @@ include "src/soorat.cyr"
 include "src/bridge.cyr"
 include "tests/parity_const.cyr"
 include "tests/parity_core.cyr"
+include "tests/parity_code.cyr"
 include "tests/parity_fns.cyr"
 include "tests/cluster.cyr"
 include "tests/parity_nbody.cyr"
 include "tests/parity_propagate.cyr"
 include "tests/parity_soorat.cyr"
 include "tests/parity_json.cyr"
-
-# Records an f64 output.
-fn _par_got_f(x: f64): i64 {
-    return _par_got(102, load64(&x));
-}
-
-# Records the bytes of `b` as a text output, copied so that the buffer can be dropped.
-fn _par_got_buf(b: *FalakBuf): i64 {
-    var p = alloc(b.len + 1);
-    memcpy(p, b.ptr, b.len);
-    return _par_got_bytes(115, p, b.len);
-}
 
 # constants: `<file>::<NAME>`, with a table's cell as its input.
 fn _par_constants(fp, n): i64 {
@@ -121,56 +110,6 @@ fn _par_text(fp, n): i64 {
     if (_par_eq(fp, n, "{}") == 1) { return 1 + _par_got_bytes(115, out, _falak_display(x, out)); }
     if (_par_eq(fp, n, "{:.4}") == 1) { return 1 + _par_got_bytes(115, out, fmt_float_fixed_buf(load64(&x), out, 4)); }
     if (_par_eq(fp, n, "{:.3e}") == 1) { return 1 + _par_got_bytes(115, out, fmt_float_exp_buf(load64(&x), out, 3)); }
-    return 0;
-}
-
-# The FALAK_ERR_* code that input k, an `e:FalakError.<Variant>` token, names, or -1.
-#must_use
-fn _par_error_code(k): i64 {
-    var c = _par_in_enum(k, &falak_error_name, FALAK_ERR_BUFFER_TOO_SMALL + 1);
-    if (c == FALAK_ERR_NONE) { return 0 - 1; }
-    return c;
-}
-
-# error: what a check gave: 0 or the f64 it lets through, or its error's variant and Display text.
-fn _par_got_check(e, through, x: f64, err: *FalakError, out: *FalakBuf): i64 {
-    if (e == FALAK_ERR_NONE) {
-        if (through == 1) { return _par_got_f(x); }
-        return _par_got(105, 0);
-    }
-    var name = "another code in the record";
-    if (err.code == e) { name = falak_error_name(e); }
-    _par_got_bytes(69, name, strlen(name));
-    if (falak_error_display(err, out) == FALAK_ERR_NONE) { _par_got_buf(out); }
-    return 0;
-}
-
-# A function that can fail: its result's values, of which `kinds` has a letter each, or its error's variant and Display
-# text. f is an f64, i an integer, s an eclipse's state and o an Option, which is two cells. A refusal that touched the
-# output is recorded as one value too many.
-fn _par_got_code(e, cells, kinds: cstring, err: *FalakError, text: *FalakBuf): i64 {
-    var at = cells;
-    while (load8(kinds) != 0) {
-        var kind = load8(kinds);
-        var x: f64 = load64(at);
-        if (kind == 111) {
-            at = at + 8;
-            if (e == FALAK_ERR_NONE && load64(at - 8) == 0) { kind = 110; }
-            x = load64(at);
-        }
-        if (e != FALAK_ERR_NONE) {
-            if (x != 7.0) { _par_got_f(x); }
-        } elif (kind == 105 || kind == 110) {
-            _par_got(kind, load64(at));
-        } elif (kind == 115) {
-            _par_got_enum("EclipseState.", _falak_eclipse_state_name(load64(at)));
-        } else {
-            _par_got_f(x);
-        }
-        at = at + 8;
-        kinds = kinds + 1;
-    }
-    if (e != FALAK_ERR_NONE) { _par_got_check(e, 0, 0.0, err, text); }
     return 0;
 }
 

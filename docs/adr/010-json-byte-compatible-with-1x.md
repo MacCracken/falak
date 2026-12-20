@@ -24,8 +24,7 @@ its reader keeps:
 
 `FalakError` has no JSON in 1.1.0 and gets none.
 
-**The versions that define 1.x's bytes**, recorded from `rust-old/Cargo.lock` so they outlive it (the lockfile is not
-tracked in git):
+**The versions that define 1.x's bytes**, recorded from 1.1.0's `Cargo.lock`, which git never held:
 
 | Crate | Version | sha256 in the lockfile |
 |---|---|---|

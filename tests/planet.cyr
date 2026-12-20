@@ -1,0 +1,21 @@
+# planet.cyr — what the suites of the stellar bridge share: a planet, a star's nearness to it, and a comparison.
+
+# Asserts that `got` is within the part `part` of `want`.
+fn about(got: f64, want: f64, part: f64, what: cstring): i64 {
+    return assert(f64_abs(got / want - 1.0) < part, what);
+}
+
+# Makes `out` the elements of a planet, the semi-major axis in au.
+fn planet(out: *FalakOrbitalElements, au: f64, e: f64, i: f64, argp: f64, nu: f64): i64 {
+    var code = falak_orbital_elements_new(out, au * FALAK_AU_METRES, e, i, 0.3, argp, nu, 0);
+    return assert_eq(code, FALAK_ERR_NONE, "a planet");
+}
+
+# The star's radius over the planet's periapsis at an age, each worked out alone.
+fn near_at(model: *TaraSseModel, mass: f64, el: *FalakOrbitalElements, age: f64): f64 {
+    var s: TaraStellarState;
+    var then: FalakOrbitalElements;
+    if (tara_sse_model_evolve(&s, model, mass, age) != TARA_ERR_NONE || !(s.mass_solar > 0.0)) { return 0.0; }
+    falak_stellar_orbit_after_mass_loss(&then, el, mass, s.mass_solar, 0);
+    return s.radius_solar * TARA_R_SUN / falak_orbital_elements_periapsis(&then);
+}

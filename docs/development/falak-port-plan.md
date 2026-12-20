@@ -438,13 +438,15 @@ cyrius's `issues/` or `proposals/`, and `G/` for ganita's `issues/`.
 **The order is the maintainer's** (2026-12-18): the port, then the audit and its repairs, then bridges and consumers.
 Steps 2 and 3 start only when step 1 is done.
 
-1. **2.0.x, audit and repairs**: the post-release audit every sibling needed, and the fixes it calls for. Then the
-   maintainer deletes `rust-old/`.
+1. **2.0.x, audit and repairs**: the post-release audit every sibling needed, and the fixes it calls for. Done as 2.0.1.
+   `rust-old/` is deleted with 2.1.0, by the maintainer's word (2026-12-20).
 2. **2.1.0, bridges.** Each gets its own ADR, golden rows and a bundle of its own beside `dist/falak.cyr`, as tara's
    ADR 006 describes:
    - `physics`, to impetus (Cyrius 2.0.0);
    - tara (Cyrius 2.1.0 in its repository);
-   - badal only after its own port: it is still Rust (1.1.1).
+   - badal only after its own port: it is still Rust (1.1.1), so it waits on the [roadmap](roadmap.md).
+
+   In four parts: `rust-old/` goes and the designs are written (ADRs 012 to 014); the stellar bridge; the physics bridge; the release.
 3. **Consumer corrections.** jyotish's `orbital` feature, when jyotish ports; soorat, for the visualization structs;
    kiran and joshua, when they have a Cyrius repository. `docs/guides/migration-2.0.md` is what each works from. Until
    then the Rust ones stay on crates.io 1.x (D19).

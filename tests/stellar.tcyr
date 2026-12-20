@@ -1,0 +1,462 @@
+# stellar.tcyr — the bridge to tara (ADR 013), as a program has it: falak's bundle, tara's, then the bridge. The golden
+# module `stellar` is replayed here. Beside it: published figures, and the same things by falak's own motion. What
+# becomes of a planet as its star ages is in tests/engulfment.tcyr and tests/engulfment_peaks.tcyr.
+
+include "dist/falak.cyr"
+include "lib/tara.cyr"
+include "src/stellar_data.cyr"
+include "src/stellar.cyr"
+include "tests/planet.cyr"
+include "tests/parity_core.cyr"
+include "tests/parity_code.cyr"
+
+const HOUR = 3600.0;
+const R_JUPITER = 71492000.0;
+
+# Asserts that `err` holds `want`, and empties it.
+fn says(err: *FalakError, want: cstring, what: cstring): i64 {
+    var text: FalakBuf;
+    falak_buf_init(&text, 0);
+    var e = falak_error_display(err, &text);
+    assert(e == FALAK_ERR_NONE && text.len == strlen(want) && memeq(text.ptr, want, text.len) == 1, what);
+    falak_buf_drop(&text);
+    return falak_error_drop(err);
+}
+
+# Makes `out` a star of these values, in the Sun's units and kelvins.
+fn a_star(out: *TaraStar, mass: f64, radius: f64, temperature: f64, light: f64): i64 {
+    memset(out, 0, sizeof(TaraStar));
+    out.mass_solar = mass;
+    out.radius_solar = radius;
+    out.temperature_k = temperature;
+    out.luminosity_solar = light;
+    return 0;
+}
+
+# ── the golden rows ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Input k of the row.
+fn arg(k): f64 {
+    return load64(&_par_in_val + 8 * k);
+}
+
+# Runs one row's function: 1, or 0 for a function this suite does not know.
+fn _par_dispatch(fp, n): i64 {
+    var out: f64[6];
+    var star: TaraStar;
+    var err: FalakError;
+    var text: FalakBuf;
+    var at = &_par_in_val;
+    var k = 0;
+    while (k < 6) {
+        out[k] = 7.0;
+        k = k + 1;
+    }
+    falak_error_init(&err, 0);
+    falak_buf_init(&text, 0);
+    a_star(&star, 1.0, 1.0, 5772.0, arg(0));
+    var code = 0;
+    var kinds = "f";
+    var known = 1;
+    if (_par_eq(fp, n, "stellar::habitable_zone") == 1) {
+        star.temperature_k = arg(0);
+        star.luminosity_solar = arg(1);
+        code = falak_stellar_habitable_zone(&out, &star, &err);
+        kinds = "ffff";
+    } elif (_par_eq(fp, n, "stellar::insolation") == 1) {
+        code = falak_stellar_insolation(&out, &star, at + 8, &err);
+    } elif (_par_eq(fp, n, "stellar::equilibrium_temperature") == 1) {
+        code = falak_stellar_equilibrium_temperature(&out, &star, at + 8, arg(7), &err);
+    } elif (_par_eq(fp, n, "stellar::radial_velocity") == 1) {
+        star.mass_solar = arg(0);
+        code = falak_stellar_radial_velocity(&out, &star, at + 8, arg(7), &err);
+        kinds = "ff";
+    } elif (_par_eq(fp, n, "stellar::transit") == 1) {
+        star.mass_solar = arg(0);
+        star.radius_solar = arg(1);
+        code = falak_stellar_transit(&out, &star, at + 16, arg(8), &err);
+        kinds = "fffff";
+    } elif (_par_eq(fp, n, "stellar::orbit_after_mass_loss") == 1) {
+        code = falak_stellar_orbit_after_mass_loss(&out, at, arg(6), arg(7), &err);
+        kinds = "ffffff";
+    } else {
+        known = 0;
+    }
+    if (known == 1) { _par_got_code(code, &out, kinds, &err, &text); }
+    falak_buf_drop(&text);
+    falak_error_drop(&err);
+    return known;
+}
+
+# The module's rows, each bit for bit.
+fn rows() {
+    test_group("golden corpus (python3 -I -B scripts/oracle/gen.py --write . writes it)");
+    assert(_par_file("tests/golden/stellar.tsv") > 2900, "the module stellar");
+    _par_summary();
+    assert_eq(_par_failed, 0, "every golden row is bit-identical");
+    return assert_eq(_par_ok, _par_rows, "every golden row was judged");
+}
+
+# ── published figures ───────────────────────────────────────────────────────────────────────────────────────────────
+
+# The Sun with its planets, and the first planet that was seen to cross its star.
+fn published() {
+    test_group("published figures");
+    var sun: TaraStar;
+    var el: FalakOrbitalElements;
+    assert_eq(tara_star_sun(&sun, 0), TARA_ERR_NONE, "the Sun");
+    var x: f64 = 0.0;
+    planet(&el, 1.0, 0.0167, _FALAK_FRAC_PI_2, 1.8, 0.0);
+    falak_stellar_insolation(&x, &sun, &el, 0);
+    about(x, 1361.0, 0.001, "1361 W/m² at the Earth (IAU 2015)");
+    falak_stellar_equilibrium_temperature(&x, &sun, &el, 0.306, 0);
+    assert(f64_abs(x - 254.0) < 0.1, "... 254.0 K (NASA's fact sheet)");
+    var zone: FalakHabitableZone;
+    falak_stellar_habitable_zone(&zone, &sun, 0);
+    assert(f64_abs(zone.runaway_greenhouse / FALAK_AU_METRES - 0.95) < 0.005, "the zone begins at 0.95 au (the paper)");
+    var t: FalakTransit;
+    planet(&el, 1.0, 0.0, _FALAK_FRAC_PI_2, 0.0, 0.0);
+    falak_stellar_transit(&t, &sun, &el, 6378100.0, 0);
+    about(t.depth, 0.000084, 0.002, "the Earth hides 84 ppm of the Sun");
+    about(t.duration, 13.0 * HOUR, 0.01, "... for 13 hours");
+    about(t.probability, 0.0047, 0.005, "... and 0.47 % of all observers see it");
+    var v: f64[2];
+    planet(&el, 5.2026, 0.0485, _FALAK_FRAC_PI_2, 0.0, 0.0);
+    falak_stellar_radial_velocity(&v, &sun, &el, 1898130000000000000000000000.0, 0);
+    about(v[1], 12.5, 0.005, "Jupiter moves the Sun at 12.5 m/s");
+    planet(&el, 1.0, 0.0167, _FALAK_FRAC_PI_2, 0.0, 0.0);
+    falak_stellar_radial_velocity(&v, &sun, &el, 5972200000000000000000000.0, 0);
+    about(v[1], 0.09, 0.01, "the Earth at 9 cm/s");
+    # HD 209458 b (Torres, Winn & Holman 2008): a of 0.04707 au, i of 86.71°, 1.359 of Jupiter's radius and 0.685 of its
+    # mass, about a star of 1.119 solar masses and 1.155 radii.
+    var host: TaraStar;
+    a_star(&host, 1.119, 1.155, 6065.0, 1.62);
+    planet(&el, 0.04707, 0.0, _falak_to_radians(86.71), 0.0, 0.0);
+    falak_stellar_transit(&t, &host, &el, 1.359 * R_JUPITER, 0);
+    about(t.depth, 0.0146, 0.01, "HD 209458 b hides 1.46 % of its star");
+    about(t.duration, 3.07 * HOUR, 0.01, "... for 3.07 hours");
+    assert(f64_abs(t.impact_parameter - 0.507) < 0.01, "... passing half way out");
+    falak_stellar_radial_velocity(&v, &host, &el, 0.685 * 1898130000000000000000000000.0, 0);
+    return about(v[1], 84.3, 0.01, "... which it moves at 84 m/s");
+}
+
+# ── the same by falak's own motion ──────────────────────────────────────────────────────────────────────────────────
+
+# How far the planet is from its star on the sky, `after` seconds past the place of its elements, and whether it is in
+# front of it (1) or behind.
+fn beside(el: *FalakOrbitalElements, mu: f64, after: f64): (f64, i64) {
+    var s: FalakStateVector;
+    if (falak_propagate_kepler_to_state(&s, el, mu, after, 0) != FALAK_ERR_NONE) { return (F64_NAN, 0); }
+    return (_falak_hypot(s.position.x, s.position.y), s.position.z > 0.0);
+}
+
+# The times of a transit by following the planet: the first and last seconds at which the discs touch.
+fn followed() {
+    test_group("transits by following the planet");
+    var star: TaraStar;
+    var el: FalakOrbitalElements;
+    var t: FalakTransit;
+    var shapes: f64[20];
+    # e, ω, and the impact parameter aimed at: five orbits of 0.05 au
+    shapes[0] = 0.0;
+    shapes[1] = 0.0;
+    shapes[2] = 0.0;
+    shapes[3] = 0.3;
+    shapes[4] = 1.0;
+    shapes[5] = 0.4;
+    shapes[6] = 0.6;
+    shapes[7] = 4.0;
+    shapes[8] = 0.7;
+    shapes[9] = 0.6;
+    shapes[10] = 2.0;
+    shapes[11] = 0.95;
+    shapes[12] = 0.1;
+    shapes[13] = 5.5;
+    shapes[14] = 1.02;
+    a_star(&star, 1.0, 1.0, 5772.0, 1.0);
+    var mu: f64 = tara_stellar_mass_solar_to_mu(1.0);
+    var k = 0;
+    while (k < 5) {
+        var e: f64 = shapes[3 * k];
+        var w: f64 = shapes[3 * k + 1];
+        var a: f64 = 0.05 * FALAK_AU_METRES;
+        var sw: f64 = _falak_sin(w);
+        var there: f64 = a * (1.0 - e * e) / (1.0 + e * sw);
+        var tilt: f64 = _falak_acos(shapes[3 * k + 2] * TARA_R_SUN / there);
+        # From the conjunction, ν = π/2 − ω.
+        falak_orbital_elements_new(&el, a, e, tilt, 0.3, w, _FALAK_FRAC_PI_2 - w, 0);
+        assert_eq(falak_stellar_transit(&t, &star, &el, R_JUPITER, 0), FALAK_ERR_NONE, "a transit");
+        var both: f64 = TARA_R_SUN + R_JUPITER;
+        var inner: f64 = TARA_R_SUN - R_JUPITER;
+        var step: f64 = 4.0;
+        var first: f64 = 0.0;
+        var last: f64 = 0.0;
+        var whole: f64 = 0.0;
+        var least: f64 = both;
+        var at: f64 = -10000.0;
+        while (at < 10000.0) {
+            var apart, front = beside(&el, mu, at);
+            if (apart < both && front == 1) {
+                if (first == 0.0) { first = at; }
+                last = at;
+                least = _falak_min(least, apart);
+                if (apart < inner) { whole = whole + step; }
+            }
+            at = at + step;
+        }
+        assert(f64_abs(t.duration - (last - first)) <= 2.0 * step, "... lasts as long as the discs touch");
+        assert(f64_abs(t.full_duration - whole) <= 2.0 * step, "... and as long as the planet is whole inside");
+        assert(f64_abs(t.impact_parameter - least / TARA_R_SUN) < 0.0001, "... and comes as near the middle");
+        k = k + 1;
+    }
+    # Beside its star it hides nothing, and the chance that others see it is what it was.
+    falak_orbital_elements_new(&el, 0.05 * FALAK_AU_METRES, 0.1, 1.0, 0.0, 0.0, 0.0, 0);
+    var chance: f64 = t.probability;
+    falak_stellar_transit(&t, &star, &el, R_JUPITER, 0);
+    assert(t.depth == 0.0 && t.duration == 0.0 && t.full_duration == 0.0, "a planet that passes beside its star");
+    assert(t.probability == chance, "... is as likely to cross it for others");
+    # A planet larger than its star hides all of it.
+    a_star(&star, 0.6, 0.0131, 10000.0, 0.0003);
+    falak_orbital_elements_new(&el, 0.02 * FALAK_AU_METRES, 0.0, _FALAK_FRAC_PI_2, 0.0, 0.0, 0.0, 0);
+    falak_stellar_transit(&t, &star, &el, R_JUPITER, 0);
+    var dark = t.depth == 1.0 && t.full_duration == 0.0 && t.duration > 0.0;
+    return assert(dark, "a white dwarf goes out behind a giant");
+}
+
+# The star's speed is its planet's towards the observer, by the ratio of their masses; and a mean over an orbit of
+# 1/r² is what the light has.
+fn moved() {
+    test_group("a star's speed and a planet's light by following the planet");
+    var star: TaraStar;
+    var el: FalakOrbitalElements;
+    var s: FalakStateVector;
+    var v: f64[2];
+    a_star(&star, 0.8, 0.7, 5000.0, 0.4);
+    var heavy: f64 = 5000000000000000000000000000.0;
+    var pull: f64 = FALAK_G * heavy;
+    var both: f64 = tara_stellar_mass_solar_to_mu(0.8) + pull;
+    var wrong = 0;
+    var most: f64 = 0.0;
+    var k = 0;
+    while (k < 720) {
+        planet(&el, 0.3, 0.45, 1.1, 2.2, _FALAK_TAU * f64_from(k) / 720.0);
+        falak_stellar_radial_velocity(&v, &star, &el, heavy, 0);
+        falak_elements_to_state(&s, &el, both, 0);
+        var want: f64 = s.velocity.z * pull / both;
+        if (f64_abs(v[0] - want) > 0.000000001) { wrong = wrong + 1; }
+        most = _falak_max(most, v[0]);
+        k = k + 1;
+    }
+    assert_eq(wrong, 0, "all round an orbit");
+    var mean: f64 = _falak_cos(2.2);
+    about(most, v[1] * (1.0 + 0.45 * mean), 0.0001, "... and K is half of the swing");
+    var light: f64 = 0.0;
+    planet(&el, 0.3, 0.45, 1.1, 2.2, 0.0);
+    falak_stellar_insolation(&light, &star, &el, 0);
+    var mu: f64 = tara_stellar_mass_solar_to_mu(0.8);
+    var period: f64 = 0.0;
+    falak_orbital_period(&period, el.semi_major_axis, mu, 0);
+    var sum: f64 = 0.0;
+    k = 0;
+    while (k < 2000) {
+        falak_propagate_kepler_to_state(&s, &el, mu, period * f64_from(k) / 2000.0, 0);
+        sum = sum + 1.0 / _falak_dot(_falak_position(&s), _falak_position(&s));
+        k = k + 1;
+    }
+    var want: f64 = 0.4 * TARA_L_SUN / (4.0 * _FALAK_PI) * (sum / 2000.0);
+    return about(light, want, 0.000000000001, "the light is the mean over the time");
+}
+
+# ── what is refused, and the records ────────────────────────────────────────────────────────────────────────────────
+
+# Arguments that are none, with the reason, and what was there left alone.
+fn refusals() {
+    test_group("refusals");
+    var sun: TaraStar;
+    var el: FalakOrbitalElements;
+    var g: FalakEngulfment;
+    var err: FalakError;
+    a_star(&sun, 1.0, 1.0, 5772.0, 1.0);
+    falak_error_init(&err, 0);
+    planet(&el, 1.0, 0.0, 0.0, 0.0, 0.0);
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    memset(&g, 0, sizeof(FalakEngulfment));
+    g.age_years = 7.0;
+    assert_eq(falak_stellar_engulfment(&g, 0.05, 0.02, &el, &err), bad, "a star too light to burn");
+    var light = "invalid parameter: a star's life is known for masses from 0.1 to 100 of the Sun's, got 0.05";
+    says(&err, light, "... says so");
+    assert_eq(falak_stellar_engulfment(&g, 101.0, 0.02, &el, 0), bad, "one too heavy");
+    assert_eq(falak_stellar_engulfment(&g, -1.0, 0.02, &el, 0), bad, "one of less than nothing");
+    assert_eq(falak_stellar_engulfment(&g, 1.0, F64_NAN, &el, 0), FALAK_ERR_NON_FINITE, "metals that are a NaN");
+    el.eccentricity = -0.5;
+    assert_eq(falak_stellar_engulfment(&g, 1.0, 0.02, &el, 0), bad, "an orbit that is none");
+    assert(g.age_years == 7.0, "... and each leaves what was there");
+    var t: FalakTransit;
+    falak_orbital_elements_new(&el, 700000000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0);
+    assert_eq(falak_stellar_transit(&t, &sun, &el, 6000000.0, &err), bad, "a planet in its star");
+    var why = "invalid parameter: the planet touches its star: its periapsis is at 700000000 m, "
+        + "and the two radii are 701700000 m";
+    says(&err, why, "... says so");
+    falak_orbital_elements_new(&el, 701700000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0);
+    return assert_eq(falak_stellar_transit(&t, &sun, &el, 6000000.0, 0), bad, "... and one that just touches it");
+}
+
+# An ageing star at the corners of every argument: an answer of finite numbers, or a refusal that leaves what was there.
+fn corners() {
+    test_group("an ageing star at the ends of f64's range");
+    var sizes: f64[6];
+    var masses: f64[3];
+    var shapes: f64[3];
+    var tiny = 1;
+    var most = 0x7FEFFFFFFFFFFFFF;
+    var largest: f64 = load64(&most);
+    sizes[0] = load64(&tiny);
+    sizes[1] = 1.0;
+    sizes[2] = 1000000000000000.0;
+    sizes[3] = largest / 200.0;
+    sizes[4] = largest / 1.2;
+    sizes[5] = largest;
+    masses[0] = 0.1;
+    masses[1] = 1.0;
+    masses[2] = 100.0;
+    shapes[0] = 0.0;
+    shapes[1] = 0.5;
+    shapes[2] = 1.0 - F64_EPSILON / 2.0;
+    var refused = 0;
+    var reached = 0;
+    var wrong = 0;
+    var k = 0;
+    while (k < 54) {
+        var el: FalakOrbitalElements;
+        var g: FalakEngulfment;
+        var size: f64 = sizes[k / 9];
+        falak_orbital_elements_new(&el, size, shapes[k % 3], 0.0, 0.0, 0.0, 0.0, 0);
+        memset(&g, 0, sizeof(FalakEngulfment));
+        g.reached = 5;
+        g.age_years = 7.0;
+        var code = falak_stellar_engulfment(&g, masses[k / 3 % 3], TARA_Z_SUN, &el, 0);
+        if (code == FALAK_ERR_NONE) {
+            var good = f64_is_finite(g.age_years) == 1 && f64_is_finite(g.star_radius) == 1
+            && f64_is_finite(g.semi_major_axis) == 1 && g.star_radius > 0.0;
+            # The orbit never shrinks, but a tenth of the smallest f64 is 0.
+            if (g.semi_major_axis < size && k > 2) { good = 0; }
+            if (good == 0 || g.reached < 0 || g.reached > 1) { wrong = wrong + 1; }
+            if (g.reached != (k < 18 || k % 3 == 2 && k < 27)) { wrong = wrong + 1; }
+            # Inside the star at its birth.
+            if (g.reached == 1 && g.age_years != 0.0) { wrong = wrong + 1; }
+            reached = reached + g.reached;
+        } else {
+            if (code != FALAK_ERR_MATH || g.reached != 5 || g.age_years != 7.0) { wrong = wrong + 1; }
+            refused = refused + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(wrong, 0, "no answer is of infinities, and none is left behind by a refusal");
+    assert(refused > 5 && refused < 18, "... past what an f64 holds it is refused");
+    return assert(reached >= 18, "... and a planet inside its star is reached");
+}
+
+# Each record's JSON, written and read, and its equality.
+fn records() {
+    test_group("records");
+    var out: FalakBuf;
+    var back: FalakBuf;
+    falak_buf_init(&out, 0);
+    falak_buf_init(&back, 0);
+    var z: FalakHabitableZone;
+    var zone = "{\"recent_venus\":1.0,\"runaway_greenhouse\":2.5,"
+        + "\"maximum_greenhouse\":3.0,\"early_mars\":1e+22}";
+    assert_eq(falak_habitable_zone_from_json(&z, zone, strlen(zone), 0), FALAK_ERR_NONE, "a zone is read");
+    assert_eq(falak_habitable_zone_to_json(&z, &out), FALAK_ERR_NONE, "... and written");
+    assert(out.len == strlen(zone) && memeq(out.ptr, zone, out.len) == 1, "... as it was");
+    var y: FalakHabitableZone;
+    memcpy(&y, &z, sizeof(FalakHabitableZone));
+    assert_eq(falak_habitable_zone_eq(&y, &z), 1, "... and equals its copy");
+    y.early_mars = 2.0;
+    assert_eq(falak_habitable_zone_eq(&y, &z), 0, "... until that changes");
+    var t: FalakTransit;
+    var u: FalakTransit;
+    var crossing = "{\"probability\":0.1,\"impact_parameter\":0.5,\"depth\":0.01,"
+        + "\"duration\":7200.0,\"full_duration\":0.0}";
+    out.len = 0;
+    assert_eq(falak_transit_from_json(&t, crossing, strlen(crossing), 0), FALAK_ERR_NONE, "a transit is read");
+    assert_eq(falak_transit_to_json(&t, &out), FALAK_ERR_NONE, "... and written");
+    assert(out.len == strlen(crossing) && memeq(out.ptr, crossing, out.len) == 1, "... as it was");
+    memcpy(&u, &t, sizeof(FalakTransit));
+    assert_eq(falak_transit_eq(&u, &t), 1, "... and equals its copy");
+    u.full_duration = 1.0;
+    assert_eq(falak_transit_eq(&u, &t), 0, "... until that changes");
+    var g: FalakEngulfment;
+    var h: FalakEngulfment;
+    var end = "{\"reached\":true,\"age_years\":12000000000.0,"
+        + "\"star_radius\":60000000000.0,\"semi_major_axis\":75000000000.0}";
+    out.len = 0;
+    assert_eq(falak_engulfment_from_json(&g, end, strlen(end), 0), FALAK_ERR_NONE, "an end is read");
+    assert_eq(falak_engulfment_to_json(&g, &out), FALAK_ERR_NONE, "... and written");
+    assert(out.len == strlen(end) && memeq(out.ptr, end, out.len) == 1, "... as it was");
+    var k = 0;
+    while (k < 4) {
+        memcpy(&h, &g, sizeof(FalakEngulfment));
+        assert_eq(falak_engulfment_eq(&h, &g), 1, "... and equals its copy");
+        store64(&h + 8 * k, 0);
+        assert_eq(falak_engulfment_eq(&h, &g), 0, "... until a field changes");
+        k = k + 1;
+    }
+    var cut = falak_engulfment_from_json(&g, end, strlen(end) - 1, 0);
+    assert(cut == FALAK_ERR_DESERIALIZE && g.reached == 1, "a document cut short leaves it");
+    fl_fail_after(0);
+    var none = falak_engulfment_to_json(&g, &back) | falak_transit_to_json(&t, &back);
+    none = none | falak_habitable_zone_to_json(&z, &back);
+    fl_fail_after(-1);
+    assert(none == FALAK_ERR_OUT_OF_MEMORY && back.len == 0, "without memory nothing is written");
+    falak_buf_drop(&out);
+    return falak_buf_drop(&back);
+}
+
+# A star followed with memory that runs out at each allocation in turn.
+fn starved() {
+    test_group("out of memory");
+    var el: FalakOrbitalElements;
+    var g: FalakEngulfment;
+    planet(&el, 0.8, 0.0, 0.0, 0.0, 0.0);
+    var live = fl_live_count();
+    var refused = 0;
+    var code = FALAK_ERR_OUT_OF_MEMORY;
+    g.age_years = 7.0;
+    while (code == FALAK_ERR_OUT_OF_MEMORY && refused < 20) {
+        fl_fail_after(refused);
+        code = falak_stellar_engulfment(&g, 1.0, TARA_Z_SUN, &el, 0);
+        fl_fail_after(-1);
+        if (code != FALAK_ERR_NONE) {
+            refused = refused + 1;
+            assert(g.age_years == 7.0, "a star with no room for its ages leaves what was there");
+        }
+    }
+    assert(refused > 4 && code == FALAK_ERR_NONE, "... until there is enough");
+    var fed: FalakEngulfment;
+    falak_stellar_engulfment(&fed, 1.0, TARA_Z_SUN, &el, 0);
+    assert_eq(falak_engulfment_eq(&g, &fed), 1, "... for the answer that it always has");
+    return assert_eq(fl_live_count(), live, "... and no block behind");
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();          # so that fl_live_count counts
+    var live = fl_live_count();
+    rows();
+    published();
+    followed();
+    moved();
+    refusals();
+    corners();
+    records();
+    starved();
+    assert_eq(fl_live_count(), live, "nothing is left behind");
+    assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

@@ -447,7 +447,8 @@ def self_test():
                 jobs += [("consts", f, n, k) for k in range(len(texts or [0]))]
     unread = {"erfa_moon98": (0,),                                     # ERFA's L′ is Simon et al.'s: compared with nothing
               "iau2015_b3": (0,), "iers": (2,), "de440": (2, 3, 4), "egm2008": (2,), "egm96": range(9), "jpl_errors": range(99),
-              "jpl_table1": range(72, 96)}                                # for P8, for the remarks, or of planets 1.1.0 has not
+              "jpl_table1": range(72, 96),                                # for P8, for the remarks, or of planets 1.1.0 has not
+              "kopparapu2014": range(20)}                                 # the stellar bridge's: gen.py --committed holds its table to them
     for name in P.recorded():
         found = re.findall(r"'(-?\d[\d.e+-]*)'", P.recorded()[name])
         jobs += [("source", name, "", k) for k in range(len(found)) if k not in unread.get(name, ())]

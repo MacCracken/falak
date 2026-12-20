@@ -21,7 +21,7 @@ tag = "2.0.1"
 modules = ["dist/falak.cyr"]
 ```
 
-- [Getting started](docs/guides/getting-started.md), and five runnable [examples](docs/examples/)
+- [Getting started](docs/guides/getting-started.md), and six runnable [examples](docs/examples/)
 - [Migrating from 1.x](docs/guides/migration-2.0.md), with what each part of the Rust crate became
 
 Lengths are in metres, times in seconds, angles in radians and μ in m³/s². A function that can fail returns a code, `FALAK_ERR_NONE` (0) when it did not, and puts its result at its first argument.
@@ -110,7 +110,13 @@ if (code != FALAK_ERR_NONE) { return 1; }
 | `error` | The error codes and `FalakError`, the message of one |
 | `logging` | Spans by way of the stdlib's sakshi, at the level `FALAK_LOG` asks for |
 
-Everything is in one bundle, and a program built with `dce = true` carries only what it calls. The spans are compiled in with `-D FALAK_LOGGING`.
+Other libraries of the stack are joined to falak by [bridges](docs/guides/bridges.md), each a bundle of its own:
+
+| Bridge | Description |
+|--------|-------------|
+| `stellar`, to [tara](https://github.com/MacCracken/tara) | A planet about a real star: its light, its transits, how it moves the star, and whether the ageing star reaches it |
+
+The rest is in one bundle, and a program built with `dce = true` carries only what it calls. The spans are compiled in with `-D FALAK_LOGGING`.
 
 ## Development
 

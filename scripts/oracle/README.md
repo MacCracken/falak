@@ -1,13 +1,13 @@
 # scripts/oracle — falak's reference
 
 The reference is **accuracy**, by two gates ([ADR 008](../../docs/adr/008-two-gates-truth-and-bits.md)). Rust 1.1.0 says what to
-port and is read as text; nothing here compiles or runs it. Python 3's standard library and MPFR through ctypes, and C
+port, by the facts recorded of it; nothing here compiles or runs it. Python 3's standard library and MPFR through ctypes, and C
 where a library or a fast integration needs it.
 
 ```sh
 python3 -I -B scripts/oracle/mpfr_ref.py               # the MPFR binding's self-checks
 python3 -I -B scripts/oracle/golden.py                 # the row format's and Rust's number texts' self-checks
-python3 -I -B scripts/oracle/spec_facts.py --check .   # the record equals rust-old/, and rust-old/ is unedited
+python3 -I -B scripts/oracle/spec_facts.py --check .   # the record of 1.1.0 is the one that was frozen
 python3 -I -B scripts/oracle/gen.py --write .          # write tests/golden/ and the generated files
 python3 -I -B scripts/oracle/gen.py --check .          # every generated file is current
 python3 -I -B scripts/oracle/gen.py --digests .        # the corpus matches digests.txt
@@ -40,8 +40,8 @@ bash scripts/gates.sh                                  # all of the above that g
 |---|---|
 | `mpfr_ref.py` | the nineteen transcendentals 1.1.0 calls, `powi` and decimal texts, each rounded once |
 | `golden.py` | the golden row format (its docstring is the specification), and Rust's `{}`, `{:.N}` and `{:.Ne}` texts by exact arithmetic |
-| `rustsrc.py` | the readers of `rust-old/`: a tokenizer and an item parser that raise on any form they do not know |
-| `spec_facts.py`, `spec_facts.txt` | the readers' recorded answers (D15). Every tool reads the record, so deleting `rust-old/` breaks nothing |
+| `rustsrc.py` | what 1.1.0's text says, one function a question. The parser that read it is at the tag `2.0.1`, the text at `1.1.0` |
+| `spec_facts.py`, `spec_facts.txt` | the recorded answers (D15), which are the spec since `rust-old/` was deleted in 2.1.0 |
 | `published.py`, `published.txt` | the sources of falak's constants: their addresses, terms and sha256, and the numbers read from them. The files stay in `downloads/`, never committed |
 | `constants.py` | probe P3: each constant's source and exact value, each table and polynomial against its source, and every other literal accounted for. The port's constants come from here |
 | `erfa_ref.py` | ERFA 2.0.1, built under `build/erfa/` and called through ctypes. Measured, never gated |

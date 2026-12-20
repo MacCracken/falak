@@ -1,6 +1,6 @@
 """How 1.1.0 reads JSON: serde_json 1.0.157's `from_str` into the serde types, by their recorded Rust declarations (ADR 010).
 
-Transcribed from serde_json's src/de.rs and src/read.rs and serde_derive 1.0.230's visitors, the versions rust-old/Cargo.lock
+Transcribed from serde_json's src/de.rs and src/read.rs and serde_derive 1.0.230's visitors, the versions 1.1.0's Cargo.lock
 pins. Values are jsontext.py's: `text(ty, read(ty, doc)[0])` is the document 1.1.0 would write back. The one difference is
 meant (ADR 007 row 15): a float is the correctly rounded value of its text, where serde_json, built without `float_roundtrip`, can be
 off in the last place. (tara 2.1.0's model/jsonread.py, for falak's types.)

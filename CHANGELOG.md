@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **The stellar bridge**, `dist/falak-stellar.cyr`, to tara 2.1.1 ([ADR 013](docs/adr/013-stellar-bridge.md), [guide](docs/guides/bridges.md)): a planet about a real star. The habitable zone's limits, the light a planet gets and its temperature by that, its
+  transits from the contacts on the true orbit, the speed at which it moves its star, its orbit once the star has lost mass, and the age at which the ageing star reaches it. It is a bundle of its own, and the core keeps no dependency.
+- An example, `docs/examples/planets.cyr`, for the Earth, Jupiter, HD 209458 b and TRAPPIST-1 e.
+
+### Removed
+
+- **`rust-old/`**, the Rust crate 1.1.0 that falak was ported from. It is at the tag `1.1.0`. What the tooling needs of it is recorded in `scripts/oracle/spec_facts.txt`, and the parser that read it is gone too. The library is the same.
+
 ## [2.0.1] - 2026-12-20
 
 The audit of 2.0.0 and its repairs: what was looked at, and how, is in the [audit's record](docs/audit/2026-12-19-audit.md). No fault in memory, no leak and no hang was found.

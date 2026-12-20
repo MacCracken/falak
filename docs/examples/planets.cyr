@@ -1,0 +1,90 @@
+# planets.cyr — planets about real stars, by the bridge to tara (ADR 013): what light they get, what they do to their
+# star, and what is seen when they cross it.
+#
+#   cyrius build docs/examples/planets.cyr build/planets && ./build/planets
+#
+# It prints planets.expected, which scripts/oracle/gen.py writes from the accurate model.
+
+include "dist/falak.cyr"
+include "lib/tara.cyr"
+include "dist/falak-stellar.cyr"
+include "docs/examples/shared.cyr"
+
+# Prints one planet: `star` in the Sun's units, the orbit by its size (au), eccentricity and inclination (degrees), and
+# the planet's radius (m) and mass (kg).
+fn say_planet(name: cstring, star: *TaraStar, au: f64, e: f64, tilt: f64, radius: f64, mass: f64): i64 {
+    var el: FalakOrbitalElements;
+    var t: FalakTransit;
+    var v: f64[2];
+    var warmth: f64 = 0.0;
+    var code = falak_orbital_elements_new(&el, au * FALAK_AU_METRES, e, radians(tilt), 0.0, 0.0, 0.0, 0);
+    if (code != FALAK_ERR_NONE) { return code; }
+    code = falak_stellar_equilibrium_temperature(&warmth, star, &el, 0.3, 0);
+    code = code | falak_stellar_radial_velocity(&v, star, &el, mass, 0);
+    code = code | falak_stellar_transit(&t, star, &el, radius, 0);
+    if (code != FALAK_ERR_NONE) { return code; }
+    say_name(name, 12);
+    say_fixed(warmth, 0, 7);
+    say(" K ");
+    say_fixed(v[1], 2, 8);
+    say(" m/s ");
+    say_fixed(t.depth * 1000000.0, 0, 7);
+    say(" ppm ");
+    say_fixed(t.duration / 3600.0, 2, 6);
+    say(" h ");
+    say_fixed(t.probability * 100.0, 2, 6);
+    say(" %");
+    return end_line();
+}
+
+# Prints a star's habitable zone, the cautious one.
+fn say_zone(name: cstring, star: *TaraStar): i64 {
+    var zone: FalakHabitableZone;
+    var code = falak_stellar_habitable_zone(&zone, star, 0);
+    if (code != FALAK_ERR_NONE) { return code; }
+    say(name);
+    say(": habitable from ");
+    say_fixed(zone.runaway_greenhouse / FALAK_AU_METRES, 3, 0);
+    say(" to ");
+    say_fixed(zone.maximum_greenhouse / FALAK_AU_METRES, 3, 0);
+    say(" au");
+    return end_line();
+}
+
+# Runs the example.
+fn main() {
+    alloc_init();
+    var sun: TaraStar;
+    var hd: TaraStar;
+    var trappist: TaraStar;
+    if (tara_star_sun(&sun, 0) != TARA_ERR_NONE) { return 1; }
+    if (tara_star_new(&hd, 1.119, 1.155, 6065.0, 1.62, 3100000000.0, -1, 0) != TARA_ERR_NONE) { return 1; }
+    if (tara_star_new(&trappist, 0.0898, 0.1192, 2566.0, 0.000553, 7600000000.0, -1, 0) != TARA_ERR_NONE) { return 1; }
+    var kepler: TaraStar;
+    if (tara_star_new(&kepler, 0.544, 0.523, 3755.0, 0.047, 4000000000.0, -1, 0) != TARA_ERR_NONE) { return 1; }
+
+    var code = say_zone("the Sun", &sun) | say_zone("Kepler-186", &kepler);
+    end_line();
+    say("planet       warmth     star moves     hidden    for       seen by");
+    end_line();
+    code = code | say_planet("the Earth", &sun, 1.0, 0.0167, 90.0, 6378100.0, 5972200000000000000000000.0);
+    code = code | say_planet("Jupiter", &sun, 5.2026, 0.0485, 90.0, 71492000.0, 1898130000000000000000000000.0);
+    code = code | say_planet("HD 209458 b", &hd, 0.04707, 0.0, 86.71, 97157628.0, 1300219050000000000000000000.0);
+    code = code | say_planet("TRAPPIST-1 e", &trappist, 0.02925, 0.005, 89.79, 5867852.0, 4132762400000000000000000.0);
+    if (code != FALAK_ERR_NONE) { return 1; }
+
+    # The Sun will end as a white dwarf with 54 % of its mass. The planets it spares then move out.
+    var el: FalakOrbitalElements;
+    var later: FalakOrbitalElements;
+    if (falak_orbital_elements_new(&el, FALAK_AU_METRES, 0.0167, 0.0, 0.0, 0.0, 0.0, 0) != FALAK_ERR_NONE) { return 1; }
+    if (falak_stellar_orbit_after_mass_loss(&later, &el, 1.0, 0.54, 0) != FALAK_ERR_NONE) { return 1; }
+    end_line();
+    say("the Earth about the Sun as a white dwarf: ");
+    say_fixed(later.semi_major_axis / FALAK_AU_METRES, 2, 0);
+    say(" au");
+    end_line();
+    return 0;
+}
+
+var exit_code = main();
+sys_exit_group(exit_code);

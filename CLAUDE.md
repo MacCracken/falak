@@ -8,12 +8,12 @@
 
 **Falak** (Arabic/Persian: sky/celestial sphere) — Orbital mechanics and celestial dynamics for AGNOS
 
-- **Type**: Flat library (Cyrius), being ported from the Rust crate 1.1.0 as 2.0.0
+- **Type**: Flat library (Cyrius), ported from the Rust crate 1.1.0 as 2.0.0
 - **License**: GPL-3.0-only
 - **Language**: Cyrius. The toolchain is pinned in `cyrius.cyml` `[package].cyrius`
 - **Version**: `VERSION` at the project root is the source of truth. Don't inline the number here
-- **Functional spec**: falak 1.1.0 (tag `1.1.0`), frozen at `rust-old/`. It says *what* to port. It is read as text: never
-  compiled or run, never edited, never re-released. The maintainer deletes it after 2.0
+- **Functional spec**: falak 1.1.0 (tag `1.1.0`), by the facts recorded of it in `scripts/oracle/spec_facts.txt`, which
+  never change. They say *what* was to be ported. The crate itself is never compiled, run or re-released
 - **Reference**: accuracy, by two gates (ADR 008). The truth is the exact mathematics in MPFR; the bits are the model's, with
   correctly rounded primitives. A golden value is never what any implementation printed
 - **Precision**: f64 only
@@ -75,7 +75,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the development process, the cleanlin
 - **Do not commit or push** — the user handles all git operations (commit, push, tag); this includes `git add`, `git mv` and
   anything that stages
 - **NEVER use `gh` CLI** — use `curl` to GitHub API only
-- **Do not touch `rust-old/`** — it is frozen, read as text, and the maintainer's to delete
+- **Do not edit `scripts/oracle/spec_facts.txt`** — it is the frozen record of Rust 1.1.0
 - **Do not add Rust to the tooling** — no cargo step, crate or binary in `scripts/` or the gates
 - **Do not commit `tests/golden/`** (generated; its digests are committed), `build/`, or ERFA's source
 - Do not modify `lib/` (vendored by `cyrius deps`)
@@ -101,9 +101,8 @@ docs/:
   benchmarks-rust-v-cyrius.md    — the Rust record and the Cyrius twins
   architecture/overview.md       — module map, data flow, consumers
   adr/NNN-title.md               — architectural decision records
-  guides/                        — task-oriented how-tos
+  guides/                        — task-oriented how-tos, the bridges' among them
   examples/                      — runnable Cyrius examples (from M9)
-rust-old/ — the Rust 1.1.0 crate: the functional spec, read as text
 ```
 
 ADRs follow [`docs/adr/template.md`](docs/adr/template.md).

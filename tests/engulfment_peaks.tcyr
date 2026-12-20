@@ -1,0 +1,61 @@
+# engulfment_peaks.tcyr — how near an ageing star comes to a planet (falak_stellar_engulfment, ADR 013): its largest
+# size, and planets within its reach by ever more, each found in the first year in which it is.
+
+include "dist/falak.cyr"
+include "lib/tara.cyr"
+include "src/stellar_data.cyr"
+include "src/stellar.cyr"
+include "tests/planet.cyr"
+
+# How near a star comes to a planet that it never reaches is the very most: no age about it comes nearer, and of two
+# planets a ten-millionth of the way on either side of that, it reaches the one.
+fn peaks(mass: f64, z: f64): i64 {
+    var model: TaraSseModel;
+    var el: FalakOrbitalElements;
+    var g: FalakEngulfment;
+    tara_sse_model_new(&model, z);
+    planet(&el, 20.0, 0.0, 0.0, 0.0, 0.0);
+    assert_eq(falak_stellar_engulfment(&g, mass, z, &el, 0), FALAK_ERR_NONE, "a planet far out");
+    var most: f64 = g.star_radius / g.semi_major_axis;
+    assert(g.reached == 0 && most > 0.001, "... is not reached");
+    var nearer = 0;
+    var years: f64 = 1.0;
+    while (years < 10000000.0) {
+        if (near_at(&model, mass, &el, g.age_years + years) > most * 1.0000001) { nearer = nearer + 1; }
+        if (near_at(&model, mass, &el, g.age_years - years) > most * 1.0000001) { nearer = nearer + 1; }
+        years = years * 1.5;
+    }
+    assert_eq(nearer, 0, "... and no age about that one brings the star nearer");
+    # A planet within its reach by ever more: found in the first year in which it is.
+    var short: f64 = 0.0000001;
+    while (short < 0.2) {
+        planet(&el, 20.0 * most * (1.0 - short), 0.0, 0.0, 0.0, 0.0);
+        falak_stellar_engulfment(&g, mass, z, &el, 0);
+        assert_eq(g.reached, 1, "a planet within its reach");
+        assert(near_at(&model, mass, &el, g.age_years) > 0.999999999999, "... at the age given");
+        assert(near_at(&model, mass, &el, g.age_years - 1.01) < 1.0, "... and not a year before");
+        short = short * 7.0;
+    }
+    planet(&el, 20.0 * most * 1.0000001, 0.0, 0.0, 0.0, 0.0);
+    falak_stellar_engulfment(&g, mass, z, &el, 0);
+    return assert_eq(g.reached, 0, "... and one just beyond");
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();          # so that fl_live_count counts
+    var live = fl_live_count();
+    test_group("stars at their largest");
+    peaks(1.0, TARA_Z_SUN);
+    peaks(3.0, 0.01);
+    peaks(0.5, 0.001);
+    peaks(1.5, 0.02);
+    assert_eq(fl_live_count(), live, "nothing is left behind");
+    assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

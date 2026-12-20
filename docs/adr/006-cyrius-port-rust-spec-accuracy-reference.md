@@ -46,7 +46,7 @@ The decisions, in short. The full text, and what was not chosen, are in plan §0
 | D12 | ganita's correctly rounded tier, and four functions of falak's own ([ADR 009](009-correct-rounding-and-rust-float-semantics.md)) |
 | D13 | Iterative solvers are transcribed exactly; a termination test changes only if the truth gate shows it stops early |
 | D14 | sakshi; the 41 spans and one event of 1.1.0; `FALAK_LOG` keeps its name |
-| D15 | The spec's facts are recorded at M0, so `rust-old/` can be deleted without breaking a script |
+| D15 | The spec's facts are recorded at M0, so `rust-old/` can be deleted without breaking a script. It was, in 2.1.0, by the maintainer's word (2026-12-20) |
 | D16 | `_eq`, struct copies and `_clone`; `Debug` is not carried |
 | D17 | None of the 1.2 and 1.3 roadmap folds into 2.0.0 |
 | D18 | Dependency order, with `orbit` and `kepler` first |

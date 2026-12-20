@@ -1,0 +1,750 @@
+# stellar.cyr — the bridge to tara (ADR 013): a planet about a real star. What light it gets, what is seen of it from
+# afar, and what becomes of its orbit as the star grows old.
+# own: the published formulas that ADR 013 names; 1.1.0 has none of them
+#
+# A star is tara's record, in the Sun's units and kelvins, or its mass at birth. Lengths are in metres, times in seconds
+# and angles in radians, as in the rest of falak. The elements are of the planet about its star, an ellipse. For what is
+# seen, their plane is that of the sky and z points to the observer: at an inclination of π/2 the orbit is edge on.
+#
+# It is a bundle of its own, dist/falak-stellar.cyr: a program lists it after dist/falak.cyr and dist/tara.cyr. Each
+# function returns FALAK_ERR_NONE, or a code with `out` as it was: FALAK_ERR_NON_FINITE or FALAK_ERR_INVALID_PARAMETER
+# for an argument that is none, and FALAK_ERR_MATH when the answer is past f64's range.
+
+# The elements of a planet, checked as falak_orbital_elements_new does, and closed.
+fn _falak_require_planet(el: *FalakOrbitalElements, err: *FalakError): i64 {
+    var valid: FalakOrbitalElements;
+    var code = falak_orbital_elements_new(&valid, el.semi_major_axis, el.eccentricity, el.inclination, el.raan,
+      el.argument_of_periapsis, el.true_anomaly, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var e: f64 = el.eccentricity;
+    if (e < 1.0) { return FALAK_ERR_NONE; }
+    var open = "a planet's orbit must be an ellipse (e < 1), got e = {}";
+    return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, open, e, 0);
+}
+
+# ── light ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# The limits of the habitable zone: how far from its star a planet like the Earth can keep water on its surface.
+struct FalakHabitableZone {
+    # Where Venus was when it last can have had water, and where the Earth's would run away into steam.
+    recent_venus: f64;
+    runaway_greenhouse: f64;
+    # Where no thicker air of carbon dioxide warms it any more, and where Mars was when it last had water.
+    maximum_greenhouse: f64;
+    early_mars: f64;
+}
+
+# 1 when the two are equal field by field.
+#must_use
+fn falak_habitable_zone_eq(a: *FalakHabitableZone, b: *FalakHabitableZone): i64 {
+    return _falak_same_f64s(a, b, 4);
+}
+
+# The fields of a zone in its JSON.
+const _FALAK_ZONE_SHAPE = "1recent_venus\01runaway_greenhouse\01maximum_greenhouse\01early_mars\0";
+
+# Appends the zone as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_habitable_zone_to_json(zone: *FalakHabitableZone, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, zone, _FALAK_ZONE_SHAPE);
+}
+
+# Reads the `n` bytes at `p` as the JSON of a zone into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_habitable_zone_from_json(out: *FalakHabitableZone, p, n, err: *FalakError): i64 {
+    return _falak_json_read_record(out, _FALAK_ZONE_SHAPE, p, n, err);
+}
+
+# Puts at `out` the habitable zone of a star from 2600 to 7200 K, by the fit of Kopparapu et al. (2014) for a planet of
+# the Earth's mass. Between the runaway and the maximum greenhouse is the cautious zone, and between recent Venus and
+# early Mars the hopeful one.
+fn falak_stellar_habitable_zone(out: *FalakHabitableZone, star: *TaraStar, err: *FalakError): i64 {
+    var light: f64 = star.luminosity_solar;
+    var t: f64 = star.temperature_k;
+    var code = _falak_require_positive(light, "the star's luminosity", err);
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite(t, "the star's temperature", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (!(t >= 2600.0 && t <= 7200.0)) {
+        var range = "the habitable zone is known for stars from 2600 to 7200 K, got {}";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, range, t, 0);
+    }
+    t = t - 5780.0;
+    var limits: f64[4];
+    var k = 0;
+    while (k < 4) {
+        var row = &_FALAK_HABITABLE_ZONE + 40 * k;
+        var flux: f64 = load64(row + 32);
+        var j = 3;
+        while (j >= 0) {
+            var c: f64 = load64(row + 8 * j);
+            flux = c + t * flux;
+            j = j - 1;
+        }
+        limits[k] = f64_sqrt(light / flux) * FALAK_AU_METRES;
+        k = k + 1;
+    }
+    return _falak_put_finite(out, &limits, 4, "stellar::habitable_zone", err);
+}
+
+# Puts at `out` the light that falls on a planet (W/m²), face on, as the mean over its orbit in time: L/(4πa²√(1 − e²)).
+fn falak_stellar_insolation(out, star: *TaraStar, elements: *FalakOrbitalElements, err: *FalakError): i64 {
+    var light: f64 = star.luminosity_solar;
+    var code = _falak_require_positive(light, "the star's luminosity", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_planet(elements, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var a: f64 = elements.semi_major_axis;
+    var e: f64 = elements.eccentricity;
+    var flux: f64 = light * TARA_L_SUN / (4.0 * _FALAK_PI * a * a * f64_sqrt((1.0 - e) * (1.0 + e)));
+    return falak_ensure_finite(out, flux, "stellar::insolation", err);
+}
+
+# Puts at `out` the temperature (K) at which a planet gives back the light it takes, the part `albedo` of it thrown back
+# at once, from its whole surface: 254 K for the Earth, with 0.306. What its air keeps in comes on top.
+fn falak_stellar_equilibrium_temperature(out, star: *TaraStar, elements: *FalakOrbitalElements, albedo: f64,
+  err: *FalakError): i64 {
+    var flux: f64 = 0.0;
+    var code = falak_stellar_insolation(&flux, star, elements, err);
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite(albedo, "the albedo", err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (!(albedo >= 0.0 && albedo < 1.0)) {
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "the albedo must be in [0, 1), got {}", albedo, 0);
+    }
+    var fourth: f64 = flux * (1.0 - albedo) / (4.0 * _FALAK_STEFAN_BOLTZMANN);
+    return falak_ensure_finite(out, f64_sqrt(f64_sqrt(fourth)), "stellar::equilibrium_temperature", err);
+}
+
+# ── the star's motion ───────────────────────────────────────────────────────────────────────────────────────────────
+
+# Puts two f64s at `out`: how fast a planet of this mass (kg) moves its star away from the observer (m/s) at the true
+# anomaly of its elements, and the half of its whole swing, K. The speed is K(cos(ω + ν) + e cos ω), less than 0 when
+# the star comes nearer.
+fn falak_stellar_radial_velocity(out, star: *TaraStar, elements: *FalakOrbitalElements, planet_mass: f64,
+  err: *FalakError): i64 {
+    var mass: f64 = star.mass_solar;
+    var code = _falak_require_positive(mass, "the star's mass", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(planet_mass, "the planet's mass", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_planet(elements, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var a: f64 = elements.semi_major_axis;
+    var e: f64 = elements.eccentricity;
+    var w: f64 = elements.argument_of_periapsis;
+    var pull: f64 = FALAK_G * planet_mass;
+    var tilt: f64 = _falak_sin(elements.inclination);
+    var both: f64 = tara_stellar_mass_solar_to_mu(mass) + pull;
+    var most: f64 = pull * tilt / f64_sqrt(both * (a * ((1.0 - e) * (1.0 + e))));
+    var here: f64 = _falak_cos(w + elements.true_anomaly);
+    var mean: f64 = _falak_cos(w);
+    var found: f64[2];
+    found[0] = most * (here + e * mean);
+    found[1] = most;
+    return _falak_put_finite(out, &found, 2, "stellar::radial_velocity", err);
+}
+
+# ── transits ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# A planet before its star.
+struct FalakTransit {
+    # The part of all observers, wherever they are, who see it cross.
+    probability: f64;
+    # How near the two centres come on the sky, over the star's radius.
+    impact_parameter: f64;
+    # The part of the star's disc that it hides at that moment: 0 when it passes beside it.
+    depth: f64;
+    # From the first touch of the discs to the last (s), and while the planet's is whole inside the star's. 0 for none.
+    duration: f64;
+    full_duration: f64;
+}
+
+# 1 when the two are equal field by field.
+#must_use
+fn falak_transit_eq(a: *FalakTransit, b: *FalakTransit): i64 {
+    return _falak_same_f64s(a, b, 5);
+}
+
+# The fields of a transit in its JSON.
+const _FALAK_TRANSIT_SHAPE = "1probability\01impact_parameter\01depth\01duration\01full_duration\0";
+
+# Appends the transit as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_transit_to_json(transit: *FalakTransit, out: *FalakBuf): i64 {
+    return _falak_json_put_record(out, transit, _FALAK_TRANSIT_SHAPE);
+}
+
+# Reads the `n` bytes at `p` as the JSON of a transit into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_transit_from_json(out: *FalakTransit, p, n, err: *FalakError): i64 {
+    return _falak_json_read_record(out, _FALAK_TRANSIT_SHAPE, p, n, err);
+}
+
+# An orbit on the sky beside its star, by the angle x past the conjunction: the true anomaly is x + `start`. With the
+# semi-latus rectum p, the planet is p/q from the star, q = 1 + e cos ν, and on the sky h times that, where h² is
+# sin²x + cos²x cos²i.
+struct FalakSky { e: f64; p: f64; start: f64; sin2: f64; cos2: f64; }
+
+# What an angle x gives: h, q and dq/dν; sin x cos x sin²i, which is h dh/dx; e cos ν; and cos x.
+struct FalakSkyPlace { h: f64; q: f64; dq: f64; hdh: f64; ecos: f64; cosx: f64; }
+
+# Puts at `out` the place at the angle x.
+fn _falak_sky_at(out: *FalakSkyPlace, sky: *FalakSky, x: f64): i64 {
+    var s, c = _falak_sin_cos(x);
+    var nu: f64 = x + sky.start;
+    var half_cos: f64 = _falak_cos(0.5 * nu);
+    var sn, cn = _falak_sin_cos(nu);
+    var e: f64 = sky.e;
+    out.h = f64_sqrt(s * s + c * c * sky.cos2);
+    out.q = _falak_conic_denominator(e, nu, half_cos);
+    out.dq = -e * sn;
+    out.hdh = s * c * sky.sin2;
+    out.ecos = e * cn;
+    out.cosx = c;
+    return 0;
+}
+
+# The function whose zero is sought, and its slope. For a `radius` above 0 it is p·h − radius·q, which is 0 where the
+# centres are that far apart. For 0 it is half the derivative of the separation's square, over p²/q³: 0 where the
+# centres are nearest.
+#must_use
+fn _falak_sky_gap(sky: *FalakSky, radius: f64, x: f64): (f64, f64) {
+    var at: FalakSkyPlace;
+    _falak_sky_at(&at, sky, x);
+    var h: f64 = at.h;
+    var q: f64 = at.q;
+    var p: f64 = sky.p;
+    if (radius > 0.0) { return (p * h - radius * q, p * (at.hdh / h) - radius * at.dq); }
+    var c: f64 = at.cosx;
+    return (at.hdh * q - h * h * at.dq, (2.0 * c * c - 1.0) * sky.sin2 * q - at.hdh * at.dq + h * h * at.ecos);
+}
+
+# Where that crosses 0 between `lo` and `hi`, by Newton's method held to the bracket, from x to the last places.
+#must_use
+fn _falak_sky_root(sky: *FalakSky, radius: f64, lo: f64, hi: f64, x: f64): f64 {
+    var f, df = _falak_sky_gap(sky, radius, hi);
+    var up = f > 0.0;
+    var k = 0;
+    while (k < 100) {
+        f, df = _falak_sky_gap(sky, radius, x);
+        if (f == 0.0) { return x; }
+        if ((f > 0.0) == up) { hi = x; } else { lo = x; }
+        var next: f64 = hi;
+        if (df != 0.0) { next = x - f / df; }
+        if (!(lo < next && next < hi)) { next = 0.5 * (lo + hi); }
+        if (f64_abs(next - x) <= F64_EPSILON * f64_abs(next) || next == x) { return next; }
+        x = next;
+        k = k + 1;
+    }
+    return x;
+}
+
+# The angle at which the centres are nearest, in the dip that holds the conjunction, walked to in 64ths of a quarter
+# turn; ±π/2 when there is none before that.
+#must_use
+fn _falak_sky_nearest(sky: *FalakSky): f64 {
+    var f, df = _falak_sky_gap(sky, 0.0, 0.0);
+    if (f == 0.0) { return 0.0; }
+    var way: f64 = 1.0;
+    if (f > 0.0) { way = -1.0; }
+    var last: f64 = 0.0;
+    var x: f64 = 0.0;
+    var k = 1;
+    while (k <= 64) {
+        x = way * (_FALAK_FRAC_PI_2 * f64_from(k) / 64.0);
+        f, df = _falak_sky_gap(sky, 0.0, x);
+        if (way * f > 0.0) { return _falak_sky_root(sky, 0.0, _falak_min(last, x), _falak_max(last, x), last); }
+        last = x;
+        k = k + 1;
+    }
+    return x;
+}
+
+# Where the centres are `radius` apart, before (`way` −1) or after (1) they are nearest, at `middle`.
+#must_use
+fn _falak_sky_contact(sky: *FalakSky, radius: f64, middle: f64, way: f64): f64 {
+    var step: f64 = radius / sky.p;
+    var last: f64 = middle;
+    var x: f64 = last + way * step;
+    var seeking = 1;
+    while (seeking == 1) {
+        if (f64_abs(x) >= _FALAK_FRAC_PI_2) {
+            x = way * _FALAK_FRAC_PI_2;
+            seeking = 0;
+        } else {
+            var f, df = _falak_sky_gap(sky, radius, x);
+            if (f > 0.0) {
+                seeking = 0;
+            } else {
+                last = x;
+                step = 2.0 * step;
+                x = last + way * step;
+            }
+        }
+    }
+    return _falak_sky_root(sky, radius, _falak_min(last, x), _falak_max(last, x), x);
+}
+
+# The time (s) from before to after the centres are nearest, while they are less than `radius` apart, for an orbit of
+# this semi-major axis and mean motion. It goes by the half differences of the anomalies, so a short one keeps its
+# digits: √(r₁r₂) sin(Δν/2) is a√(1 − e²) sin(ΔE/2), and ΔM = (ΔE − sin ΔE) + 2 sin(ΔE/2)·√(r₁r₂) cos(Δν/2)/a.
+#must_use
+fn _falak_sky_lasts(sky: *FalakSky, radius: f64, middle: f64, a: f64, motion: f64): f64 {
+    var x1: f64 = _falak_sky_contact(sky, radius, middle, -1.0);
+    var x2: f64 = _falak_sky_contact(sky, radius, middle, 1.0);
+    var one: FalakSkyPlace;
+    var two: FalakSkyPlace;
+    _falak_sky_at(&one, sky, x1);
+    _falak_sky_at(&two, sky, x2);
+    var p: f64 = sky.p;
+    var e: f64 = sky.e;
+    var g: f64 = f64_sqrt(p / one.q * (p / two.q)) / a;
+    var sn, cn = _falak_sin_cos(0.5 * (x2 - x1));
+    var s: f64 = g * sn / f64_sqrt((1.0 - e) * (1.0 + e));
+    var half: f64 = _falak_asin(_falak_min(s, 1.0));
+    var bulge: f64 = _falak_x_minus_sin(2.0 * half);
+    return (bulge + 2.0 * s * g * cn) / motion;
+}
+
+# Puts at `out` how a planet of this radius (m) crosses its star as seen from the z axis: how likely, how near the
+# middle, how deep and how long. The times are between the places where the discs touch on the true orbit, and not those
+# of a circle. They leave out the planet's own mass, and the depth the darker limb of the star. A planet that touches
+# its star is FALAK_ERR_INVALID_PARAMETER.
+fn falak_stellar_transit(out: *FalakTransit, star: *TaraStar, elements: *FalakOrbitalElements, planet_radius: f64,
+  err: *FalakError): i64 {
+    var mass: f64 = star.mass_solar;
+    var size: f64 = star.radius_solar;
+    var code = _falak_require_positive(mass, "the star's mass", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(size, "the star's radius", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(planet_radius, "the planet's radius", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_planet(elements, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var a: f64 = elements.semi_major_axis;
+    var e: f64 = elements.eccentricity;
+    var radius: f64 = size * TARA_R_SUN;
+    var both: f64 = radius + planet_radius;
+    var nearest: f64 = a * (1.0 - e);
+    if (!(nearest > both)) {
+        var touches = "the planet touches its star: its periapsis is at {} m, and the two radii are {} m";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, touches, nearest, both);
+    }
+    var sky: FalakSky;
+    var s, c = _falak_sin_cos(elements.inclination);
+    sky.e = e;
+    sky.p = _falak_semi_latus_rectum_from(a, e);
+    sky.start = _FALAK_FRAC_PI_2 - elements.argument_of_periapsis;
+    sky.sin2 = s * s;
+    sky.cos2 = c * c;
+    var middle: f64 = _falak_sky_nearest(&sky);
+    var at: FalakSkyPlace;
+    _falak_sky_at(&at, &sky, middle);
+    var apart: f64 = sky.p * at.h / at.q;
+    var t: FalakTransit;
+    memset(&t, 0, sizeof(FalakTransit));
+    t.probability = both / sky.p;
+    t.impact_parameter = apart / radius;
+    if (apart < both) {
+        var motion: f64 = 0.0;
+        code = falak_mean_motion(&motion, a, tara_stellar_mass_solar_to_mu(mass), err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        t.duration = _falak_sky_lasts(&sky, both, middle, a, motion);
+        var inner: f64 = radius - planet_radius;
+        if (apart < inner) { t.full_duration = _falak_sky_lasts(&sky, inner, middle, a, motion); }
+        t.depth = _falak_overlap_fraction(apart, planet_radius, radius);
+    }
+    return _falak_put_finite(out, &t, 5, "stellar::transit", err);
+}
+
+# ── an ageing star ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Makes `out` the orbit of a planet after its star has gone from one mass to another, in any unit, slowly: over many
+# turns, as by a wind and not by an explosion. The ellipse keeps its shape and place and grows as the mass falls, a
+# times the mass staying the same (Hadjidemetriou 1963).
+fn falak_stellar_orbit_after_mass_loss(out: *FalakOrbitalElements, elements: *FalakOrbitalElements, mass_before: f64,
+  mass_after: f64, err: *FalakError): i64 {
+    var code = _falak_require_positive(mass_before, "the star's mass before", err);
+    if (code == FALAK_ERR_NONE) { code = _falak_require_positive(mass_after, "the star's mass after", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_planet(elements, err); }
+    var a: f64 = 0.0;
+    if (code == FALAK_ERR_NONE) {
+        var grown: f64 = elements.semi_major_axis * mass_before / mass_after;
+        code = falak_ensure_finite(&a, grown, "stellar::orbit_after_mass_loss", err);
+    }
+    if (code != FALAK_ERR_NONE) { return code; }
+    return falak_orbital_elements_new(out, a, elements.eccentricity, elements.inclination, elements.raan,
+      elements.argument_of_periapsis, elements.true_anomaly, err);
+}
+
+# Whether and when an ageing star reaches a planet.
+struct FalakEngulfment {
+    # 1 when the star's surface comes to the planet's periapsis, and 0 when it never does.
+    reached;
+    # The star's age then, or when it comes nearest to that; its radius (m); and the planet's semi-major axis (m).
+    age_years: f64;
+    star_radius: f64;
+    semi_major_axis: f64;
+}
+
+# 1 when the two are equal field by field.
+#must_use
+fn falak_engulfment_eq(a: *FalakEngulfment, b: *FalakEngulfment): i64 {
+    if (a.reached != b.reached || a.age_years != b.age_years) { return 0; }
+    return a.star_radius == b.star_radius && a.semi_major_axis == b.semi_major_axis;
+}
+
+# Appends it as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_engulfment_to_json(x: *FalakEngulfment, out: *FalakBuf): i64 {
+    var before = out.len;
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "reached") | _falak_json_put_bool(out, x.reached);
+    e = e | _falak_json_put_key(out, "age_years") | _falak_json_put_f64(out, x.age_years);
+    e = e | _falak_json_put_key(out, "star_radius") | _falak_json_put_f64(out, x.star_radius);
+    e = e | _falak_json_put_key(out, "semi_major_axis") | _falak_json_put_f64(out, x.semi_major_axis);
+    e = e | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Reads the `n` bytes at `p` as that JSON into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_engulfment_from_json(out: *FalakEngulfment, p, n, err: *FalakError): i64 {
+    var read: FalakEngulfment;
+    var r: FalakJson;
+    var v = _falak_json_struct(&r, _falak_json_open(&r, p, n, err), 4);
+    read.reached = _falak_json_bool(&r, _falak_json_field(&r, v, 0, "reached"));
+    read.age_years = _falak_json_f64(&r, _falak_json_field(&r, v, 1, "age_years"));
+    read.star_radius = _falak_json_f64(&r, _falak_json_field(&r, v, 2, "star_radius"));
+    read.semi_major_axis = _falak_json_f64(&r, _falak_json_field(&r, v, 3, "semi_major_axis"));
+    var code = _falak_json_close(&r);
+    if (code == FALAK_ERR_NONE) { memcpy(out, &read, sizeof(FalakEngulfment)); }
+    return code;
+}
+
+# The most ages at which a star is looked at.
+const _FALAK_AGES = 4096;
+
+# A star's life beside a planet's orbit: tara's model of it, a TaraBuf for a short track of it, and its mass at birth;
+# the planet's semi-major axis then, and its periapsis times that mass, which over the star's mass at any time is the
+# periapsis at that time.
+struct FalakLife { model; near; mass: f64; axis: f64; reach: f64; }
+
+# A state's radius over the planet's periapsis. 0 for a star that has left nothing.
+#must_use
+fn _falak_life_ratio(life: *FalakLife, s: *TaraStellarState): f64 {
+    return s.radius_solar * TARA_R_SUN * s.mass_solar / life.reach;
+}
+
+# Makes `out` the answer for the star at an age, and returns that ratio.
+fn _falak_life_at(out: *FalakEngulfment, life: *FalakLife, age: f64): f64 {
+    var s: TaraStellarState;
+    if (tara_sse_model_evolve(&s, life.model, life.mass, age) != TARA_ERR_NONE) { return 0.0; }
+    var ratio: f64 = _falak_life_ratio(life, &s);
+    out.reached = ratio >= 1.0;
+    out.age_years = age;
+    out.star_radius = s.radius_solar * TARA_R_SUN;
+    out.semi_major_axis = life.axis * life.mass / s.mass_solar;
+    return ratio;
+}
+
+# _falak_life_at, and keeps its answer at `out` where the star is nearer to the planet then than `most`.
+fn _falak_life_try(out: *FalakEngulfment, life: *FalakLife, age: f64, most: f64): f64 {
+    var here: FalakEngulfment;
+    var ratio: f64 = _falak_life_at(&here, life, age);
+    if (ratio > most) { memcpy(out, &here, sizeof(FalakEngulfment)); }
+    return ratio;
+}
+
+# Puts at `out` the first age (years) from `from` to `to` at which the planet is reached, or, where none is, the one at
+# which the star is nearest to that, to a year. Returns FALAK_ERR_NONE or FALAK_ERR_OUT_OF_MEMORY, and the ratio then.
+#
+# A short track of 257 ages shows where that is, to some parts of it: it works the wind out at each of its ages, and
+# tara asked for one age only at its own steps. From there on it is one age at a time, which is a smooth curve: to the
+# top by a golden section, and to the first age that reaches the planet by halves.
+fn _falak_life_closer(out: *FalakEngulfment, life: *FalakLife, from: f64, to: f64): (i64, f64) {
+    var options: TaraSseOptions;
+    var ages: f64[257];
+    var part: f64 = (to - from) / 256.0;
+    var k = 0;
+    while (k <= 256) {
+        ages[k] = from + part * f64_from(k);
+        k = k + 1;
+    }
+    tara_sse_options_default(&options);
+    if (tara_sse_model_evolve_track(life.near, life.model, life.mass, &ages, 257, &options) != TARA_ERR_NONE) {
+        return (FALAK_ERR_OUT_OF_MEMORY, 0.0);
+    }
+    var most: f64 = -1.0;
+    var best = 0;
+    k = 0;
+    while (k <= 256 && most < 1.0) {
+        var ratio: f64 = _falak_life_on(life, life.near, k);
+        if (ratio > most) {
+            best = k;
+            most = ratio;
+        }
+        k = k + 1;
+    }
+    # One age at a time: each part from eight before that to eight after, and on for as long as the star comes nearer.
+    var middle: f64 = ages[best];
+    var top: f64 = middle;
+    var here: f64 = 0.0;
+    most = -1.0;
+    best = -8;
+    k = -8;
+    while ((k <= 8 || k == best + 1) && most < 1.0) {
+        here = _falak_max(middle + part * f64_from(k), 0.0);
+        var alone: f64 = _falak_life_try(out, life, here, most);
+        if (alone > most) {
+            best = k;
+            top = here;
+            most = alone;
+        }
+        k = k + 1;
+    }
+    k = -9;
+    while (best == k + 1 && top > 0.0) {
+        here = _falak_max(middle + part * f64_from(k), 0.0);
+        var before: f64 = _falak_life_try(out, life, here, _falak_min(most, 1.0));
+        if (before >= _falak_min(most, 1.0)) {
+            best = k;
+            top = here;
+            most = before;
+        }
+        k = k - 1;
+    }
+    var lo: f64 = _falak_max(top - part, 0.0);
+    var hi: f64 = top + part;
+    var cut: f64 = (f64_sqrt(5.0) - 1.0) / 2.0;
+    var a: f64 = hi - cut * (hi - lo);
+    var b: f64 = lo + cut * (hi - lo);
+    var at_a: f64 = -1.0;
+    var at_b: f64 = -1.0;
+    while (hi - lo > 1.0 && most < 1.0) {
+        if (at_a < 0.0) { at_a = _falak_life_try(out, life, a, most); }
+        if (at_a > most) {
+            top = a;
+            most = at_a;
+        }
+        if (at_b < 0.0 && most < 1.0) { at_b = _falak_life_try(out, life, b, most); }
+        if (at_b > most) {
+            top = b;
+            most = at_b;
+        }
+        if (at_a >= at_b) {
+            hi = b;
+            b = a;
+            at_b = at_a;
+            a = hi - cut * (hi - lo);
+            at_a = -1.0;
+        } else {
+            lo = a;
+            a = b;
+            at_a = at_b;
+            b = lo + cut * (hi - lo);
+            at_b = -1.0;
+        }
+    }
+    if (most < 1.0) { return (FALAK_ERR_NONE, most); }
+    # Reached at `top`, and not at the age that was looked at before it.
+    lo = _falak_min(lo, top - part);
+    while (top - lo > 1.0) {
+        var half: f64 = lo + (top - lo) / 2.0;
+        if (_falak_life_at(out, life, half) >= 1.0) { top = half; } else { lo = half; }
+    }
+    most = _falak_life_at(out, life, top);
+    return (FALAK_ERR_NONE, most);
+}
+
+# Puts in `ages` as many ages (years) as show all that the star does, and in `track` the star at each. They are evenly
+# spread over the phases of a star that keeps its mass, at first. Winds move those, by as much as they last where the
+# star is massive, so more are put wherever its type or an eighth of its size changes between two, until those are a
+# millionth of its age apart. A star's types come in their order, so that none of them can pass unseen.
+fn _falak_life_follow(ages: *FalakBuf, track: *TaraBuf, life: *FalakLife, t: *TaraSseTimescales): i64 {
+    var ends: f64[8];
+    var options: TaraSseOptions;
+    var next: FalakBuf;
+    ends[0] = 0.0;
+    ends[1] = t.main_sequence_myr;
+    ends[2] = t.base_giant_branch_myr;
+    ends[3] = t.helium_ignition_myr;
+    ends[4] = t.base_agb_myr;
+    ends[5] = t.thermal_pulse_myr;
+    ends[6] = t.remnant_formation_myr;
+    ends[7] = 2.0 * t.remnant_formation_myr;
+    tara_sse_options_default(&options);
+    falak_buf_init(&next, 0);
+    var code = _falak_buf_reserve(ages, _FALAK_AGES, sizeof(f64));
+    if (code == FALAK_ERR_NONE) { code = _falak_buf_reserve(&next, _FALAK_AGES, sizeof(f64)); }
+    var n = 0;
+    var last: f64 = -1.0;
+    var phase = 0;
+    while (phase < 7 && code == FALAK_ERR_NONE) {
+        var j = 0;
+        while (j < 32) {
+            var age: f64 = (ends[phase] + (ends[phase + 1] - ends[phase]) * f64_from(j) / 32.0) * 1000000.0;
+            if (age > last) {
+                store64(ages.ptr + 8 * n, load64(&age));
+                last = age;
+                n = n + 1;
+            }
+            j = j + 1;
+        }
+        phase = phase + 1;
+    }
+    var more = 1;
+    while (more > 0 && code == FALAK_ERR_NONE) {
+        if (tara_sse_model_evolve_track(track, life.model, life.mass, ages.ptr, n, &options) != TARA_ERR_NONE) {
+            code = FALAK_ERR_OUT_OF_MEMORY;
+            break;
+        }
+        more = 0;
+        var m = 0;
+        var k = 0;
+        while (k < n) {
+            var here: f64 = load64(ages.ptr + 8 * k);
+            store64(next.ptr + 8 * m, load64(&here));
+            m = m + 1;
+            if (k < n - 1) {
+                var then: f64 = load64(ages.ptr + 8 * (k + 1));
+                var far = then - here > then / 1000000.0 && m + n - k + 8 <= _FALAK_AGES;
+                if (far == 1 && _falak_life_changed(life, track, k) == 1) {
+                    var i = 1;
+                    while (i < 8) {
+                        var between: f64 = here + (then - here) * f64_from(i) / 8.0;
+                        store64(next.ptr + 8 * m, load64(&between));
+                        m = m + 1;
+                        i = i + 1;
+                    }
+                    more = more + 1;
+                }
+            }
+            k = k + 1;
+        }
+        memcpy(ages.ptr, next.ptr, 8 * m);
+        n = m;
+    }
+    falak_buf_drop(&next);
+    return code;
+}
+
+# Whether between the k-th of a track's ages and the next the star becomes another type, or its ratio changes by more
+# than an eighth.
+#must_use
+fn _falak_life_changed(life: *FalakLife, track: *TaraBuf, k): i64 {
+    var a: *TaraStellarState = tara_sse_track_at(track, k);
+    var b: *TaraStellarState = tara_sse_track_at(track, k + 1);
+    var x: f64 = _falak_life_ratio(life, a);
+    var y: f64 = _falak_life_ratio(life, b);
+    return a.stellar_type != b.stellar_type || f64_abs(x - y) > 0.125 * _falak_max(x, y);
+}
+
+# The ratio at the k-th of a track's ages.
+#must_use
+fn _falak_life_on(life: *FalakLife, track: *TaraBuf, k): f64 {
+    return _falak_life_ratio(life, tara_sse_track_at(track, k));
+}
+
+# _falak_life_closer about the k-th of the ages, from the one before it to the one after. A star followed through many
+# ages comes to each change up to a thousandth of its age sooner or later than one that is asked for by itself, the more
+# the stronger its wind, hence a 512th of it more each way.
+fn _falak_life_about(out: *FalakEngulfment, life: *FalakLife, ages, n, k): (i64, f64) {
+    var left = k;
+    var right = k;
+    if (k > 0) { left = k - 1; }
+    if (k < n - 1) { right = k + 1; }
+    var from: f64 = load64(ages + 8 * left);
+    var to: f64 = load64(ages + 8 * right);
+    var code, ratio = _falak_life_closer(out, life, from * 0.998046875, to * 1.001953125);
+    return (code, ratio);
+}
+
+# Makes `out` the answer from the ages and the track that _falak_life_follow gives: the first age at which the planet is
+# reached, or that at which the star is nearest to it. A peak is an age after which the star shrinks by a 128th and
+# more, and each that comes to half of the way, or of the largest, is looked at closer, in turn.
+fn _falak_life_search(out: *FalakEngulfment, life: *FalakLife, ages, track: *TaraBuf): i64 {
+    var n = track.len;
+    var most: f64 = 0.0;
+    var k = 0;
+    while (k < n) {
+        most = _falak_max(most, _falak_life_on(life, track, k));
+        k = k + 1;
+    }
+    var floor: f64 = 0.5 * _falak_min(most, 1.0);
+    var found: FalakEngulfment;
+    var nearest: FalakEngulfment;
+    var best: f64 = -1.0;
+    var swells = 1;
+    var turn = 0;             # where it was largest since it began to swell, or smallest since it began to shrink
+    k = 0;
+    while (k <= n) {
+        var now: f64 = 0.0;
+        var then: f64 = _falak_life_on(life, track, turn);
+        if (k < n) { now = _falak_life_on(life, track, k); }
+        var look = -1;
+        if (now >= 1.0) { look = k; }
+        if (swells == 1 && now < 0.9921875 * then) {
+            if (then >= floor) { look = turn; }
+            swells = 0;
+            turn = k;
+        } elif (swells == 0 && now > 1.0078125 * then) {
+            swells = 1;
+            turn = k;
+        } elif ((swells == 1 && now > then) || (swells == 0 && now < then)) {
+            turn = k;
+        }
+        if (look >= 0) {
+            var code, ratio = _falak_life_about(&found, life, ages, n, look);
+            if (code != FALAK_ERR_NONE) { return code; }
+            if (ratio > best) {
+                best = ratio;
+                memcpy(&nearest, &found, sizeof(FalakEngulfment));
+            }
+            if (found.reached == 1) { break; }
+        }
+        k = k + 1;
+    }
+    memcpy(out, &nearest, sizeof(FalakEngulfment));
+    return FALAK_ERR_NONE;
+}
+
+# Puts at `out` the first time that a star, born with this mass (solar masses, 0.1 to 100) and metallicity, reaches the
+# periapsis of a planet whose elements are those at its birth; or that it never does. The star is tara's SSE model with
+# its default winds, and the orbit widens as it loses mass (falak_stellar_orbit_after_mass_loss).
+#
+# Tides are left out. They draw a near planet in as a giant swells towards it, so this is the latest age at which the
+# planet can be safe, and one that is nearly reached may not last.
+fn falak_stellar_engulfment(out: *FalakEngulfment, birth_mass: f64, metallicity: f64, elements: *FalakOrbitalElements,
+  err: *FalakError): i64 {
+    var code = _falak_require_positive(birth_mass, "the star's mass", err);
+    if (code == FALAK_ERR_NONE) { code = falak_require_finite(metallicity, "the star's metallicity", err); }
+    if (code == FALAK_ERR_NONE) { code = _falak_require_planet(elements, err); }
+    if (code != FALAK_ERR_NONE) { return code; }
+    var model: TaraSseModel;
+    var t: TaraSseTimescales;
+    tara_sse_model_new(&model, metallicity);
+    if (birth_mass > 100.0 || tara_sse_model_timescales(&t, &model, birth_mass) == 0) {
+        var range = "a star's life is known for masses from 0.1 to 100 of the Sun's, got {}";
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, range, birth_mass, 0);
+    }
+    var reach: f64 = 0.0;
+    var periapsis: f64 = elements.semi_major_axis * (1.0 - elements.eccentricity);
+    code = falak_ensure_finite(&reach, periapsis * birth_mass, "stellar::engulfment", err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var life: FalakLife;
+    life.model = &model;
+    life.mass = birth_mass;
+    life.axis = elements.semi_major_axis;
+    life.reach = reach;
+
+    # A planet that the star already reaches at its birth needs no search.
+    var found: FalakEngulfment;
+    var born: f64 = _falak_life_at(&found, &life, 0.0);
+    if (born >= 1.0) { return _falak_put_finite(out, &found, 4, "stellar::engulfment", err); }
+    var ages: FalakBuf;
+    var track: TaraBuf;
+    var near: TaraBuf;
+    falak_buf_init(&ages, 0);
+    tara_buf_init(&track, 0);
+    tara_buf_init(&near, 0);
+    life.near = &near;
+    code = _falak_life_follow(&ages, &track, &life, &t);
+    if (code == FALAK_ERR_NONE) { code = _falak_life_search(&found, &life, ages.ptr, &track); }
+    tara_buf_drop(&near);
+    tara_buf_drop(&track);
+    falak_buf_drop(&ages);
+    if (code != FALAK_ERR_NONE) { return _falak_fail(err, code, "{i} ages of a star", _FALAK_AGES, 0); }
+    return _falak_put_finite(out, &found, 4, "stellar::engulfment", err);
+}

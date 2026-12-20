@@ -5,7 +5,7 @@
     python3 -I -B scripts/surface_parity.py --list        # every item and the name it gets
     python3 -I -B scripts/surface_parity.py --self-test
 
-The spec is read from its recorded facts, so this runs without rust-old/. D5's names:
+The spec is read from its recorded facts, which are all that is left of it here. D5's names:
 
 - `pub fn f`                              -> `fn falak_f(`; a module whose name carries meaning keeps it: `fn falak_propagate_f(`,
                                              `fn falak_nbody_f(`, `fn falak_cr3bp_f(`

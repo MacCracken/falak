@@ -126,7 +126,7 @@ beside gen-digests 'every digest as recorded$' $PY scripts/oracle/gen.py --diges
 beside mpfr-self '^mpfr_ref: self-checks pass' $PY scripts/oracle/mpfr_ref.py
 beside mpfr-ref '^mpfr_ref --check: [1-9][0-9]* .* 0 failed' $PY scripts/oracle/mpfr_ref.py --check .
 beside golden-self '^golden: self-checks pass' $PY scripts/oracle/golden.py
-beside spec-facts '^spec_facts --check: [1-9][0-9]* facts .* 0 differ from the record$' $PY scripts/oracle/spec_facts.py --check .
+beside spec-facts '^spec_facts --check: [1-9][0-9]* facts, as they were frozen$' $PY scripts/oracle/spec_facts.py --check .
 beside constants '^constants: .* 0 problems$' $PY scripts/oracle/constants.py --check .
 beside constants-self-test '^constants --self-test: [1-9][0-9]* numbers .* 0 not reported$' $PY scripts/oracle/constants.py --self-test
 beside model-check '^model_check: .* 0 problems$' $PY scripts/oracle/model_check.py
@@ -164,8 +164,13 @@ fi
 run build 'OK \(' cyrius build src/main.cyr build/falak
 clean build
 run scaffold-runs '^falak ready$' ./build/falak
-run distlib-check 'current: dist/falak.cyr' cyrius distlib --check
-if grep -q 'undefined' "$OUT/steps/distlib-check.out"; then # it only warns, and a consumer would meet it at a call
+run distlib-check '^ +2 bundle\(s\) checked' cyrius distlib --check
+for b in falak falak-stellar; do
+    grep -q "current: dist/$b.cyr" "$OUT/steps/distlib-check.out" || fail "distlib-check (dist/$b.cyr is not current)" "$OUT/steps/distlib-check.out"
+done
+# It only warns of a name that nothing defines, and a consumer would meet it at a call. The core, which is checked first, has none. A bridge's
+# are the core's and its library's, and its example is built below without a warning.
+if sed '/current: dist\/falak\.cyr/q' "$OUT/steps/distlib-check.out" | grep -q 'undefined'; then
     fail "distlib-check (the bundle uses a name nothing defines)" "$OUT/steps/distlib-check.out"
 fi
 # The bundle as a consumer takes it: included alone, built without a warning, and run on each target, with events and without.
@@ -197,7 +202,7 @@ for t in elf aarch64 pe; do
     done
 done
 
-# The examples, as a consumer builds them: no warning, and on each target the output the model gives.
+# The examples, on the bundles as a consumer builds them: no warning, and on each target the output the model gives.
 for e in docs/examples/*.expected; do
     e=$(basename "$e" .expected)
     for t in elf aarch64 pe; do
@@ -214,7 +219,7 @@ for e in docs/examples/*.expected; do
         fi
     done
 done
-run doc-code-self-test '^doc_code --self-test: 5 of 5 cases pass$' $PY scripts/doc_code.py . --self-test
+run doc-code-self-test '^doc_code --self-test: 7 of 7 cases pass$' $PY scripts/doc_code.py . --self-test
 run doc-code '^doc code: [1-9][0-9]* blocks, 0 problems$' $PY scripts/doc_code.py .
 
 # ── 3. The suites: ELF, ELF --bounds, aarch64 (qemu), PE (wine) ─────────────────────────────────────────────────────

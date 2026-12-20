@@ -39,7 +39,7 @@ fn main() {
 | `logging` | build with `-D FALAK_LOGGING`, and add `sakshi` to your own stdlib list (row 14) |
 | `physics` | empty in 1.1.0, and still a reserved name (row 12) |
 
-The [examples](../examples/) are 1.1.0's five in Cyrius.
+The [examples](../examples/) are 1.1.0's five in Cyrius, and one of a [bridge](bridges.md), which 1.1.0 had none of.
 
 ## Names (row 16)
 

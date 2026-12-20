@@ -1,11 +1,11 @@
-"""What the examples print (docs/examples/*.expected): 1.1.0's five, examples/*.rs, transcribed on the accurate models.
+"""What the examples print (docs/examples/*.expected): 1.1.0's five, examples/*.rs, transcribed on the accurate models, and the bridges' own.
 
 Python's `f` format rounds a double's exact value half to even, as Rust's does. Rust's `{:.4e}` has neither a plus sign nor a leading zero in its
 exponent. One thing is put right: hohmann_transfer.rs gives propellant_mass_fraction the exhaust speed where the function takes the specific impulse.
 """
 import math
 
-from model import cr3bp, ephemeris, kepler, maneuver, nbody, orbit, perturbation, propagate, transfer
+from model import cr3bp, ephemeris, kepler, maneuver, nbody, orbit, perturbation, propagate, stellar, transfer
 from model.num import asin, atan2, cos, floor, sin, sqrt, to_degrees, to_radians
 
 MU_EARTH = 3.986004418e14
@@ -96,7 +96,23 @@ def celestial_events():
     return out
 
 
-NAMES = ("celestial_events", "hohmann_transfer", "lagrange_points", "nbody_simulation", "orbit_propagation")
+
+def planets():
+    au = stellar.AU
+    zone = lambda name, t, light: (lambda z: f"{name}: habitable from {z.runaway_greenhouse / au:.3f} to {z.maximum_greenhouse / au:.3f} au")(stellar.habitable_zone(t, light))
+    out = [zone("the Sun", 5772.0, 1.0), zone("Kepler-186", 3755.0, 0.047), "", "planet       warmth     star moves     hidden    for       seen by"]
+    sun, hd, trappist = (1.0, 1.0, 1.0), (1.119, 1.155, 1.62), (0.0898, 0.1192, 0.000553)
+    for name, (mass, radius, light), a, e, tilt, size, weight in (
+            ("the Earth", sun, 1.0, 0.0167, 90.0, 6378100.0, 5.9722e24), ("Jupiter", sun, 5.2026, 0.0485, 90.0, 71492000.0, 1.89813e27),
+            ("HD 209458 b", hd, 0.04707, 0.0, 86.71, 97157628.0, 1.30021905e27), ("TRAPPIST-1 e", trappist, 0.02925, 0.005, 89.79, 5867852.0, 4.1327624e24)):
+        el = orbit.new(a * au, e, to_radians(tilt), 0.0, 0.0, 0.0)
+        t, v = stellar.transit(mass, radius, el, size), stellar.radial_velocity(mass, el, weight)
+        out.append(f"{name:12}{stellar.equilibrium_temperature(light, el, 0.3):7.0f} K {v[1]:8.2f} m/s {t.depth * 1000000.0:7.0f} ppm {t.duration / 3600.0:6.2f} h {t.probability * 100.0:6.2f} %")
+    later = stellar.orbit_after_mass_loss(orbit.new(au, 0.0167, 0.0, 0.0, 0.0, 0.0), 1.0, 0.54)
+    return out + ["", f"the Earth about the Sun as a white dwarf: {later.semi_major_axis / au:.2f} au"]
+
+
+NAMES = ("celestial_events", "hohmann_transfer", "lagrange_points", "nbody_simulation", "orbit_propagation", "planets")
 
 
 def text(name):

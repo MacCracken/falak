@@ -28,7 +28,7 @@ import truth_check as TC  # noqa: E402
 from truth import cases as C  # noqa: E402
 from truth import real as T  # noqa: E402
 
-MODULES = ("orbit", "kepler", "maneuver", "cr3bp", "perturbation", "bridge", "frame", "ephemeris", "transfer", "propagate", "nbody", "soorat")
+MODULES = ("orbit", "kepler", "maneuver", "cr3bp", "perturbation", "bridge", "frame", "ephemeris", "transfer", "propagate", "nbody", "soorat", "stellar")
 # The other modules whose cases run a module's code.
 USED_BY = {"kepler": ("propagate", "ephemeris", "transfer"), "frame": (), "perturbation": ("propagate",)}
 RECORD = HERE / "mutants.txt"
@@ -61,6 +61,8 @@ EXPECTED = {
     ("nbody", "Body.kinetic_energy"): "System.kinetic_energy has its own",
     **{("nbody", f): LATER for f in ("OctreeNode.child_centre", "OctreeNode.insert_into_child", "OctreeNode.add_acceleration",
                                      "OctreeNode.set_barnes_radius", "compute_accelerations_barnes_hut", "step_adaptive_with")},
+    **{("stellar", f): GUARD for f in ("Sky.time_between", "equilibrium_temperature", "habitable_zone", "require_orbit", "transit")},
+    **{("stellar", f): START for f in ("Sky.contact", "Sky.nearest", "Sky.slope", "root")},
     ("soorat", "require_elliptical"): GUARD, ("soorat", "circular_departure_dv"): GUARD, ("soorat", "transfer_trajectory"): PATHS,
     ("soorat", "ground_track"): PATHS}
 
