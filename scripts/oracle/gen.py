@@ -10,7 +10,8 @@ Generated and committed:
 - src/constants.cyr, every scalar constant of 1.1.0. One with a published source is that source's exact value rounded once
   (constants.py, probe P3); a threshold or a cap has none and keeps 1.1.0's number;
 - src/crmath_data.cyr, the series tables of src/crmath_ext.cyr;
-- src/nutation_data.cyr, the coefficients of precession, obliquity and nutation;
+- src/nutation_data.cyr and src/ephemeris_data.cyr, the coefficients of precession, obliquity and nutation, and of sidereal time, the planets
+  and the Moon;
 - tests/parity_const.cyr and tests/parity_fns.cyr, which read each constant back and call each function for the replay.
 No Rust is run.
 
@@ -21,7 +22,7 @@ The golden modules, one tests/golden/<name>.tsv each, replayed by tests/parity.t
 - `text`: Rust's `{}`, `{:.4}` and `{:.3e}` of an f64, from the exact value;
 - `error`: FalakError's text, the checks of error.rs, and a message's placeholders (emit/error.py);
 - `json`: what serde_json writes and reads (emit/json.py);
-- `orbit`, `kepler`, `frame`: the functions of those files on the truth gate's arguments and every branch point (emit/physics.py);
+- `orbit`, `kepler`, `frame`, `ephemeris`: the functions of those files on the truth gate's arguments and every branch point (emit/physics.py);
 - `logging`: the level that FALAK_LOG and a default give (emit/logging.py). tests/logging.tcyr replays it.
 """
 import hashlib
@@ -194,7 +195,8 @@ def constants_file():
 
 
 def tables():
-    """[(spec file, its name, the port's, cells a line, numbers, description)] of src/nutation_data.cyr, from the sources by constants.py."""
+    """[(spec file, its name, the port's, cells a line, numbers, description)] of src/nutation_data.cyr, frame.rs's, and src/ephemeris_data.cyr,
+    from the sources by constants.py."""
     p, d = K.port_numbers("precession_angles"), "the IAU 2006 precession (P03), in arcseconds by power of the century"
     out = [("precession_angles.zeta", "PRECESSION_ZETA", 6, p[:6], f"ζ of {d}."), ("precession_angles.theta", "PRECESSION_THETA", 5, p[6:11], f"θ of {d}, less one power."),
            ("precession_angles.z", "PRECESSION_Z", 6, p[11:], f"z of {d}."),
@@ -204,14 +206,30 @@ def tables():
            ("nutation.TERMS", "NUTATION_TERMS", 9, K.port_numbers("nutation.TERMS"),
             "The nine largest terms in Δψ: the multipliers of the five arguments, then Δψ's sine and its rate, Δε's cosine and its rate, in 0.0001″."),
            ("IAU1980_NUTATION_TERMS", "IAU1980_NUTATION_TERMS", 9, K.port_numbers("IAU1980_NUTATION_TERMS"), "All 106 terms, in ERFA's order. Columns as above.")]
-    assert [len(x[3]) for x in out] == [6, 5, 6, 6, 25, 81, 954]
-    return [("frame.rs", name, f"_FALAK_{cn}", per, numbers, doc) for name, cn, per, numbers, doc in out]
+    sky = [("gmst", "GMST", 5, K.port_numbers("gmst"), "The IAU 1982 sidereal time at 0h UT1, in seconds by power of the century, and the turns of the Earth in a solar day."),
+           ("planetary_position", "PLANET_ELEMENTS", 6, K.port_numbers("planetary_position"),
+            "JPL's Table 1 (Standish), two lines a planet from Mercury to Saturn, the Earth being the Earth-Moon barycentre: a (au), e, I, L, the longitude of "
+            "perihelion and the node (degrees), each with its rate a century."),
+           ("lunar_position", "LUNAR", 2, K.port_numbers("lunar_position"),
+            "Meeus's chapter 47: L′, M′, M, D and F with their rates a century (degrees); from cell 10 the sines of the longitude, from 16 those of the latitude, "
+            "in degrees; from 19 the mean distance and its cosines, in km.")]
+    assert [len(x[3]) for x in out + sky] == [6, 5, 6, 6, 25, 81, 954, 5, 72, 25]
+    return [(file, name, f"_FALAK_{cn}", per, numbers, doc) for file, some in (("frame.rs", out), ("ephemeris.rs", sky)) for name, cn, per, numbers, doc in some]
 
 
 def nutation_data():
-    lines = [MARK, "#", "# The Earth's precession, obliquity and nutation: the published coefficients, each held to its source by",
-             "# scripts/oracle/constants.py (IAU 2006 and IAU 1980, as ERFA and USNO Circular 179 have them).", ""]
-    for _, _, cn, per, numbers, doc in tables():
+    return data_file("frame.rs", ["The Earth's precession, obliquity and nutation: the published coefficients, each held to its source by",
+                                  "scripts/oracle/constants.py (IAU 2006 and IAU 1980, as ERFA and USNO Circular 179 have them)."])
+
+
+def ephemeris_data():
+    return data_file("ephemeris.rs", ["The coefficients of sidereal time, the planets and the Moon, each held to its published source by",
+                                      "scripts/oracle/constants.py."])
+
+
+def data_file(file, about):
+    lines = [MARK, "#", *(f"# {x}" for x in about), ""]
+    for _, _, cn, per, numbers, doc in (t for t in tables() if t[0] == file):
         lines += [*(f"# {x}" for x in textwrap.wrap(doc, 116)), f"var {cn}: f64[{len(numbers)}] = {{"]
         lines += ["    " + ", ".join(positional(repr(x)) for x in numbers[k:k + per]) + "," for k in range(0, len(numbers), per)]
         lines += ["};", ""]
@@ -356,7 +374,8 @@ def text_rows():
 # ── files ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 # Every committed generated file: path → its text's maker. literals.py reads this table.
-COMMITTED = {"src/constants.cyr": constants_file, "src/crmath_data.cyr": crmath_data, "src/nutation_data.cyr": nutation_data, "tests/parity_const.cyr": parity_const,
+COMMITTED = {"src/constants.cyr": constants_file, "src/crmath_data.cyr": crmath_data, "src/nutation_data.cyr": nutation_data,
+             "src/ephemeris_data.cyr": ephemeris_data, "tests/parity_const.cyr": parity_const,
              "tests/parity_fns.cyr": lambda: physics.parity_fns(MARK)}
 MODULES = (constant_rows, math_rows, text_rows, error.emit, json.emit, logging.emit, *physics.MODULES)
 

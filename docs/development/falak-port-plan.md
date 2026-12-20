@@ -118,7 +118,7 @@ Read on 2026-12-18. Rows marked † are re-run by P1 on three targets at M0.
 | 7 | `u32`, `u64`, `usize` and `i32` arguments and casts | i64 at the core; saturating casts in `math.cyr` from 6.7.21 | range checks at entry; `jd_to_calendar` saturates as Rust's `as` does |
 | 8 | `rem_euclid`, `copysign`, `total_cmp`, `min`, `max`, `clamp`, `is_finite` | in `math.cyr` with Rust's rules, as untyped words | typed `_falak_*` wrappers; ±0, NaN and the "result equals the divisor" case pinned |
 | 9 | `to_radians`, `to_degrees` | none | one multiplication by the spec's rounded constant, as Rust does. The truth gate says whether that is enough |
-| 10 | `{}`, `{:.3e}`, `{:.4}` | `bayan_f64_to_display` is Rust's `{}`. No Rust-exact fixed or exponent form: `2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision` is open, placed at 6.7.23 | `_falak_fixed` and `_falak_lower_exp` from exact digits, as `tara/docs/examples/print.cyr` does |
+| 10 | `{}`, `{:.3e}`, `{:.4}` | `bayan_f64_to_display` is Rust's `{}`. No Rust-exact fixed or exponent form: `2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision` is resolved in 6.7.23, after falak's pin | `_falak_fixed` and `_falak_lower_exp` from exact digits, as `tara/docs/examples/print.cyr` does |
 | 11 | spans | `sakshi_span_enter_at` / `sakshi_span_exit_at` | D14 |
 | 12 | generics: `add_acceleration::<const BARNES: bool>` | generics over types | an integer parameter: P1 measured it at under 1 ns a test † |
 
@@ -404,7 +404,7 @@ and M9 in one each.
 
 ## 10. Upstream ledger
 
-Checked against ganita's and cyrius's issues and CHANGELOGs on 2026-12-18, and again on 2026-12-19 after cyrius 6.7.22. Gated by
+Checked against ganita's and cyrius's issues and CHANGELOGs on 2026-12-18, and again on 2026-12-19, after cyrius 6.7.22 and when 6.7.23 closed L3. Gated by
 `scripts/upstream_ledger.py`, which needs both checkouts beside this one. A request is written `I/` or `P/` for a file in
 cyrius's `issues/` or `proposals/`, and `G/` for ganita's `issues/`.
 
@@ -412,7 +412,7 @@ cyrius's `issues/` or `proposals/`, and `G/` for ganita's `issues/`.
 |---|---|---|---|---|---|
 | L1 | ganita | correctly rounded `sinh`, `cosh`, `asinh`, `atanh`; its roadmap's G-6 | G/2026-12-18-correctly-rounded-sinh-cosh-asinh-atanh | `src/crmath_ext.cyr`; ganita can vendor it once falak tags it | open: filed 2026-12-18 with a 32-row repro |
 | L2 | ganita | correctly rounded `cbrt` | none | none needed | not filed: `ganita_f64_cbrt` has been correctly rounded since 1.2.6. The draft of this plan was wrong |
-| L3 | cyrius | fixed-precision and exponent float text with Rust's digits | I/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision | `src/numtext.cyr`: `_falak_fixed`, `_falak_lower_exp` | open: placed at 6.7.23, decided as "right digits, same layout". Where that layout is not Rust's, falak's two printers stay |
+| L3 | cyrius | fixed-precision and exponent float text with Rust's digits | I/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision | `src/numtext.cyr`: `_falak_fixed`, `_falak_lower_exp` | resolved: in 6.7.23, whose new `lib/float_text.cyr` has `fmt_float_fixed` and `fmt_float_exp` with Rust's text. 6.7.23 is not released yet and falak pins 6.7.22, so the two printers stay until the pin moves and go with that move |
 | L4 | cyrius | fixed-size array fields in structs | P/2026-12-02-inline-fixed-array-struct-fields | named fields | resolved: in 6.7.22, which falak pins. D9's records keep their named fields |
 | L5 | cyrius | more than 3 parameters for a capturing closure on Windows | none | D10's two-parameter shape | not filed: a documented limit |
 
@@ -483,3 +483,5 @@ entry built up by milestone with a **Breaking** section.
   taken the same evening, on a quiet host.
 - **2026-12-19, M2 is complete**, in two parts. It found two conflicts that P4 had not, A27 and A28, which the maintainer accepted the
   same day.
+- **2026-12-19, M3 is complete**, in two parts, with no new conflict. Its functions of time and frames are compared with ERFA's
+  ([`port-parity.md`](port-parity.md), P8).

@@ -58,6 +58,7 @@ PV = (D * 3) * 2
 MAT = (D * 3) * 3
 SIGNATURES = {"eraPlan94": ([D, D, I, PV], I), "eraMoon98": ([D, D, PV], None), "eraEpv00": ([D, D, PV, PV], I),
               "eraNut80": ([D, D, C.POINTER(D), C.POINTER(D)], None), "eraObl06": ([D, D], D), "eraGmst82": ([D, D], D),
+              "eraEqeq94": ([D, D], D), "eraGd2gc": ([I, D, D, D, D * 3], I), "eraGc2gd": ([I, D * 3, C.POINTER(D), C.POINTER(D), C.POINTER(D)], I),
               "eraPmat06": ([D, D, MAT], None), "eraEcm06": ([D, D, MAT], None),
               "eraCal2jd": ([I, I, I, C.POINTER(D), C.POINTER(D)], I),
               "eraJd2cal": ([D, D, C.POINTER(I), C.POINTER(I), C.POINTER(I), C.POINTER(D)], I)}
@@ -109,6 +110,25 @@ def obl06(jd):
 
 def gmst82(jd_0h, fraction):
     return lib().eraGmst82(jd_0h, fraction)
+
+
+def eqeq94(jd):
+    return lib().eraEqeq94(*two(jd))
+
+
+def gd2gc(lat, lon, height):
+    """WGS 84's ellipsoid, as the port has it; ERFA takes the longitude first."""
+    v = (D * 3)()
+    if lib().eraGd2gc(1, lon, lat, height, v) != 0:
+        raise ValueError("eraGd2gc")
+    return tuple(v)
+
+
+def gc2gd(v):
+    lon, lat, height = D(), D(), D()
+    if lib().eraGc2gd(1, (D * 3)(*v), lon, lat, height) != 0:
+        raise ValueError("eraGc2gd")
+    return lat.value, lon.value, height.value
 
 
 def matrix(name, jd):

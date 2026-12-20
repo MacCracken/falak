@@ -19,6 +19,8 @@ include "src/orbit.cyr"
 include "src/kepler.cyr"
 include "src/nutation_data.cyr"
 include "src/frame.cyr"
+include "src/ephemeris_data.cyr"
+include "src/ephemeris.cyr"
 include "tests/parity_const.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_fns.cyr"
@@ -126,18 +128,30 @@ fn _par_got_check(e, through, x: f64, err: *FalakError, out: *FalakBuf): i64 {
     return 0;
 }
 
-# A function that can fail: its result's cells, of which `kinds` has a letter each, f or i, or its error's variant and
-# Display text. A refusal that touched the output is recorded as one cell too many.
+# A function that can fail: its result's values, of which `kinds` has a letter each, or its error's variant and Display
+# text. f is an f64, i an integer, s an eclipse's state and o an Option, which is two cells. A refusal that touched the
+# output is recorded as one value too many.
 fn _par_got_code(e, cells, kinds: cstring, err: *FalakError, text: *FalakBuf): i64 {
-    var k = 0;
-    while (load8(kinds + k) != 0) {
-        var x: f64 = load64(cells + 8 * k);
-        if (e == FALAK_ERR_NONE) {
-            if (load8(kinds + k) == 105) { _par_got(105, load64(cells + 8 * k)); } else { _par_got_f(x); }
-        } elif (x != 7.0) {
+    var at = cells;
+    while (load8(kinds) != 0) {
+        var kind = load8(kinds);
+        var x: f64 = load64(at);
+        if (kind == 111) {
+            at = at + 8;
+            if (e == FALAK_ERR_NONE && load64(at - 8) == 0) { kind = 110; }
+            x = load64(at);
+        }
+        if (e != FALAK_ERR_NONE) {
+            if (x != 7.0) { _par_got_f(x); }
+        } elif (kind == 105 || kind == 110) {
+            _par_got(kind, load64(at));
+        } elif (kind == 115) {
+            _par_got_enum("EclipseState.", _falak_eclipse_state_name(load64(at)));
+        } else {
             _par_got_f(x);
         }
-        k = k + 1;
+        at = at + 8;
+        kinds = kinds + 1;
     }
     if (e != FALAK_ERR_NONE) { _par_got_check(e, 0, 0.0, err, text); }
     return 0;

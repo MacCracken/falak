@@ -1,6 +1,6 @@
 # numtext.cyr — the text Rust gives an f64 in 1.1.0's messages (D8): `{}`, which is bayan's, and the two that three
-# messages use, `{:.N}` and `{:.Ne}`. UPSTREAM(L3): those two go when the stdlib has a fixed-precision printer with
-# Rust's text.
+# messages use, `{:.N}` and `{:.Ne}`. Those two go when falak pins cyrius 6.7.23, whose lib/float_text.cyr has both
+# (port plan §10, L3).
 #
 # Their text is the exact value rounded once, half to even. A finite x is m·2^k with an integer m < 2^53, which is a
 # whole number of 10^-s with s = max(0, −k): m·2^k, or m·5^s. Those digits are written out in full, at most 767 of

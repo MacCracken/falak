@@ -25,12 +25,32 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M1 part 3: logging, and the milestone's close | done 2026-12-19 (e1f3d10). **M1 is complete** |
 | M2 part 1: the orbital elements, period and speed, Kepler's equation, the anomalies and the radius | done 2026-12-19 (3772e92); A27 and A28 accepted |
 | M2 part 2: elements to state and back, and the milestone's close | done 2026-12-19 (a44be6b). **M2 is complete** |
-| M3 part 1: the reference frames, precession and nutation | done 2026-12-19, to be committed |
-| M3 part 2: dates, sidereal time, the planets and the Moon, rise and set, eclipses | next |
-| M4–M9 | — |
+| M3 part 1: the reference frames, precession and nutation | done 2026-12-19 (b96670f) |
+| M3 part 2: dates, sidereal time, the planets and the Moon, rise and set, eclipses; the milestone's close | done 2026-12-19, to be committed. **M3 is complete** |
+| M4: perturbations, the circular restricted three-body problem, maneuvers, 1.1.0's bridge conversions | next |
+| M5–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M3 part 2, 2026-12-19
+
+- **`src/ephemeris.cyr`**: the scales of days and the calendar, sidereal time, JPL's planets and Meeus's Moon, rise, transit and set, and both eclipse
+  models, with their six types. Rows A1, A2, A11, A12 and A24 of [ADR 007](../adr/007-port-api-divergences.md); no new one.
+- **`src/ephemeris_data.cyr`**, generated: 102 coefficients of sidereal time, the planets and the Moon, each held to its published source.
+- **5,087 golden rows** for `ephemeris`. The truth gate's worst figure over its 11 cases is 4.5 of K = 16, in `gmst`. Among the rows are
+  eclipses whose discs touch to the last bit, from within and from without.
+- **The rows found two slips, both in the model**: it took a day of −1, which 1.1.0's `u32` cannot be, and it divided by the Sun's radius of 0 where
+  1.1.0 has a check. The port had the first right. The truth gate's own test ran again over the changed model: 575 literals, none unexplained.
+- **Compared with ERFA** ([P8](port-parity.md)): seven functions, and each difference has its reason. At 5e-6″ in latitude the error is ERFA's.
+- **Planted faults**: 70. The first run missed seven. Five were gaps, and have a row or a test now: an hour angle of exactly half a turn, discs that
+  touch, a satellite at the Sun, a date whose sum crosses 2²², and a state that is none with no memory left. Two change no result.
+- **The gate** failed once, at the upstream ledger alone: cyrius 6.7.23 closed L3 while it ran, and the step asks for a look when a request closes.
+  After that look all 56 steps pass in 417 s, none skipped, and 100 % of the 96 public functions run. Only the guard on staged files objected: the
+  maintainer staged this part during the run.
+- **M3's nine benches are timed**, on a host where others used under 1 %: 9.7 to 14.4 times Rust's time, and 3.0 for `calendar_to_jd`, which calls
+  no transcendental ([benchmarks](../benchmarks-rust-v-cyrius.md)).
+- **M3 closes** with its surface at 84 of 84, its 82 Rust tests and its 9 benches.
 
 ### M3 part 1, 2026-12-19
 
@@ -43,8 +63,7 @@ before any module is written** (plan §5).
 - **The published examples hold**: Meeus 21.b and 22.a, and ERFA's own test of `nut80`.
 - **Planted faults**: 40. Two were missed, and neither changes a bit: each groups the factors of a constant another way and gives the same f64.
 - **The gate**: all 56 steps pass in 329 s, none skipped; 100 % of the 62 public functions run.
-- **31 Rust tests and 5 benches** of M3's 82 and 9 are ported. **The five benches are not timed yet**: another session kept the host at 61 % idle, and
-  a figure counts only from a quiet one. They are to be taken with M3 part 2's.
+- **31 Rust tests and 5 benches** of M3's 82 and 9 are ported. The benches were timed with part 2's, when the host was quiet.
 
 ### M2 part 2, 2026-12-19
 
@@ -236,26 +255,27 @@ before any module is written** (plan §5).
 ## Filed upstream
 
 - **ganita**: `2026-12-18-correctly-rounded-sinh-cosh-asinh-atanh`, with its repro (plan §10, L1). Uncommitted in that repo.
-- **cyrius**: the exponent form `{:.Ne}` added to `2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision` (L3).
+- **cyrius**: the exponent form `{:.Ne}` added to `2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision` (L3). **Resolved in 6.7.23**, which is
+  not released yet: its new `lib/float_text.cyr` has both forms with Rust's text, and takes the place of falak's two printers when the pin moves.
   Uncommitted in that repo.
 
 ## Toolchain
 
-- **Cyrius pin**: 6.7.22 (`cyrius.cyml` `[package].cyrius`), since 2026-12-19. It follows cyrius's releases until 2.0.0 (D20)
+- **Cyrius pin**: 6.7.22 (`cyrius.cyml` `[package].cyrius`), since 2026-12-19. It follows cyrius's releases until 2.0.0 (D20); 6.7.23 is next, once it is released
 - **Reference tooling** ([`scripts/oracle/`](../../scripts/oracle/README.md)): Python 3 and MPFR 4.2.2 through ctypes; gcc 16.2.1
   and ERFA 2.0.1 for the third references. No Rust.
 
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: fourteen modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
-  `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated) and `frame`.
+- **Cyrius port**: sixteen modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+  `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated) and `ephemeris`.
 
 ## Tests
 
-720 assertions in ten suites, the same on the three targets: `crmath` 192, `foundation` 126, `frame` 66, `kepler` 54, `logging` 48, `mathx` 16,
-`numtext` 60, `orbit` 60, `parity` 12, `state` 86. They replay 32,435 golden rows. Two fuzz harnesses. The Rust test ledger stands at 93 of 403 (389 unit,
-5 integration, 9 doc).
+960 assertions in eleven suites, the same on the three targets: `crmath` 192, `ephemeris` 239, `foundation` 126, `frame` 66, `kepler` 54,
+`logging` 48, `mathx` 16, `numtext` 60, `orbit` 60, `parity` 13, `state` 86. They replay 38,084 golden rows. Two fuzz harnesses. The Rust test ledger
+stands at 144 of 403 (389 unit, 5 integration, 9 doc).
 
 ## Dependencies
 
@@ -268,5 +288,4 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M3 part 2**: `ephemeris`. Julian and calendar dates, sidereal time, JPL's planets and Meeus's Moon, rise and set, and the two eclipse models,
-with rows A1, A2, A11, A12 and A24 of [ADR 007](../adr/007-port-api-divergences.md): 51 Rust tests and 4 benches. Then M3 closes, compared with ERFA.
+**M4**: `perturbation`, `cr3bp`, `maneuver` and 1.1.0's `bridge` conversions, with rows R4, R5 and R11 of the plan's §6.2.

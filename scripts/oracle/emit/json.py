@@ -13,7 +13,7 @@ from emit import jsonread as JR
 from model import jsontext as J
 from truth import cases as T
 
-TYPES = ["OrbitalElements", "Geodetic", "StateVector", "ImpulsiveBurn", "LagrangePoints", "CombinedManeuver", "Body", "AdaptiveOptions", "LambertMultiRev", "Planet"]
+TYPES = ["OrbitalElements", "Geodetic", "StateVector", "PlanetaryPosition", "LunarPosition", "RiseTransitSet", "EclipseInfo", "EclipseState", "ImpulsiveBurn", "LagrangePoints", "CombinedManeuver", "Body", "AdaptiveOptions", "LambertMultiRev", "Planet"]
 SAMPLED = {"OrbitalElements": lambda rng: list(T.any_conic(rng))}          # a type whose reader refuses most values drawn at random
 KINDS = ["[f64;3]", "Option<f64>", "bool", "Vec<f64>", "Vec<[f64;3]>", "Vec<[f64;2]>", "Vec<u32>"]
 F64_EDGES = [0.0, -0.0, 1.0, -1.0, 0.1, 6378137.0, 1e15, 1e16, 1.5e16, 123456789012345680.0, 1e-5, 1e-6, 9.999e-6, 5e-324, -5e-324,

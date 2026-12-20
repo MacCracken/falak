@@ -10,11 +10,13 @@ D4: a model 1.1.0 documents as simplified ports as it is if it meets its own cla
 - the remarks: Earth is the barycentre ≈ 4700 km away, precession moves an unprecessed point 0.35° (39 km) by 2025,
   of-date longitudes run 1.397° a century ahead, and one refinement brings a sunrise "within a few seconds";
 - the formulas P3 compares by their numbers, now by their values: GMST (gmst82), the obliquity (obl06), and the calendar on
-  every day of 14,712 years against whole-number arithmetic and ERFA.
+  every day of 14,712 years against whole-number arithmetic and ERFA;
+- the port's own functions of time and frames, by the model that it equals bit for bit, against ERFA's: sidereal time, the
+  obliquity, the precession matrix, the 106-term nutation, the equation of the equinoxes and the ellipsoid (M3).
 
 It exits 1 if a claim fails that holds today: a planet's rms over JPL's nominal error in longitude, latitude or distance,
 the Moon past 1° or 0.5°, or past 1000 km with the two distance terms P8 found it needs, the nutation past 0.2″ or 0.1″, a
-refined sunrise past 3 s, a wrong calendar day.
+refined sunrise past 3 s, a wrong calendar day, a function of the port past ten times what it differs from ERFA's today.
 
 The models here are 1.1.0's formulas in Python binary64 as its text writes them: a measurement at arcsecond level, not the
 bits gate. Run where published.py --fetch has been; it builds ERFA with gcc.
@@ -33,6 +35,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "oracle"))
 import constants as K  # noqa: E402
 import erfa_ref as E  # noqa: E402
 import published as P  # noqa: E402
+from model import ephemeris, frame  # noqa: E402
 
 TAU, ARCSEC = 2 * math.pi, 180 * 3600 / math.pi
 AU_KM = 149597870.7
@@ -344,6 +347,58 @@ def job_remarks(_):
     return "remarks", out
 
 
+def angle(v, w):
+    """Between two vectors: by the cross product, which keeps the digits of a small one."""
+    c = (v[1] * w[2] - v[2] * w[1], v[2] * w[0] - v[0] * w[2], v[0] * w[1] - v[1] * w[0])
+    return math.atan2(math.sqrt(sum(x * x for x in c)), sum(a * b for a, b in zip(v, w)))
+
+
+def job_port(_):
+    """[(what, the largest difference from ERFA, the limit it is held to, its unit)] for the port's functions of time and frames, over 1800–2200."""
+    r, worst = random.Random(8), {}
+
+    def see(what, x):
+        worst[what] = max(worst.get(what, 0.0), abs(x))
+    bias = E.matrix("eraPmat06", 2451545.0)                         # ERFA's precession matrix starts from the GCRS: its value at J2000.0 is the bias
+    unbias = [[bias[k][j] for k in range(3)] for j in range(3)]
+    for _ in range(4000):
+        jd = r.uniform(2378496.5, 2524593.5)
+        see("gmst", math.remainder(ephemeris.gmst(jd) - E.gmst82(math.floor(jd - 0.5) + 0.5, jd - (math.floor(jd - 0.5) + 0.5)), TAU) * 86400 / TAU * 1e6)
+        see("obliquity", (frame.mean_obliquity(jd) - E.obl06(jd)) * ARCSEC)
+        mine, full = frame.nutation_iau1980(jd), E.nut80(jd)
+        see("nutation", max(abs(a - b) for a, b in zip(mine, full)) * ARCSEC)
+        om = frame.iau1980_fundamental_arguments((jd - 2451545.0) / 36525.0)[4]
+        terms = (0.00264 * math.sin(om) + 0.000063 * math.sin(2 * om)) / ARCSEC
+        see("equinoxes", (frame.equation_of_equinoxes(jd) - E.eqeq94(jd)) * ARCSEC)
+        see("equinoxes with the 1994 terms", (frame.equation_of_equinoxes(jd) + terms - E.eqeq94(jd)) * ARCSEC)
+        v = [r.gauss(0, 1) for _ in range(3)]
+        see("precession", angle(frame.precess_j2000_to_date(v, jd), mul(E.matrix("eraPmat06", jd), mul(unbias, v))) * ARCSEC)
+        lat, lon, h = math.asin(r.uniform(-1, 1)), r.uniform(-math.pi, math.pi), r.choice((r.uniform(-1e4, 1e5), 10 ** r.uniform(5, 9)))
+        if r.random() < 0.3:
+            lat = math.copysign(math.pi / 2 - 10 ** r.uniform(-9, -1), lat)
+        xyz = E.gd2gc(lat, lon, h)
+        see("to ECEF", math.dist(frame.geodetic_to_ecef(frame.Geodetic(lat, lon, h)), xyz) / math.hypot(*xyz) * 1e16)
+        mine, theirs = frame.ecef_to_geodetic(xyz), E.gc2gd(xyz)
+        see("latitude", (mine[0] - theirs[0]) * ARCSEC)
+        see("latitude, the port's", (mine[0] - lat) * ARCSEC)
+        see("latitude, ERFA's", (theirs[0] - lat) * ARCSEC)
+        see("altitude", (mine[2] - theirs[2]) / math.hypot(*xyz) * 1e16)
+    return "port", worst
+
+
+PORT = [("gmst", "gmst against gmst82 (µs), whose rate within the day grows with the century", 100.0),
+        ("obliquity", "mean_obliquity against obl06 (″)", 1e-10),
+        ("precession", "precess_j2000_to_date against pmat06 without its bias (″)", 1e-5),
+        ("nutation", "nutation_iau1980 against nut80 (″)", 1e-12),
+        ("equinoxes", "equation_of_equinoxes against eqeq94 (″)", 0.01),
+        ("equinoxes with the 1994 terms", "... with the two terms that the IAU added in 1994 (″)", 3e-5),
+        ("to ECEF", "geodetic_to_ecef against gd2gc (1e-16 of the distance)", 30.0),
+        ("altitude", "ecef_to_geodetic against gc2gd: altitude (1e-16 of the distance)", 50.0),
+        ("latitude", "... latitude (″)", 5e-5),
+        ("latitude, the port's", "... the port's from the one put in (″)", 1e-8),
+        ("latitude, ERFA's", "... and ERFA's (″)", 5e-5)]
+
+
 def main():
     E.build()
     with ProcessPoolExecutor(max(2, min(14, (os.cpu_count() or 4) - 2))) as pool:
@@ -351,7 +406,7 @@ def main():
         jobs += [pool.submit(job_moon, (r, k)) for r in ("DE441", "moon98") for k in range(MOON_PARTS)]
         jobs += [pool.submit(job_nutation, s) for s in ((1950, 2050), (1800, 2200))]
         jobs += [pool.submit(job_calendar, (y, min(y + 1226, 10000))) for y in range(-4712, 10000, 1226)]
-        jobs += [pool.submit(job_sunrise, s) for s in range(12)] + [pool.submit(job_remarks, 0)]
+        jobs += [pool.submit(job_sunrise, s) for s in range(12)] + [pool.submit(job_remarks, 0), pool.submit(job_port, 0)]
         results = [j.result() for j in jobs]
     ok = True
     print("planetary_position against DE441, every 7 days of 1800–2050 (″, ″, 1000 km); JPL's nominal errors; plan94 against DE441")
@@ -387,6 +442,11 @@ def main():
               f"or {max(e[0] for e in crossed):.1f} s refined once more")
     for key, value in next(r for r in results if r[0] == "remarks")[1].items():
         print(f"  {key}: " + (", ".join(f"{x:.6g}" for x in value) if isinstance(value, (list, tuple)) else f"{value:.6g}"))
+    print("the port's functions against ERFA's, the largest difference at 4,000 times of 1800–2200 and places to 1e9 m")
+    worst = next(r for r in results if r[0] == "port")[1]
+    for key, what, limit in PORT:
+        print(f"  {what}: {worst[key]:.3g}")
+        ok &= worst[key] < limit
     print("p8_models: every claim that held still holds" if ok else "p8_models: A CLAIM FAILS")
     return 0 if ok else 1
 

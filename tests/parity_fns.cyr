@@ -19,6 +19,7 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
     var x4: f64 = load64(in_at + 32);
     var x5: f64 = load64(in_at + 40);
     var x6: f64 = load64(in_at + 48);
+    var x7: f64 = load64(in_at + 56);
     if (_par_eq(p, n, "orbit::OrbitalElements::new") == 1) {
         var code = falak_orbital_elements_new(&out, x0, x1, x2, x3, x4, x5, err);
         return 1 + _par_got_code(code, &out, "ffffff", err, text);
@@ -163,6 +164,67 @@ fn _par_fn(p, n, err: *FalakError, text: *FalakBuf): i64 {
     }
     if (_par_eq(p, n, "frame::equation_of_equinoxes") == 1) {
         return 1 + _par_got_f(falak_equation_of_equinoxes(x0));
+    }
+    if (_par_eq(p, n, "ephemeris::calendar_to_jd") == 1) {
+        var code = falak_calendar_to_jd(&out, load64(in_at + 0), load64(in_at + 8), x2, err);
+        return 1 + _par_got_code(code, &out, "f", err, text);
+    }
+    if (_par_eq(p, n, "ephemeris::jd_to_calendar") == 1) {
+        var y0, y1, y2 = falak_jd_to_calendar(x0);
+        return 1 + _par_got(105, y0) + _par_got(105, y1) + _par_got_f(y2);
+    }
+    if (_par_eq(p, n, "ephemeris::jd_to_mjd") == 1) {
+        return 1 + _par_got_f(falak_jd_to_mjd(x0));
+    }
+    if (_par_eq(p, n, "ephemeris::mjd_to_jd") == 1) {
+        return 1 + _par_got_f(falak_mjd_to_jd(x0));
+    }
+    if (_par_eq(p, n, "ephemeris::unix_to_jd") == 1) {
+        return 1 + _par_got_f(falak_unix_to_jd(x0));
+    }
+    if (_par_eq(p, n, "ephemeris::jd_to_unix") == 1) {
+        return 1 + _par_got_f(falak_jd_to_unix(x0));
+    }
+    if (_par_eq(p, n, "ephemeris::julian_centuries_since_j2000") == 1) {
+        return 1 + _par_got_f(falak_julian_centuries_since_j2000(x0));
+    }
+    if (_par_eq(p, n, "ephemeris::gmst") == 1) {
+        return 1 + _par_got_f(falak_gmst(x0));
+    }
+    if (_par_eq(p, n, "ephemeris::day_of_year") == 1) {
+        var code = falak_day_of_year(&out, load64(in_at + 0), load64(in_at + 8), load64(in_at + 16), err);
+        return 1 + _par_got_code(code, &out, "i", err, text);
+    }
+    if (_par_eq(p, n, "ephemeris::planetary_position") == 1) {
+        var code = falak_planetary_position(&out, load64(in_at + 0), x1, err);
+        return 1 + _par_got_code(code, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "ephemeris::ecliptic_to_cartesian") == 1) {
+        falak_ecliptic_to_cartesian(&out, in_at + 0);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "ephemeris::lunar_position") == 1) {
+        falak_lunar_position(&out, x0);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "ephemeris::lunar_to_cartesian_metres") == 1) {
+        falak_lunar_to_cartesian_metres(&out, in_at + 0);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "fff", err, text);
+    }
+    if (_par_eq(p, n, "ephemeris::rise_transit_set") == 1) {
+        var code = falak_rise_transit_set(&out, x0, x1, x2, x3, x4, x5, err);
+        return 1 + _par_got_code(code, &out, "ooo", err, text);
+    }
+    if (_par_eq(p, n, "ephemeris::eclipse_cylindrical") == 1) {
+        falak_eclipse_cylindrical(&out, in_at + 0, in_at + 24, x6);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "sf", err, text);
+    }
+    if (_par_eq(p, n, "ephemeris::eclipse_conical") == 1) {
+        falak_eclipse_conical(&out, in_at + 0, in_at + 24, x6, x7);
+        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "sf", err, text);
+    }
+    if (_par_eq(p, n, "ephemeris::overlap_fraction") == 1) {
+        return 1 + _par_got_f(_falak_overlap_fraction(x0, x1, x2));
     }
     return 0;
 }

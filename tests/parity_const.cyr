@@ -218,5 +218,14 @@ fn _par_const(p, n, k): (i64, i64) {
     if (_par_eq(p, n, "frame.rs::IAU1980_NUTATION_TERMS") == 1 && k >= 0 && k < 954) {
         return (1, load64(&_FALAK_IAU1980_NUTATION_TERMS + 8 * k));
     }
+    if (_par_eq(p, n, "ephemeris.rs::gmst") == 1 && k >= 0 && k < 5) {
+        return (1, load64(&_FALAK_GMST + 8 * k));
+    }
+    if (_par_eq(p, n, "ephemeris.rs::planetary_position") == 1 && k >= 0 && k < 72) {
+        return (1, load64(&_FALAK_PLANET_ELEMENTS + 8 * k));
+    }
+    if (_par_eq(p, n, "ephemeris.rs::lunar_position") == 1 && k >= 0 && k < 25) {
+        return (1, load64(&_FALAK_LUNAR + 8 * k));
+    }
     return (0, 0);
 }

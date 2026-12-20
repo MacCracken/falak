@@ -19,7 +19,7 @@ One bundle, `dist/falak.cyr`. The order is the dependency order in `cyrius.cyml`
 | `logging` | M1 | `FALAK_LOG`, the spans and the event, under `-D FALAK_LOGGING` |
 | `json` | M1 | the parts of every type's JSON codec ([ADR 010](../adr/010-json-byte-compatible-with-1x.md)) |
 | `orbit`, `kepler` | M2 | elements, Kepler's equation, anomalies, state vectors |
-| `nutation_data`, `frame`, `ephemeris` | M3 | the generated 106-term series; frames, precession and nutation; time, planets, Moon, eclipses, rise and set |
+| `nutation_data`, `frame`, `ephemeris_data`, `ephemeris` | M3 | the generated 106-term series; frames, precession and nutation; the generated coefficients of sidereal time, planets and Moon; time, planets, Moon, eclipses, rise and set |
 | `perturbation`, `cr3bp`, `maneuver`, `bridge` | M4 | one per Rust module |
 | `transfer`, `lambert` | M5 | the Hohmann family and the optimal Δi split; Lambert, single and multi-revolution |
 | `nbody`, `barnes_hut` | M6 | direct summation and the integrators; the octree as a node arena |

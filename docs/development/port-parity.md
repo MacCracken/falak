@@ -315,4 +315,20 @@ rms, at two cosines a call (A12).
 | unprecessed, a point is 0.35° (39 km) off in 2025 | 0.349° as the year begins, 0.363° as it ends |
 | longitudes of date run 1.397° a century ahead | 1.3972° |
 
+**The port's functions of time and frames against ERFA's** (M3's close): the model, which the port equals bit for bit, at 4,000 times of
+1800–2200 and as many places, from the surface to 1e9 m and as near a pole as a nanoradian. The largest difference:
+
+| falak | ERFA | Differs by | Why |
+|---|---|---|---|
+| `gmst` | `gmst82` | 10 µs | 1.1.0's rate within the day is constant, and IAU 1982's grows by 5 µs a century |
+| `mean_obliquity` | `obl06` | 1.1e-11″ | rounding |
+| `precess_j2000_to_date` | `pmat06`, its frame bias taken out | 1.1e-6″ | two published sets of angles for the one precession |
+| `nutation_iau1980` | `nut80` | 2.2e-14″ | rounding |
+| `equation_of_equinoxes` | `eqeq94` | 0.0027″ | the two terms that the IAU added in 1994; with them, 2.9e-6″ |
+| `geodetic_to_ecef` | `gd2gc` | 3.1e-16 of the distance | rounding |
+| `ecef_to_geodetic`, altitude | `gc2gd` | 5.1e-16 of the distance | rounding |
+| `ecef_to_geodetic`, latitude | `gc2gd` | 5.3e-6″ | ERFA's: the port gives the latitude put in back to 6.9e-11″ |
+
+The probe fails when one grows past ten times this or so.
+
 The trajectory claims (mean elements, Encke, Lambert at many revolutions) are in P4.

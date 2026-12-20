@@ -8,7 +8,7 @@ plan §9). Speed is measured, never gated; a claim of a speedup carries its numb
 "folded" and a twin has nothing to be compared with.
 
 **Method for the twins**: the least of five runs on one pinned core, less a floor (the same loop with no call). A run counts only if
-other processes used under 3 % of the host while it ran. M2's nine were taken on 2026-12-19 at cyrius 6.7.22; their minima spread by 1 to 4 %
+other processes used under 3 % of the host while it ran. M2's nine and M3's nine were taken on 2026-12-19 at cyrius 6.7.22; their minima spread by 0.4 to 5 %
 from run to run. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
 
 Figures are ns per call. "—" is a twin not yet landed.
@@ -26,10 +26,10 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `bi_elliptic` | 16.2 | — |
 | `plane_change` | 9.0 | — |
 | `lambert(90°)` | 96.8 | — |
-| `perifocal_to_eci` | folded | — |
-| `ecef_to_geodetic` | 159 | — |
-| `calendar_to_jd` | 8.6 | — |
-| `gmst` | folded | — |
+| `perifocal_to_eci` | folded | 400 |
+| `ecef_to_geodetic` | 159 | 1,589 (10.0×) |
+| `calendar_to_jd` | 8.6 | 26 (3.0×) |
+| `gmst` | folded | 30 |
 | `propagate::kepler(1_period)` | 56.2 | — |
 | `propagate::cowell(100s;dt=10)` | 436 | — |
 | `j2_acceleration` | folded | — |
@@ -42,18 +42,18 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `solve_kepler_elliptic(e=0.999;M=0.03)` | 147 | 1,463 (10.0×) |
 | `solve_kepler_hyperbolic(e=2;M=100)` | 106 | 1,305 (12.3×) |
 | `lambert(300d;heliocentric)` | 400 | — |
-| `precess_j2000_to_date` | 30.8 | — |
-| `nutation` | 147 | — |
-| `rise_transit_set` | 61.7 | — |
+| `precess_j2000_to_date` | 30.8 | 444 (14.4×) |
+| `nutation` | 147 | 1,422 (9.7×) |
+| `rise_transit_set` | 61.7 | 604 (9.8×) |
 | `osculating_to_mean` | 198 | — |
 | `propagate::encke(600s;dt=10;J2)` | 26,045 | — |
 | `barnes_hut(200;theta=0.5)` | 186,700 | — |
-| `nutation_iau1980(106_terms)` | 1,457 | — |
+| `nutation_iau1980(106_terms)` | 1,457 | 14,667 (10.1×) |
 | `osculating_to_mean_brouwer` | 226 | — |
 | `mean_to_osculating` | 413 | — |
 | `propagate::encke_rectified(1d;dt=60;J2;1e-3)` | 402,990 | — |
 | `lambert_multi_rev(N=1;100deg)` | 1,123 | — |
 | `combined_maneuver_optimal(LEO->GEO;28.5deg)` | 383 | — |
-| `planetary_position(Mars)` | 157 | — |
+| `planetary_position(Mars)` | 157 | 1,602 (10.2×) |
 | `nbody_step_adaptive_with(2;extrapolated)` | 548 | — |
 | `barnes_hut_with(200;theta=0.5;Barnes)` | 209,910 | — |

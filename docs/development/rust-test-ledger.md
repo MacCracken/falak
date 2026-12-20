@@ -5,13 +5,13 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**93 of 403 tests, 14 of 42 benches, 0 of 5 examples accounted for**.
+**144 of 403 tests, 18 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
 | M1 | 10 of 10 |  |  |
 | M2 | 52 of 52 | 9 of 9 |  |
-| M3 | 31 of 82 | 5 of 9 |  |
+| M3 | 82 of 82 | 9 of 9 |  |
 | M4 | 0 of 73 | 0 of 5 |  |
 | M5 | 0 of 52 | 0 of 7 |  |
 | M6 | 0 of 48 | 0 of 5 |  |
@@ -47,57 +47,57 @@
 | `src/cr3bp.rs` | `lagrange_invalid_mu` | M4 | — |
 | `src/cr3bp.rs` | `lagrange_points_reject_nan` | M4 | — |
 | `src/cr3bp.rs` | `collinear_points_are_equilibria` | M4 | — |
-| `src/ephemeris.rs` | `j2000_epoch` | M3 | — |
-| `src/ephemeris.rs` | `known_date_sputnik` | M3 | — |
-| `src/ephemeris.rs` | `calendar_roundtrip` | M3 | — |
-| `src/ephemeris.rs` | `calendar_roundtrip_leap` | M3 | — |
-| `src/ephemeris.rs` | `calendar_invalid_month` | M3 | — |
-| `src/ephemeris.rs` | `mjd_roundtrip` | M3 | — |
-| `src/ephemeris.rs` | `unix_epoch` | M3 | — |
-| `src/ephemeris.rs` | `unix_roundtrip` | M3 | — |
-| `src/ephemeris.rs` | `gmst_range` | M3 | — |
-| `src/ephemeris.rs` | `gmst_monotonic_over_day` | M3 | — |
-| `src/ephemeris.rs` | `gmst_j2000` | M3 | — |
-| `src/ephemeris.rs` | `doy_jan1` | M3 | — |
-| `src/ephemeris.rs` | `doy_leap_dec31` | M3 | — |
-| `src/ephemeris.rs` | `doy_non_leap_dec31` | M3 | — |
-| `src/ephemeris.rs` | `doy_march1_leap` | M3 | — |
-| `src/ephemeris.rs` | `doy_invalid` | M3 | — |
-| `src/ephemeris.rs` | `doy_feb30_rejected` | M3 | — |
-| `src/ephemeris.rs` | `doy_apr31_rejected` | M3 | — |
-| `src/ephemeris.rs` | `centuries_at_j2000` | M3 | — |
-| `src/ephemeris.rs` | `centuries_one_century` | M3 | — |
-| `src/ephemeris.rs` | `earth_distance_1au` | M3 | — |
-| `src/ephemeris.rs` | `mercury_closer_than_earth` | M3 | — |
-| `src/ephemeris.rs` | `jupiter_further_than_mars` | M3 | — |
-| `src/ephemeris.rs` | `planet_longitude_range` | M3 | — |
-| `src/ephemeris.rs` | `planetary_position_venus_meeus_32a` | M3 | — |
-| `src/ephemeris.rs` | `planetary_latitude_bounded_by_inclination` | M3 | — |
-| `src/ephemeris.rs` | `ecliptic_to_cartesian_roundtrip` | M3 | — |
-| `src/ephemeris.rs` | `lunar_distance_range` | M3 | — |
-| `src/ephemeris.rs` | `lunar_latitude_range` | M3 | — |
-| `src/ephemeris.rs` | `lunar_cartesian_distance` | M3 | — |
-| `src/ephemeris.rs` | `lunar_position_varies` | M3 | — |
-| `src/ephemeris.rs` | `eclipse_cylindrical_sunlit` | M3 | — |
-| `src/ephemeris.rs` | `eclipse_cylindrical_umbra` | M3 | — |
-| `src/ephemeris.rs` | `eclipse_cylindrical_edge` | M3 | — |
-| `src/ephemeris.rs` | `eclipse_conical_sunlit` | M3 | — |
-| `src/ephemeris.rs` | `eclipse_conical_umbra` | M3 | — |
-| `src/ephemeris.rs` | `eclipse_conical_geo_shadow` | M3 | — |
-| `src/ephemeris.rs` | `eclipse_cylindrical_vs_conical_agreement` | M3 | — |
-| `src/ephemeris.rs` | `eclipse_penumbra_region` | M3 | — |
-| `src/ephemeris.rs` | `rise_transit_set_sun_at_equinox` | M3 | — |
-| `src/ephemeris.rs` | `rise_transit_set_circumpolar` | M3 | — |
-| `src/ephemeris.rs` | `rise_transit_set_never_rises` | M3 | — |
-| `src/ephemeris.rs` | `rise_transit_set_equatorial_observer` | M3 | — |
-| `src/ephemeris.rs` | `calendar_julian_before_reform_meeus_7b` | M3 | — |
-| `src/ephemeris.rs` | `calendar_rejects_non_finite_day` | M3 | — |
-| `src/ephemeris.rs` | `rise_transit_set_star_events_on_meridian_and_horizon` | M3 | — |
-| `src/ephemeris.rs` | `rise_transit_set_pole_uses_horizon` | M3 | — |
-| `src/ephemeris.rs` | `rise_transit_set_rejects_non_finite` | M3 | — |
-| `src/ephemeris.rs` | `eclipse_conical_sun_radius_seen_from_satellite` | M3 | — |
-| `src/ephemeris.rs` | `eclipse_conical_inside_body_radius_is_finite` | M3 | — |
-| `src/ephemeris.rs` | `standard_refraction_value` | M3 | — |
+| `src/ephemeris.rs` | `j2000_epoch` | M3 | `tests/ephemeris.tcyr:55` |
+| `src/ephemeris.rs` | `known_date_sputnik` | M3 | `tests/ephemeris.tcyr:55` |
+| `src/ephemeris.rs` | `calendar_roundtrip` | M3 | `tests/ephemeris.tcyr:55` |
+| `src/ephemeris.rs` | `calendar_roundtrip_leap` | M3 | `tests/ephemeris.tcyr:55` |
+| `src/ephemeris.rs` | `calendar_invalid_month` | M3 | `tests/ephemeris.tcyr:56` |
+| `src/ephemeris.rs` | `mjd_roundtrip` | M3 | `tests/ephemeris.tcyr:84` |
+| `src/ephemeris.rs` | `unix_epoch` | M3 | `tests/ephemeris.tcyr:84` |
+| `src/ephemeris.rs` | `unix_roundtrip` | M3 | `tests/ephemeris.tcyr:84` |
+| `src/ephemeris.rs` | `gmst_range` | M3 | `tests/ephemeris.tcyr:96` |
+| `src/ephemeris.rs` | `gmst_monotonic_over_day` | M3 | `tests/ephemeris.tcyr:96` |
+| `src/ephemeris.rs` | `gmst_j2000` | M3 | `tests/ephemeris.tcyr:96` |
+| `src/ephemeris.rs` | `doy_jan1` | M3 | `tests/ephemeris.tcyr:129` |
+| `src/ephemeris.rs` | `doy_leap_dec31` | M3 | `tests/ephemeris.tcyr:129` |
+| `src/ephemeris.rs` | `doy_non_leap_dec31` | M3 | `tests/ephemeris.tcyr:129` |
+| `src/ephemeris.rs` | `doy_march1_leap` | M3 | `tests/ephemeris.tcyr:129` |
+| `src/ephemeris.rs` | `doy_invalid` | M3 | `tests/ephemeris.tcyr:129` |
+| `src/ephemeris.rs` | `doy_feb30_rejected` | M3 | `tests/ephemeris.tcyr:130` |
+| `src/ephemeris.rs` | `doy_apr31_rejected` | M3 | `tests/ephemeris.tcyr:130` |
+| `src/ephemeris.rs` | `centuries_at_j2000` | M3 | `tests/ephemeris.tcyr:84` |
+| `src/ephemeris.rs` | `centuries_one_century` | M3 | `tests/ephemeris.tcyr:84` |
+| `src/ephemeris.rs` | `earth_distance_1au` | M3 | `tests/ephemeris.tcyr:147` |
+| `src/ephemeris.rs` | `mercury_closer_than_earth` | M3 | `tests/ephemeris.tcyr:147` |
+| `src/ephemeris.rs` | `jupiter_further_than_mars` | M3 | `tests/ephemeris.tcyr:147` |
+| `src/ephemeris.rs` | `planet_longitude_range` | M3 | `tests/ephemeris.tcyr:148` |
+| `src/ephemeris.rs` | `planetary_position_venus_meeus_32a` | M3 | `tests/ephemeris.tcyr:148` |
+| `src/ephemeris.rs` | `planetary_latitude_bounded_by_inclination` | M3 | `tests/ephemeris.tcyr:149` |
+| `src/ephemeris.rs` | `ecliptic_to_cartesian_roundtrip` | M3 | `tests/ephemeris.tcyr:148` |
+| `src/ephemeris.rs` | `lunar_distance_range` | M3 | `tests/ephemeris.tcyr:197` |
+| `src/ephemeris.rs` | `lunar_latitude_range` | M3 | `tests/ephemeris.tcyr:197` |
+| `src/ephemeris.rs` | `lunar_cartesian_distance` | M3 | `tests/ephemeris.tcyr:197` |
+| `src/ephemeris.rs` | `lunar_position_varies` | M3 | `tests/ephemeris.tcyr:197` |
+| `src/ephemeris.rs` | `eclipse_cylindrical_sunlit` | M3 | `tests/ephemeris.tcyr:331` |
+| `src/ephemeris.rs` | `eclipse_cylindrical_umbra` | M3 | `tests/ephemeris.tcyr:331` |
+| `src/ephemeris.rs` | `eclipse_cylindrical_edge` | M3 | `tests/ephemeris.tcyr:331` |
+| `src/ephemeris.rs` | `eclipse_conical_sunlit` | M3 | `tests/ephemeris.tcyr:332` |
+| `src/ephemeris.rs` | `eclipse_conical_umbra` | M3 | `tests/ephemeris.tcyr:332` |
+| `src/ephemeris.rs` | `eclipse_conical_geo_shadow` | M3 | `tests/ephemeris.tcyr:332` |
+| `src/ephemeris.rs` | `eclipse_cylindrical_vs_conical_agreement` | M3 | `tests/ephemeris.tcyr:333` |
+| `src/ephemeris.rs` | `eclipse_penumbra_region` | M3 | `tests/ephemeris.tcyr:333` |
+| `src/ephemeris.rs` | `rise_transit_set_sun_at_equinox` | M3 | `tests/ephemeris.tcyr:258` |
+| `src/ephemeris.rs` | `rise_transit_set_circumpolar` | M3 | `tests/ephemeris.tcyr:258` |
+| `src/ephemeris.rs` | `rise_transit_set_never_rises` | M3 | `tests/ephemeris.tcyr:258` |
+| `src/ephemeris.rs` | `rise_transit_set_equatorial_observer` | M3 | `tests/ephemeris.tcyr:259` |
+| `src/ephemeris.rs` | `calendar_julian_before_reform_meeus_7b` | M3 | `tests/ephemeris.tcyr:56` |
+| `src/ephemeris.rs` | `calendar_rejects_non_finite_day` | M3 | `tests/ephemeris.tcyr:56` |
+| `src/ephemeris.rs` | `rise_transit_set_star_events_on_meridian_and_horizon` | M3 | `tests/ephemeris.tcyr:259` |
+| `src/ephemeris.rs` | `rise_transit_set_pole_uses_horizon` | M3 | `tests/ephemeris.tcyr:260` |
+| `src/ephemeris.rs` | `rise_transit_set_rejects_non_finite` | M3 | `tests/ephemeris.tcyr:260` |
+| `src/ephemeris.rs` | `eclipse_conical_sun_radius_seen_from_satellite` | M3 | `tests/ephemeris.tcyr:334` |
+| `src/ephemeris.rs` | `eclipse_conical_inside_body_radius_is_finite` | M3 | `tests/ephemeris.tcyr:334` |
+| `src/ephemeris.rs` | `standard_refraction_value` | M3 | `tests/ephemeris.tcyr:261` |
 | `src/error.rs` | `require_finite_accepts_normal` | M1 | `tests/foundation.tcyr:186` |
 | `src/error.rs` | `require_finite_rejects_nan` | M1 | `tests/foundation.tcyr:186` |
 | `src/error.rs` | `require_finite_rejects_infinity` | M1 | `tests/foundation.tcyr:186` |
@@ -437,8 +437,8 @@
 | `benches/benchmarks.rs` | `lambert(90°)` | M5 | — |
 | `benches/benchmarks.rs` | `perifocal_to_eci` | M3 | `tests/frame.bcyr:56` |
 | `benches/benchmarks.rs` | `ecef_to_geodetic` | M3 | `tests/frame.bcyr:56` |
-| `benches/benchmarks.rs` | `calendar_to_jd` | M3 | — |
-| `benches/benchmarks.rs` | `gmst` | M3 | — |
+| `benches/benchmarks.rs` | `calendar_to_jd` | M3 | `tests/ephemeris.bcyr:57` |
+| `benches/benchmarks.rs` | `gmst` | M3 | `tests/ephemeris.bcyr:57` |
 | `benches/benchmarks.rs` | `propagate::kepler(1_period)` | M7 | — |
 | `benches/benchmarks.rs` | `propagate::cowell(100s;dt=10)` | M7 | — |
 | `benches/benchmarks.rs` | `j2_acceleration` | M4 | — |
@@ -453,7 +453,7 @@
 | `benches/benchmarks.rs` | `lambert(300d;heliocentric)` | M5 | — |
 | `benches/benchmarks.rs` | `precess_j2000_to_date` | M3 | `tests/frame.bcyr:56` |
 | `benches/benchmarks.rs` | `nutation` | M3 | `tests/frame.bcyr:56` |
-| `benches/benchmarks.rs` | `rise_transit_set` | M3 | — |
+| `benches/benchmarks.rs` | `rise_transit_set` | M3 | `tests/ephemeris.bcyr:57` |
 | `benches/benchmarks.rs` | `osculating_to_mean` | M7 | — |
 | `benches/benchmarks.rs` | `propagate::encke(600s;dt=10;J2)` | M7 | — |
 | `benches/benchmarks.rs` | `barnes_hut(200;theta=0.5)` | M6 | — |
@@ -463,7 +463,7 @@
 | `benches/benchmarks.rs` | `propagate::encke_rectified(1d;dt=60;J2;1e-3)` | M7 | — |
 | `benches/benchmarks.rs` | `lambert_multi_rev(N=1;100deg)` | M5 | — |
 | `benches/benchmarks.rs` | `combined_maneuver_optimal(LEO->GEO;28.5deg)` | M5 | — |
-| `benches/benchmarks.rs` | `planetary_position(Mars)` | M3 | — |
+| `benches/benchmarks.rs` | `planetary_position(Mars)` | M3 | `tests/ephemeris.bcyr:57` |
 | `benches/benchmarks.rs` | `nbody_step_adaptive_with(2;extrapolated)` | M6 | — |
 | `benches/benchmarks.rs` | `barnes_hut_with(200;theta=0.5;Barnes)` | M6 | — |
 | `examples/celestial_events.rs` | `main` | M9 | — |

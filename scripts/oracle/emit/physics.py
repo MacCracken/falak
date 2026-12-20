@@ -1,8 +1,8 @@
 """The golden modules of the numeric functions, one a Rust file, and the dispatcher that replays them (tests/parity_fns.cyr).
 
 A function is one line of `FNS`: its Rust name, the port's, what it takes and gives, its class (port plan §6.1) and its model. `ins`
-has a letter an argument: f an f64, i an integer; and for a record passed by pointer, E the six elements, S a state vector, V a vector and G a place. `outs` has a
-letter a cell of the result, f or i, after how it is given: nothing for a returned number, `=` for a returned pair or triple, `>` for an
+has a letter an argument: f an f64, i an integer; and for a record passed by pointer, E the six elements, S a state vector, V a vector, G a place, and P and L a planet's and the Moon's position. `outs` has a
+letter a value of the result, f, i, o an Option<f64> or s an EclipseState, after how it is given: nothing for a returned number, `=` for a returned pair or triple, `>` for an
 out-pointer, and `!` for an out-pointer of a function that can fail, which returns a code; a refusal's row holds the error's variant and
 its Display text.
 
@@ -16,8 +16,8 @@ from typing import Callable, NamedTuple
 
 import golden as G
 from emit import error
-from model import frame, kepler, orbit
-from model.num import FalakError
+from model import ephemeris, frame, kepler, orbit
+from model.num import FalakError, asin, atan2, sqrt
 from truth import cases as T
 
 
@@ -76,8 +76,26 @@ FNS = [
     Fn("frame::mean_obliquity", "falak_mean_obliquity", "f", "f", "B", frame.mean_obliquity),
     Fn("frame::true_obliquity", "falak_true_obliquity", "f", "f", "C", frame.true_obliquity),
     Fn("frame::equation_of_equinoxes", "falak_equation_of_equinoxes", "f", "f", "C", frame.equation_of_equinoxes),
+    Fn("ephemeris::calendar_to_jd", "falak_calendar_to_jd", "iif", "!f", "B", ephemeris.calendar_to_jd),
+    Fn("ephemeris::jd_to_calendar", "falak_jd_to_calendar", "f", "=iif", "B", ephemeris.jd_to_calendar),
+    Fn("ephemeris::jd_to_mjd", "falak_jd_to_mjd", "f", "f", "B", ephemeris.jd_to_mjd),
+    Fn("ephemeris::mjd_to_jd", "falak_mjd_to_jd", "f", "f", "B", ephemeris.mjd_to_jd),
+    Fn("ephemeris::unix_to_jd", "falak_unix_to_jd", "f", "f", "B", ephemeris.unix_to_jd),
+    Fn("ephemeris::jd_to_unix", "falak_jd_to_unix", "f", "f", "B", ephemeris.jd_to_unix),
+    Fn("ephemeris::julian_centuries_since_j2000", "falak_julian_centuries_since_j2000", "f", "f", "B", ephemeris.julian_centuries_since_j2000),
+    Fn("ephemeris::gmst", "falak_gmst", "f", "f", "B", ephemeris.gmst),
+    Fn("ephemeris::day_of_year", "falak_day_of_year", "iii", "!i", "A", ephemeris.day_of_year),
+    Fn("ephemeris::planetary_position", "falak_planetary_position", "if", "!fff", "D", lambda k, jd: ephemeris.planetary_position(ephemeris.PLANETS[k], jd)),
+    Fn("ephemeris::ecliptic_to_cartesian", "falak_ecliptic_to_cartesian", "P", ">fff", "C", ephemeris.ecliptic_to_cartesian),
+    Fn("ephemeris::lunar_position", "falak_lunar_position", "f", ">fff", "C", ephemeris.lunar_position),
+    Fn("ephemeris::lunar_to_cartesian_metres", "falak_lunar_to_cartesian_metres", "L", ">fff", "C", ephemeris.lunar_to_cartesian_metres),
+    Fn("ephemeris::rise_transit_set", "falak_rise_transit_set", "ffffff", "!ooo", "C", ephemeris.rise_transit_set),
+    Fn("ephemeris::eclipse_cylindrical", "falak_eclipse_cylindrical", "VVf", ">sf", "B", ephemeris.eclipse_cylindrical),
+    Fn("ephemeris::eclipse_conical", "falak_eclipse_conical", "VVff", ">sf", "C", ephemeris.eclipse_conical),
+    Fn("ephemeris::overlap_fraction", "_falak_overlap_fraction", "fff", "f", "C", ephemeris.overlap_fraction),
 ]
-RECORDS = {"E": (6, orbit.OrbitalElements), "S": (6, lambda *c: T.SV(c)), "V": (3, lambda *c: c), "G": (3, frame.Geodetic)}          # a record argument: its cells, and the model's type
+RECORDS = {"E": (6, orbit.OrbitalElements), "S": (6, lambda *c: T.SV(c)), "V": (3, lambda *c: c), "G": (3, frame.Geodetic),
+           "P": (3, ephemeris.PlanetaryPosition), "L": (3, ephemeris.LunarPosition)}          # a record argument: its cells, and the model's type
 
 
 # ── arguments ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -171,7 +189,63 @@ EDGES |= {
                                 *((10.0 ** k, 0.0, s * POLE) for k in range(-12, 5) for s in (1.0, -1.0)), *((6378137.0, 0.0, 10.0 ** k) for k in range(-12, 5, 2))],
     "frame::geodetic_to_ecef": [(la, lo, h) for la in (0.0, -0.0, PI / 2, -PI / 2, 0.7, NAN) for lo in (0.0, PI, -1.3, INF) for h in (0.0, 35786e3, -7e6, INF)],
 }
+SUN, EARTH_R, SUN_R, AU = (1.495978707e11, 0.0, 0.0), 6378137.0, 6.957e8, 1.495978707e11
+SHADOW = [(x, y, 0.0) for x in (-6778137.0, 6778137.0, -1.5e9, -42164e3, 0.0, -0.0) for y in (0.0, 6378137.0 * 1.001, *about(6378137.0), 6.4e6, 6.35e6, 1e7)]
+SHADOW += [(0.0, 0.0, 6356752.3), (-6368137.0, 0.0, 0.0), (6368137.0, 0.0, 0.0), SUN, (NAN, 0.0, 0.0), (1e-11, 0.0, 0.0), (INF, 0.0, 0.0), (1e200, 1e200, 0.0)]
+
+
+def touching():
+    """Eclipses whose discs touch to the last bit: from within at the umbra's edge and the annulus's, and from without. For satellites along a line, the
+    body's radius is sought among the f64s about the one that the sines give."""
+    norm = lambda v: sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    out = []
+    for sun_radius, name, aim, touch in ((SUN_R, "umbra", lambda sep, q: sep + q, lambda sep, b, q: sep == b - q),
+                                         (30 * SUN_R, "annulus", lambda sep, q: q - sep, lambda sep, b, q: sep == q - b),
+                                         (SUN_R, "outside", lambda sep, q: sep - q, lambda sep, b, q: sep == b + q)):
+        for k in range(40):
+            p = (-4.2e7, 5.5e6 + 1e4 * k, 1.0e6)
+            s = tuple(a - b for a, b in zip(SUN, p))
+            cross = (p[1] * SUN[2] - p[2] * SUN[1], p[2] * SUN[0] - p[0] * SUN[2], p[0] * SUN[1] - p[1] * SUN[0])
+            sep, q = atan2(norm(cross), -(p[0] * s[0] + p[1] * s[1] + p[2] * s[2])), asin(sun_radius / norm(s))
+            r = norm(p) * math.sin(aim(sep, q))
+            hit = [x for x in (r + n * math.ulp(r) for n in range(-40, 41)) if touch(sep, asin(x / norm(p)), q)]
+            if hit:
+                out.append((*p, *SUN, hit[0], sun_radius))
+                break
+        else:
+            raise ValueError(f"no discs that touch: {name}")
+    return out
+
+
+EDGES |= {
+    "ephemeris::calendar_to_jd": [(6767, m, d + 1.0 / (d + 2.0)) for m in range(1, 13) for d in range(1, 28)] + [(y, m, d) for y in (1582, 1581, 1583, 2024, 2000, 1900, 333, 0, -1, -4712, -4716, -584, 2 ** 31 - 1, -2 ** 31)
+                                  for m, d in ((10, 4.0), (10, 14.999999), (10, 15.0), (9, 30.0), (11, 1.0), (1, 1.5), (2, 29.0), (3, 1.0), (12, 31.0))]
+                                 + [(2024, m, 1.0) for m in (0, 13, -1, 2 ** 32)] + [(y, 1, 1.0) for y in (2 ** 31, -2 ** 31 - 1)] + [(2024, 1, x) for x in (NAN, INF, -INF, 0.0, 1e300, -5.5)],
+    "ephemeris::jd_to_calendar": [(d,) for d in (*DATES, *about(2299160.5), 2299159.5, 2299161.5, 1842713.0, 0.0, -0.5, *about(59.5), 2460310.5, 5373484.5, -1.0, 1e12)],
+    **{f"ephemeris::{n}": [(d,) for d in DATES] for n in ("jd_to_mjd", "mjd_to_jd", "unix_to_jd", "jd_to_unix", "julian_centuries_since_j2000", "lunar_position")},
+    "ephemeris::gmst": [(d,) for d in (*DATES, *about(2451544.5), *about(2460389.5), -0.5, 2451645.25)],
+    "ephemeris::day_of_year": [(y, m, d) for y in (2024, 2023, 1900, 2000, 0, -4, -1, -400) for m in range(1, 13) for d in (0, 1, 28, 29, 30, 31, 32)]
+                              + [(2024, m, 1) for m in (0, 13, -1)] + [(2024, 1, -1), (2024, 1, 2 ** 32), (2 ** 31, 2, 29), (-2 ** 31 - 1, 2, 29), (-2 ** 31, 2, 29)],
+    "ephemeris::planetary_position": [(k, d) for k in range(6) for d in (2451545.0, 2448976.5, 2378496.5, 2469807.5, 0.0, 1e8, -1e8, 1e300, NAN, INF)],
+    **{f"ephemeris::{n}": [(lo, la, r) for lo in (0.0, PI, 1.5, NAN) for la in (0.0, -0.0, PI / 2, -0.1, INF) for r in (1.0, 0.0, 384400.0)]
+       for n in ("ecliptic_to_cartesian", "lunar_to_cartesian_metres")},
+    "ephemeris::rise_transit_set": [(2460389.5, ra, dec, lat, lon, h) for ra, lon in ((0.0, 0.0), (2.83, 2.4)) for dec in (0.0, 0.35, -0.0043633, PI / 2, -PI / 2, 1.4, -1.4)
+                                    for lat in (0.0, 0.899, PI / 2, -PI / 2, 1.22) for h in (0.0, -0.009890199094634533, PI / 2, -PI / 2, 0.0174533)]
+                                   + [tuple(x if j == k else v for j, v in enumerate((2460389.5, 1.0, 0.3, 0.5, 0.1, 0.0))) for k in range(6) for x in (NAN, INF)],
+    "ephemeris::eclipse_cylindrical": [(*v, *s, r) for v in SHADOW for s, r in ((SUN, EARTH_R), ((0.0, 0.0, 0.0), EARTH_R), ((1e-11, 0.0, 0.0), EARTH_R), (SUN, 0.0), (SUN, NAN))],
+    "ephemeris::eclipse_conical": [(*v, *s, r, q) for v in SHADOW for s, r, q in ((SUN, EARTH_R, SUN_R), ((0.0, 0.0, 0.0), EARTH_R, SUN_R), (SUN, 0.0, SUN_R),
+                                                                                (SUN, 6.9e6, SUN_R), (SUN, EARTH_R, 1e12), (SUN, EARTH_R, NAN))]
+                                  + [(*SUN, *SUN, 1e12, SUN_R), (1.0, 0.0, 0.0, 1.00000000001, 0.0, 0.0, 2.0, SUN_R), (1.0, 0.0, 0.0, 1.000000001, 0.0, 0.0, 2.0, 1e-12)]
+                                  + touching(),
+    "ephemeris::overlap_fraction": [(d, a, b) for a, b in ((1.0, 0.5), (0.5, 1.0), (1.0, 1.0), (0.00465, 0.00465), (1.1, 0.0046), (0.004, 0.0046))
+                                    for d in (0.0, *about(abs(a - b)), a, b, (a + b) / 2, *about(a + b), a + b + 1.0, NAN)],
+}
 SAMPLES = {c.name: c.sample for c in T.CASES}
+SAMPLES |= {f"ephemeris.{n}": lambda r: (T.jd(r),) for n in ("jd_to_mjd", "jd_to_unix", "julian_centuries_since_j2000")}
+SAMPLES |= {"ephemeris.mjd_to_jd": lambda r: (r.uniform(-1e5, 1e5),), "ephemeris.unix_to_jd": lambda r: (r.uniform(-1e11, 1e11),),
+            "ephemeris.day_of_year": lambda r: (r.randrange(-3000, 3000), r.randrange(1, 13), r.randrange(1, 32)),
+            "ephemeris.overlap_fraction": lambda r: (lambda a, b: (r.uniform(abs(a - b), a + b), a, b))(r.uniform(0.001, 1.5), r.uniform(0.001, 1.5))}
+SAMPLES["ephemeris.eclipse_cylindrical"] = lambda r: T.eclipse_args(r)[:7]
 
 
 def sample(fn, rng):
@@ -201,7 +275,9 @@ def spread(x):
 
 
 def token(kind, x):
-    return G.i(x) if kind == "i" else G.f(x)
+    if kind == "o":
+        return G.NONE if x is None else G.f(x)
+    return G.i(x) if kind == "i" else G.e("EclipseState", x) if kind == "s" else G.f(x)
 
 
 def module(name):
@@ -237,7 +313,7 @@ def parity_fns(mark):
         for kind in f.ins:
             k += RECORDS.get(kind, (1,))[0]
             most = max(most, k) if kind == "f" else most
-    cells = max(len(f.outs.lstrip("!>=")) for f in FNS)
+    cells = max(sum(2 if c == "o" else 1 for c in f.outs.lstrip("!>=")) for f in FNS)
     lines = [mark, "#", "# The replay's calls of the numeric functions (scripts/oracle/emit/physics.py), for tests/parity.tcyr.", "",
              "# Calls the function that the `n` bytes at `p` name on the row's inputs and records what it gives: 1, or 0 for no such",
              "# function. One that can fail starts with 7.0 in each cell of its output, which a refusal has to leave.",
@@ -256,7 +332,7 @@ def parity_fns(mark):
             lines += [f"        {f.port}(&out, {', '.join(args)});", f'        return 1 + _par_got_code(FALAK_ERR_NONE, &out, "{f.outs[1:]}", err, text);']
         elif f.outs[0] == "=":
             names = [f"y{j}" for j in range(len(f.outs) - 1)]
-            lines += [f"        var {', '.join(names)} = {f.port}({', '.join(args)});", "        return 1 + " + " + ".join(f"_par_got_f({y})" for y in names) + ";"]
+            lines += [f"        var {', '.join(names)} = {f.port}({', '.join(args)});", "        return 1 + " + " + ".join(f"_par_got(105, {y})" if c == "i" else f"_par_got_f({y})" for y, c in zip(names, f.outs[1:])) + ";"]
         else:
             lines.append(f"        return 1 + {'_par_got(105, ' if f.outs == 'i' else '_par_got_f('}{f.port}({', '.join(args)}));")
         lines.append("    }")

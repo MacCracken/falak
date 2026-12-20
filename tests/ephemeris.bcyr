@@ -1,0 +1,70 @@
+# ephemeris.bcyr — the twins of 1.1.0's criterion benches of ephemeris.rs, with their inputs. The Rust column is
+# docs/benchmarks-rust-v-cyrius.md's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/orbit.cyr"
+include "src/kepler.cyr"
+include "src/ephemeris_data.cyr"
+include "src/ephemeris.cyr"
+
+const CALLS = 4096;       # calls a window
+const WINDOWS = 15;       # the least of these is the figure to read on a busy host
+
+var out: f64[6];          # the largest result, the three events with their flags
+var sink = 0;
+
+# One bench by number; 0 is the loop's floor.
+fn call(which): i64 {
+    if (which == 0) { return 0; }
+    if (which == 1) { return falak_calendar_to_jd(&out, 2024, 7, 15.75, 0); }
+    if (which == 2) {
+        var g: f64 = falak_gmst(2451545.0);
+        return load64(&g);
+    }
+    if (which == 3) {
+        return falak_rise_transit_set(&out, 2460389.5, 2.83, 0.35, 0.899, 0.0, FALAK_STANDARD_REFRACTION, 0);
+    }
+    return falak_planetary_position(&out, FALAK_PLANET_MARS, 2460000.5, 0);
+}
+
+# Times WINDOWS windows of CALLS calls of bench `which`.
+fn measure(name, which) {
+    var b = bench_new(name);
+    var w = 0;
+    while (w < WINDOWS) {
+        var i = 0;
+        bench_batch_start(b);
+        while (i < CALLS) {
+            sink = sink + call(which) + load64(&out);
+            i = i + 1;
+        }
+        bench_batch_stop(b, CALLS);
+        w = w + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# rust benches/benchmarks.rs: calendar_to_jd, gmst, rise_transit_set, planetary_position(Mars)
+fn main(): i64 {
+    alloc_init();
+    measure("ephemeris_floor", 0);
+    measure("calendar_to_jd", 1);
+    measure("gmst", 2);
+    measure("rise_transit_set", 3);
+    measure("planetary_position(Mars)", 4);
+    if (sink == 1) { println("sink"); }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

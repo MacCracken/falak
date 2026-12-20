@@ -41,9 +41,16 @@ class EclipseInfo(NamedTuple):
     shadow_fraction: float
 
 
-def calendar_to_jd(year, month, day):
+def check_month(year, month):
+    """1.1.0's check, and what its u32 and i32 arguments cannot be (ADR 007 API row 10)."""
     if not 1 <= month <= 12:
         raise invalid(f"month must be 1–12, got {month}")
+    if not -2 ** 31 <= year < 2 ** 31:
+        raise invalid(f"year must fit an i32, got {year}")
+
+
+def calendar_to_jd(year, month, day):
+    check_month(year, month)
     require_finite(day, "calendar_to_jd: day")
     y, m = (float(year) - 1.0, float(month) + 12.0) if month <= 2 else (float(year), float(month))
     gregorian = (year, month, day) >= (1582, 10, 15.0)
@@ -111,12 +118,11 @@ def gmst(jd_ut1):
 
 
 def day_of_year(year, month, day):
-    if not 1 <= month <= 12:
-        raise invalid(f"month must be 1–12, got {month}")
+    check_month(year, month)
     is_leap = (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
     days_in_month = (31, 29 if is_leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
     max_day = days_in_month[month - 1]
-    if day == 0 or day > max_day:
+    if day < 1 or day > max_day:
         raise invalid(f"day must be 1–{max_day} for month {month}, got {day}")
     return day + sum(days_in_month[:month - 1])
 
@@ -271,6 +277,8 @@ def overlap_fraction(sep, r1, r2):
         return 0.0
     if sep <= abs_(r1 - r2):
         return powi(min_(r1, r2), 2) / powi(r2, 2)
+    if not r2 > 0.0:                                             # only for a separation that is a NaN
+        return 0.0
     d = sep                                                      # the triangle of the centres and a crossing point
     k = sqrt((r1 + r2 + d) * (r1 + r2 - d) * (d + r1 - r2) * (d - r1 + r2))                  # four times its area (Heron)
     m = (r1 - r2) * (r1 + r2)

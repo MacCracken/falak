@@ -4,20 +4,6 @@
 # codecs written out from the parts of src/json.cyr, in every form a codec takes. When a type's module lands, its own
 # codec takes the place of the one here.
 
-# The enum Planet's names.
-fn _par_planet_name(k): cstring {
-    match k {
-        0 => { return "Mercury"; }
-        1 => { return "Venus"; }
-        2 => { return "Earth"; }
-        3 => { return "Mars"; }
-        4 => { return "Jupiter"; }
-        5 => { return "Saturn"; }
-        _ => { return "Unknown"; }
-    }
-    return "Unknown";
-}
-
 # The shape of a type of numbers and vectors alone, or 0.
 #must_use
 fn _par_shape(ty, n): i64 {
@@ -139,10 +125,39 @@ fn _par_codec(ty, n, p, len, err: *FalakError, out: *FalakBuf): (i64, i64) {
         if (e == FALAK_ERR_NONE) { e = falak_geodetic_to_json(&place, out); }
         return (1, e);
     }
+    var k = 0;
     if (_par_eq(ty, n, "Planet") == 1) {
-        var k = 0;
-        e = _falak_json_read_variant(&k, p, len, err, &_par_planet_name, 6);
-        if (e == FALAK_ERR_NONE) { e = _falak_json_write_variant(k, &_par_planet_name, 6, out); }
+        e = falak_planet_from_json(&k, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_planet_to_json(k, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "EclipseState") == 1) {
+        e = falak_eclipse_state_from_json(&k, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_eclipse_state_to_json(k, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "PlanetaryPosition") == 1) {
+        var planet: FalakPlanetaryPosition;
+        e = falak_planetary_position_from_json(&planet, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_planetary_position_to_json(&planet, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "LunarPosition") == 1) {
+        var moon: FalakLunarPosition;
+        e = falak_lunar_position_from_json(&moon, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_lunar_position_to_json(&moon, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "RiseTransitSet") == 1) {
+        var events: FalakRiseTransitSet;
+        e = falak_rise_transit_set_from_json(&events, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_rise_transit_set_to_json(&events, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "EclipseInfo") == 1) {
+        var info: FalakEclipseInfo;
+        e = falak_eclipse_info_from_json(&info, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_eclipse_info_to_json(&info, out); }
         return (1, e);
     }
     var r: FalakJson;
