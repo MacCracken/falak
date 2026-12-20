@@ -1,0 +1,220 @@
+# integration.tcyr — 1.1.0's integration tests and the code of its documentation, on the bundle as a consumer takes it:
+# these call public names alone.
+
+include "dist/falak.cyr"
+
+const MU_EARTH = 398600441800000.0;
+const MU_MOON = 4902800000000.0;
+
+# Puts x, y and z at `out`.
+fn place(out: *FalakVec3, x: f64, y: f64, z: f64): i64 {
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}
+
+# The vector that is at p.
+fn vector(p): *FalakVec3 {
+    return p;
+}
+
+# The length of the vector that is at p.
+fn length(p): f64 {
+    var v: *FalakVec3 = vector(p);
+    return f64_sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+}
+
+# Asserts that the six numbers of a state are finite.
+fn finite(state, what: cstring): i64 {
+    return assert_eq(falak_require_all_finite(state, 6, "state", 0), FALAK_ERR_NONE, what);
+}
+
+# Degrees as radians.
+fn radians(x: f64): f64 {
+    return x * 0.017453292519943295;
+}
+
+# rust tests/integration.rs: error_type_exists, valid_orbit_creation, invalid_orbit_rejected
+fn basics() {
+    test_group("an error and an orbit");
+    var err: FalakError;
+    var text: FalakBuf;
+    falak_error_init(&err, 0);
+    falak_buf_init(&text, 0);
+    falak_error_set(&err, FALAK_ERR_INVALID_PARAMETER, "test", 4);
+    assert_eq(falak_error_display(&err, &text), FALAK_ERR_NONE, "an error has a text");
+    assert(text.len == 23 && memeq(text.ptr, "invalid parameter: test", 23) == 1, "... which holds what it was given");
+    falak_buf_drop(&text);
+    falak_error_drop(&err);
+    var el: FalakOrbitalElements;
+    var code = falak_orbital_elements_new(&el, 7000000.0, 0.01, 0.9, 1.0, 0.5, 0.0, 0);
+    assert_eq(code, FALAK_ERR_NONE, "a valid orbit");
+    code = falak_orbital_elements_new(&el, -1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0);
+    return assert_eq(code, FALAK_ERR_INVALID_PARAMETER, "an ellipse of a negative size is none");
+}
+
+# What pulls at a satellite besides the round Earth.
+struct Pulls { moon: FalakVec3; air: FalakAtmosphereParams; }
+
+# Adds v to the acceleration that is asked for.
+fn add(call, v: *FalakVec3): i64 {
+    var a: *FalakVec3 = vector(call + offsetof(FalakPerturbCall, acceleration));
+    a.x = a.x + v.x;
+    a.y = a.y + v.y;
+    a.z = a.z + v.z;
+    return 0;
+}
+
+# J2 and the Moon.
+fn two_pulls(ctx, call): i64 {
+    var at = call + offsetof(FalakPerturbCall, position);
+    var pull: FalakVec3;
+    falak_j2_acceleration(&pull, at, MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH);
+    add(call, &pull);
+    falak_third_body_acceleration(&pull, at, ctx + offsetof(Pulls, moon), MU_MOON);
+    return add(call, &pull);
+}
+
+# J2, J3, the Moon, and the drag of air that turns with the Earth.
+fn four_pulls(ctx, call): i64 {
+    var at = call + offsetof(FalakPerturbCall, position);
+    var pull: FalakVec3;
+    var wind: FalakVec3;
+    two_pulls(ctx, call);
+    falak_j3_acceleration(&pull, at, MU_EARTH, FALAK_J3_EARTH, FALAK_R_EARTH);
+    add(call, &pull);
+    falak_atmosphere_relative_velocity(&wind, at, call + offsetof(FalakPerturbCall, velocity),
+      FALAK_EARTH_ROTATION_RATE);
+    falak_drag_acceleration(&pull, at, &wind, ctx + offsetof(Pulls, air));
+    return add(call, &pull);
+}
+
+# rust tests/integration.rs: cowell_j2_drag_third_body_combined, encke_vs_cowell_combined_perturbations
+fn perturbed() {
+    test_group("several perturbations at once");
+    var pulls: Pulls;
+    var out: FalakVec3;
+    var el: FalakOrbitalElements;
+    var start: FalakStateVector;
+    var end: FalakStateVector;
+    place(&pulls + offsetof(Pulls, moon), 384400000.0, 0.0, 0.0);
+    falak_atmosphere_params_new(&pulls + offsetof(Pulls, air), 2.2, 0.01, 1.225, 0.0, 8500.0, FALAK_R_EARTH);
+    falak_orbital_elements_new(&el, 6778000.0, 0.001, radians(51.6), 0.0, 0.0, 0.0, 0);
+    falak_elements_to_state(&start, &el, MU_EARTH, 0);
+    var period: f64 = 0.0;
+    falak_orbital_period(&period, 6778000.0, MU_EARTH, 0);
+    var code = falak_propagate_cowell(&end, &start, MU_EARTH, period, 10.0, &four_pulls, &pulls, 0);
+    assert_eq(code, FALAK_ERR_NONE, "a turn under J2, J3, drag and the Moon");
+    var height: f64 = length(&end) - FALAK_R_EARTH;
+    assert(height > 300000.0 && height < 500000.0, "... stays near 400 km");
+    var speed: f64 = length(&end + offsetof(FalakStateVector, velocity));
+    assert(speed > 7000.0 && speed < 8000.0, "... and near 7.7 km/s");
+    place(&out, end.position.x - start.position.x, end.position.y - start.position.y,
+      end.position.z - start.position.z);
+    assert(length(&out) > 100.0, "... and does not close");
+
+    # Six hours: long enough for J2 to move the orbit tens of km from Kepler's.
+    var other: FalakStateVector;
+    falak_orbital_elements_new(&el, 7000000.0, 0.01, 0.9, 1.0, 0.5, 0.0, 0);
+    falak_elements_to_state(&start, &el, MU_EARTH, 0);
+    code = falak_propagate_cowell(&end, &start, MU_EARTH, 21600.0, 1.0, &two_pulls, &pulls, 0);
+    code = code | falak_propagate_encke(&other, &el, MU_EARTH, 21600.0, 1.0, &two_pulls, &pulls, 0);
+    assert_eq(code, FALAK_ERR_NONE, "six hours by Cowell's method and by Encke's");
+    var near = f64_abs(end.position.x - other.position.x) < 0.01 && f64_abs(end.position.y - other.position.y) < 0.01;
+    return assert(near && f64_abs(end.position.z - other.position.z) < 0.01, "... agree to a centimetre");
+}
+
+# rust src/lib.rs: doc 42, doc 51, doc 59
+fn library() {
+    test_group("the code of the library's page");
+    var period: f64 = 0.0;
+    assert_eq(falak_orbital_period(&period, 6778000.0, MU_EARTH, 0), FALAK_ERR_NONE, "a period");
+    assert(f64_abs(period / 60.0 - 92.6) < 0.5, "... of 92.6 minutes");
+    var t: FalakHohmannTransfer;
+    assert_eq(falak_hohmann(&t, 6778000.0, 42164000.0, MU_EARTH, 0), FALAK_ERR_NONE, "a transfer to GEO");
+    assert(f64_abs(t.total_delta_v - 3854.0) < 100.0, "... for 3854 m/s");
+    var points: FalakLagrangePoints;
+    assert_eq(falak_cr3bp_lagrange_points(&points, 0.012150585, 0), FALAK_ERR_NONE, "Lagrange's points");
+    return assert(points.l1.x > 0.8 && points.l1.x < 0.9, "... L1 between the Earth and the Moon");
+}
+
+# J2 alone, for a context that is not needed.
+fn oblateness(ctx, call): i64 {
+    return falak_j2_acceleration(call + offsetof(FalakPerturbCall, acceleration),
+      call + offsetof(FalakPerturbCall, position), MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH);
+}
+
+# rust src/propagate.rs: doc 718, doc 1578
+fn propagation() {
+    test_group("the code beside encke_rectified and osculating_to_mean_brouwer");
+    var el: FalakOrbitalElements;
+    var state: FalakStateVector;
+    falak_orbital_elements_new(&el, 6778000.0, 0.001, 0.9, 0.3, 0.5, 1.0, 0);
+    var code = falak_propagate_encke_rectified(&state, &el, MU_EARTH, 259200.0, 60.0, &oblateness, 0, 0.001, 0);
+    assert_eq(code, FALAK_ERR_NONE, "three days by Encke's method, its reference renewed");
+    finite(&state, "... to a finite state");
+    var mean: FalakMeanElements;
+    falak_orbital_elements_new(&el, 7000000.0, 0.01, radians(51.6), 0.3, 0.5, 0.5, 0);
+    code = falak_propagate_osculating_to_mean_brouwer(&mean, &el, MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH, 0);
+    code = code | falak_propagate_mean_elements(&mean, &mean, MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH, 86400.0, 0);
+    code = code | falak_propagate_mean_to_osculating(&el, &mean, MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH, 0);
+    code = code | falak_elements_to_state(&state, &el, MU_EARTH, 0);
+    assert_eq(code, FALAK_ERR_NONE, "a day by mean elements");
+    finite(&state, "... to a finite state");
+    falak_orbital_elements_new(&el, 7000000.0, 0.01, radians(63.4), 0.3, 0.5, 0.5, 0);
+    code = falak_propagate_osculating_to_mean_brouwer(&mean, &el, MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH, 0);
+    return assert(code != FALAK_ERR_NONE, "near the critical inclination there are none");
+}
+
+# rust README.md: doc 46, doc 70, doc 84, doc 102
+fn readme() {
+    test_group("the code of the README");
+    var iss: FalakOrbitalElements;
+    var period: f64 = 0.0;
+    var code = falak_orbital_elements_new(&iss, 6778000.0, 0.0001, radians(51.6), 1.2, 0.5, 0.0, 0);
+    code = code | falak_orbital_period(&period, iss.semi_major_axis, MU_EARTH, 0);
+    assert(code == FALAK_ERR_NONE && f64_abs(period / 60.0 - 92.6) < 0.5, "92.6 minutes");
+    var t: FalakHohmannTransfer;
+    code = falak_hohmann(&t, 6778000.0, 42164000.0, MU_EARTH, 0);
+    assert(code == FALAK_ERR_NONE && f64_abs(t.total_delta_v - 3854.0) < 10.0, "3854 m/s");
+    var r1: FalakVec3;
+    var r2: FalakVec3;
+    var solution: FalakLambertSolution;
+    place(&r1, 100000000000.0, 0.0, 0.0);
+    place(&r2, 0.0, 150000000000.0, 0.0);
+    code = falak_lambert(&solution, &r1, &r2, 17280000.0, FALAK_MU_SUN, 1, 0);
+    assert(code == FALAK_ERR_NONE && length(&solution) > 0.0, "a speed of departure");
+    var bodies: FalakBody[3];
+    var v: FalakVec3;
+    place(&r1, 0.0, 0.0, 0.0);
+    falak_body_new(&bodies, &r1, &r1, 1989000000000000000000000000000.0);
+    place(&r1, 149600000000.0, 0.0, 0.0);
+    place(&v, 0.0, 29780.0, 0.0);
+    falak_body_new(&bodies + sizeof(FalakBody), &r1, &v, 5972000000000000000000000.0);
+    place(&r1, 227900000000.0, 0.0, 0.0);
+    place(&v, 0.0, 24077.0, 0.0);
+    falak_body_new(&bodies + 2 * sizeof(FalakBody), &r1, &v, 641700000000000000000000.0);
+    var system: FalakSystem;
+    assert_eq(falak_system_new(&system, &bodies, 3, 0.0, 0), FALAK_ERR_NONE, "the Sun, the Earth and Mars");
+    assert_eq(falak_nbody_step_leapfrog(&system, 3600.0), FALAK_ERR_NONE, "... for an hour");
+    return falak_system_drop(&system);
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();          # so that fl_live_count counts
+    var live = fl_live_count();
+    basics();
+    perturbed();
+    library();
+    propagation();
+    readme();
+    assert_eq(fl_live_count(), live, "nothing is left behind");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

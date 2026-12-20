@@ -1,0 +1,120 @@
+# celestial_events.cyr — where the planets are, whether a satellite is in the Earth's shadow, and when the Sun rises:
+# 1.1.0's examples/celestial_events.rs.
+#
+#   cyrius build docs/examples/celestial_events.cyr build/celestial_events && ./build/celestial_events
+#
+# It prints celestial_events.expected, which scripts/oracle/gen.py writes from the accurate model.
+
+include "dist/falak.cyr"
+include "docs/examples/shared.cyr"
+
+# The Sun's apparent right ascension and declination (radians) at a Julian date, from the Earth's place. The obliquity
+# is 23.44°.
+fn sun(jd: f64): (f64, f64) {
+    var earth: FalakPlanetaryPosition;
+    if (falak_planetary_position(&earth, FALAK_PLANET_EARTH, jd, 0) != FALAK_ERR_NONE) { return (0.0, 0.0); }
+    var longitude: f64 = earth.longitude + 3.141592653589793;         # seen from the Earth
+    var sl: f64 = ganita_f64_sin_cr(longitude);
+    var cl: f64 = ganita_f64_cos_cr(longitude);
+    var se: f64 = ganita_f64_sin_cr(radians(23.44));
+    var ce: f64 = ganita_f64_cos_cr(radians(23.44));
+    var ra: f64 = ganita_f64_atan2_cr(sl * ce, cl);
+    var dec: f64 = ganita_f64_asin_cr(se * sl);
+    return (ra, dec);
+}
+
+# When the Sun rises and sets in London on the day from `day`, its place taken at `at`.
+fn london(out: *FalakRiseTransitSet, day: f64, at: f64): i64 {
+    var ra, dec = sun(at);
+    # The horizon is lowered by the air's refraction and the radius of the Sun's disc.
+    return falak_rise_transit_set(out, day, ra, dec, radians(51.5), radians(0.0), radians(-0.8333), 0);
+}
+
+# Adds two digits, a zero before the only one.
+fn say_two(x: f64): i64 {
+    if (x < 10.0) { say("0"); }
+    return say_fixed(x, 0, 0);
+}
+
+# Prints the hour and minute of a Julian date.
+fn say_clock(what: cstring, jd: f64): i64 {
+    var year, month, day = falak_jd_to_calendar(jd);
+    var hours: f64 = (day - f64_floor(day)) * 24.0;
+    say(what);
+    say_two(f64_floor(hours));
+    say(":");
+    say_two(f64_floor((hours - f64_floor(hours)) * 60.0));
+    say(" UT");
+    return end_line();
+}
+
+# Prints where a planet is.
+fn say_planet(name: cstring, planet, jd: f64): i64 {
+    var p: FalakPlanetaryPosition;
+    if (falak_planetary_position(&p, planet, jd, 0) != FALAK_ERR_NONE) { return 1; }
+    say_name(name, 8);
+    say(": lon = ");
+    say_fixed(degrees(p.longitude), 2, 6);
+    say(" deg, dist = ");
+    say_fixed(p.distance, 3, 0);
+    say(" AU");
+    return end_line();
+}
+
+# Runs the example.
+fn main() {
+    alloc_init();
+    var jd: f64 = 0.0;
+    if (falak_calendar_to_jd(&jd, 2000, 1, 1.5, 0) != FALAK_ERR_NONE) { return 1; }
+    say("=== Planetary Positions at J2000 ===");
+    end_line();
+    var bad = say_planet("Mercury", FALAK_PLANET_MERCURY, jd) | say_planet("Venus", FALAK_PLANET_VENUS, jd);
+    bad = bad | say_planet("Mars", FALAK_PLANET_MARS, jd) | say_planet("Jupiter", FALAK_PLANET_JUPITER, jd);
+    if (bad != 0) { return 1; }
+
+    # A satellite 400 km up, behind the Earth as the Sun sees it.
+    var radius: f64 = 6378137.0;
+    var satellite: FalakVec3;
+    var sunward: FalakVec3;
+    place(&satellite, -(radius + 400000.0), 0.0, 0.0);
+    place(&sunward, 149600000000.0, 0.0, 0.0);
+    var shadow: FalakEclipseInfo;
+    if (falak_eclipse_cylindrical(&shadow, &satellite, &sunward, radius) != FALAK_ERR_NONE) { return 1; }
+    end_line();
+    say("=== Eclipse Check (ISS night side) ===");
+    end_line();
+    say("State: ");
+    match shadow.state {
+        FALAK_ECLIPSE_STATE_SUNLIT => { say("sunlit"); }
+        FALAK_ECLIPSE_STATE_PENUMBRA => { say("penumbra"); }
+        FALAK_ECLIPSE_STATE_UMBRA => { say("umbra"); }
+        _ => { say("unknown"); }
+    }
+    say(", shadow fraction: ");
+    say_fixed(shadow.shadow_fraction, 2, 0);
+    end_line();
+
+    # The Sun moves while the Earth turns, so each event is asked for again with the Sun where it is then.
+    var day: f64 = 0.0;
+    var first: FalakRiseTransitSet;
+    var again: FalakRiseTransitSet;
+    if (falak_calendar_to_jd(&day, 2025, 6, 21.0, 0) != FALAK_ERR_NONE) { return 1; }
+    if (london(&first, day, day) != FALAK_ERR_NONE) { return 1; }
+    end_line();
+    say("=== Sun Rise/Set — London, 2025-06-21 ===");
+    end_line();
+    if (first.has_rise == 1) {
+        if (london(&again, day, first.rise) == FALAK_ERR_NONE && again.has_rise == 1) {
+            say_clock("Sunrise:  ~", again.rise);
+        }
+    }
+    if (first.has_set == 1) {
+        if (london(&again, day, first.set) == FALAK_ERR_NONE && again.has_set == 1) {
+            say_clock("Sunset:   ~", again.set);
+        }
+    }
+    return 0;
+}
+
+var exit_code = main();
+sys_exit_group(exit_code);

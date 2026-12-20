@@ -1,0 +1,17 @@
+=== LEO → GEO Hohmann Transfer ===
+Δv₁ (departure burn):  2397.5 m/s
+Δv₂ (arrival burn):    1456.5 m/s
+Total Δv:              3854.0 m/s
+Transfer time:         5.3 hours
+
+Maneuver plan: 2 burns, total Δv = 3854.0 m/s
+
+With Isp = 300 s: propellant = 73.0% of initial mass
+
+=== Bi-Elliptic (r_int = 126492 km) ===
+Total Δv:      4277.1 m/s
+Transfer time: 57.6 hours
+Bi-elliptic is more expensive than Hohmann by 423.2 m/s
+
+=== GEO Plane Change (28.5°) ===
+Δv = 1513.7 m/s

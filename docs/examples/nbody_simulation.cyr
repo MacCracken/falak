@@ -1,0 +1,74 @@
+# nbody_simulation.cyr — the Sun, the Earth and the Moon for a year, and how well their energy is kept: 1.1.0's
+# examples/nbody_simulation.rs.
+#
+#   cyrius build docs/examples/nbody_simulation.cyr build/nbody_simulation && ./build/nbody_simulation
+#
+# It prints nbody_simulation.expected, which scripts/oracle/gen.py writes from the accurate model.
+
+include "dist/falak.cyr"
+include "docs/examples/shared.cyr"
+
+const MU_SUN = 132712440000000000000.0;       # m³/s²
+const MU_EARTH = 398600441800000.0;
+const MU_MOON = 4902800000000.0;
+const AU = 149600000000.0;                    # m
+const YEAR = 31557600.0;                      # s
+
+# Body k of a system, which has it.
+fn body_of(system: *FalakSystem, k): *FalakBody {
+    return system.bodies.ptr + k * sizeof(FalakBody);
+}
+
+# Runs the example.
+fn main() {
+    alloc_init();
+    var speed: f64 = f64_sqrt(MU_SUN / AU);          # of a circle round the Sun
+    var far: f64 = AU + 384400000.0;
+    var moon_speed: f64 = speed + f64_sqrt(MU_EARTH / 384400000.0);
+    var bodies: FalakBody[3];
+    var at: FalakVec3;
+    var v: FalakVec3;
+    place(&at, 0.0, 0.0, 0.0);
+    falak_body_with_mu(&bodies, &at, &at, 1989000000000000000000000000000.0, MU_SUN);
+    place(&at, AU, 0.0, 0.0);
+    place(&v, 0.0, speed, 0.0);
+    falak_body_with_mu(&bodies + sizeof(FalakBody), &at, &v, 5972000000000000000000000.0, MU_EARTH);
+    place(&at, far, 0.0, 0.0);
+    place(&v, 0.0, moon_speed, 0.0);
+    falak_body_with_mu(&bodies + 2 * sizeof(FalakBody), &at, &v, 73420000000000000000000.0, MU_MOON);
+
+    # A system owns a copy of its bodies, which its drop frees.
+    var system: FalakSystem;
+    if (falak_system_new(&system, &bodies, 3, 0.0, 0) != FALAK_ERR_NONE) { return 1; }
+    var before: f64 = falak_system_total_energy(&system);
+    say("=== Sun-Earth-Moon N-Body (1 year, leapfrog) ===");
+    end_line();
+    say("Initial energy: ");
+    say_power(before, 6);
+    say(" J");
+    end_line();
+
+    var code = falak_nbody_evolve(&system, YEAR, 3600.0, FALAK_INTEGRATOR_LEAPFROG, 0);
+
+    var after: f64 = falak_system_total_energy(&system);
+    say("Final energy:   ");
+    say_power(after, 6);
+    say(" J");
+    end_line();
+    say("Relative drift: ");
+    say_power(f64_abs((after - before) / before), 2);
+    end_line();
+    var earth: *FalakBody = body_of(&system, 1);
+    say("Earth final pos: (");
+    say_power(earth.position.x, 4);
+    say(", ");
+    say_power(earth.position.y, 4);
+    say(") m");
+    end_line();
+    falak_system_drop(&system);
+    if (code != FALAK_ERR_NONE) { return 1; }
+    return 0;
+}
+
+var exit_code = main();
+sys_exit_group(exit_code);

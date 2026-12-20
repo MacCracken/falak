@@ -39,14 +39,24 @@ The port to Cyrius, which ships as 2.0.0 ([port plan](docs/development/falak-por
 - **M7 part 1, propagation** — `falak_propagate_kepler`, `falak_propagate_kepler_to_state`, `falak_propagate_cowell`, `falak_propagate_two_body`, `falak_propagate_encke` and `falak_propagate_encke_rectified`. A perturbation is a function, a closure or a function with a context, called as `cb(ctx, call)` on a `FalakPerturbCall` ([ADR 011](docs/adr/011-perturbation-callbacks.md)). An orbit near its periapsis and a state far out on a long ellipse keep their digits ([ADR 007](docs/adr/007-port-api-divergences.md), A16 and A17).
 - **M7 part 2, mean elements** — `FalakMeanElements`, `falak_propagate_osculating_to_mean`, `falak_propagate_osculating_to_mean_brouwer`, `falak_propagate_mean_elements` and `falak_propagate_mean_to_osculating`: the first-order map of Brouwer and Lyddane both ways, and the drift under J2. An orbit just before the periapsis of a long ellipse keeps its digits, and so does ω when Ω or ω is given many turns out ([ADR 007](docs/adr/007-port-api-divergences.md), A30).
 - **M8, the soorat structs** — `FalakOrbitPath`, `FalakPlanetaryPositions` with `FalakCelestialBody`, `FalakTransferTrajectory` and `FalakGroundTrack`, each with its JSON, and `falak_orbit_path_from_elements`, `falak_orbit_path_from_elements_eci`, `falak_transfer_trajectory_from_lambert` and `falak_ground_track_from_elements`. They are in the one bundle, with no feature to turn on. A ground track far out on a long ellipse keeps its digits ([ADR 007](docs/adr/007-port-api-divergences.md), A17). With them every public item of 1.1.0 has its counterpart.
+- **M9, the release** — 1.1.0's five examples in `docs/examples/`, whose output the gates compare with the accurate model's on three targets; its five integration tests and nine documentation tests, with which all 403 tests, 42 benches and 5 examples have a counterpart; the [migration guide](docs/guides/migration-2.0.md); and `scripts/doc_code.py`, which builds and runs every piece of Cyrius in the README and the guides.
 - **crmath_ext** — correctly rounded `sinh`, `cosh`, `asinh` and `atanh`, which ganita does not have yet ([ADR 009](docs/adr/009-correct-rounding-and-rust-float-semantics.md)).
 - **numtext** — Rust's `{}` text of an f64 in 1.1.0's messages. The stdlib's new `float_text` has the other two forms they use, `{:.N}` and `{:.Ne}`.
 - ADRs 006–011: the port and its decisions, the divergence register, the two accuracy gates, correct rounding, JSON compatibility, and the perturbation callback's shape.
 - `docs/benchmarks-rust-v-cyrius.md`, holding 1.1.0's recorded 42 benchmarks as the Rust column. Five of them are calls the compiler folded away, and are marked so.
 
+### Breaking
+
+- **falak is a Cyrius library.** The Rust crate ends at 1.1.0, on crates.io. Names, results, errors and perturbations are written another way, and 30 corrections move values: the [migration guide](docs/guides/migration-2.0.md) takes them one by one, and [ADR 007](docs/adr/007-port-api-divergences.md) has both values of each.
+
+### Fixed
+
+- **examples** — `hohmann_transfer` gave `propellant_mass_fraction` the exhaust speed (m/s) where it takes the specific impulse (s), and printed 12.5 % of the initial mass. The transfer takes 73.0 %.
+- **release workflow** — a release publishes the source tarball, the bundle with its dependency sidecar, and their checksums, in place of the scaffold binary. A tag with no section in this file is refused.
+
 ### Changed
 
-- The toolchain pin is **cyrius 6.7.23** (6.7.21 through M0, 6.7.22 to M4 part 1), with the stdlib in `lib/` vendored again. Every result keeps its bits, and the benches take 6 to 44 % less time ([docs/benchmarks-rust-v-cyrius.md](docs/benchmarks-rust-v-cyrius.md)). The stdlib leaf `float_text` joins, and falak's own two float printers are gone.
+- The toolchain pin is **cyrius 6.7.24** (6.7.21 through M0, 6.7.22 to M4 part 1, 6.7.23 to M8), with the stdlib in `lib/` vendored again. Every result keeps its bits, and the benches take 6 to 44 % less time ([docs/benchmarks-rust-v-cyrius.md](docs/benchmarks-rust-v-cyrius.md)). The stdlib leaf `float_text` joins, and falak's own two float printers are gone.
 - The Rust 1.1.0 crate moved to `rust-old/`, unchanged. It is the port's functional spec, read as text and never built.
 - ADRs 001–005 moved from `docs/architecture/adr/` to `docs/adr/`.
 - `CLAUDE.md`, `CONTRIBUTING.md`, the README, the roadmap and the architecture overview describe the port. The overview no longer lists `warn!` and `error!` events, which 1.1.0 does not have.

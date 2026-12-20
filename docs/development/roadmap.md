@@ -1,6 +1,6 @@
 # Falak Roadmap
 
-> **The port to Cyrius is under way** (M0 began 2026-12-18). 1.1.0 is the final Rust release; it stays on crates.io and receives no new features. The plan of record is [`falak-port-plan.md`](falak-port-plan.md), and progress is in [`state.md`](state.md). Nothing below 2.0.0 folds into the port (D17): each item lands afterwards with its own ADR, golden rows and benchmark numbers.
+> **The port to Cyrius is complete** (M0 to M9, 2026-12-18 to 2026-12-19). 1.1.0 is the final Rust release; it stays on crates.io and receives no new features. How each part was done and checked is in [`falak-port-plan.md`](falak-port-plan.md) and [`state.md`](state.md). Each item below lands with its own ADR, golden rows and benchmark numbers.
 
 ## Scope
 

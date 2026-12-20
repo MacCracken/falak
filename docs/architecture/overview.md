@@ -2,13 +2,13 @@
 
 > Falak — Orbital mechanics and celestial dynamics for AGNOS
 
-Falak is mid-port from Rust to Cyrius. This page gives the Cyrius library's planned modules, then the map of the Rust 1.1.0 crate they are ported from. What has landed is in [`state.md`](../development/state.md).
+Falak is a Cyrius library since 2.0.0. This page gives its modules, then the map of the Rust 1.1.0 crate they were ported from.
 
-## Module map: Cyrius 2.0.0 (planned)
+## Module map
 
 One bundle, `dist/falak.cyr`. The order is the dependency order in `cyrius.cyml` `[lib]`, and no `src/` file includes another.
 
-| Module | Milestone | Content |
+| Module | Ported in | Content |
 |---|---|---|
 | `constants` | M1 | generated from the spec record: each constant from its cited source, and 1.1.0's thresholds and caps |
 | `crmath_data`, `crmath_ext`, `mathx` | M1 | falak's own `sinh`, `cosh`, `asinh` and `atanh` with their generated tables; the correctly rounded transcendentals and Rust's float rules ([ADR 009](../adr/009-correct-rounding-and-rust-float-semantics.md)) |

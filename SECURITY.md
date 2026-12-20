@@ -4,9 +4,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 1.1.x   | Yes       |
-| 1.0.x   | Yes       |
-| < 1.0   | No        |
+| 2.0.x   | Yes       |
+| 1.x (Rust) | No: 1.1.0 is its final release |
 
 ## Reporting a Vulnerability
 

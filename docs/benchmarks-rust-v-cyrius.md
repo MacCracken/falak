@@ -11,8 +11,9 @@ plan §9). Speed is measured, never gated; a claim of a speedup carries its numb
 other processes used under 3 % of the host while it ran. All 42 were taken on 2026-12-19 at cyrius 6.7.23; their minima
 spread by 1 to 9 % from run to run. 6.7.23 keeps the values of a float expression in registers, which took 21 to 38 % off most of those also taken at
 6.7.22 and 6 to 44 % off the rest. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
+The pin has moved to 6.7.24 since, whose compiler is 6.7.23's but for its version, so the times stand.
 
-Figures are ns per call. "—" is a twin not yet landed.
+Figures are ns per call.
 
 | Bench | Rust 1.1.0 | Cyrius |
 |---|---:|---:|

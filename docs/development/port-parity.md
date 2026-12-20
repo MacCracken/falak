@@ -37,7 +37,7 @@ Every form of a shape gave the same bits.
 walk with the criterion as an integer argument, where Rust compiles two. D10's record stands: it costs 11 ns a call, most of a stage's
 own arithmetic here, and nothing else gives all three kinds of callback on Windows.
 
-**At cyrius 6.7.22 and 6.7.23** (2026-12-19) the forms pass again on the three targets; the gate runs them.
+**At cyrius 6.7.22, 6.7.23 and 6.7.24** (2026-12-19) the forms pass again on the three targets; the gate runs them.
 
 ## P2 — the correctly rounded functions (2026-12-18, ganita 1.5.0 in cyrius 6.7.21, MPFR 4.2.2)
 
@@ -244,7 +244,7 @@ without bound (a minute in low orbit is 0.07); and Lambert goes to 10⁷ revolut
 first as an angle, whose ulp is never finer than π's. Drawn from 1e-300 up, 1.1.0's elliptic solver refuses 109 of 1,500 and its hyperbolic one is
 wrong in every digit at the smallest. They are rows A27 and A28 of [ADR 007](../adr/007-port-api-divergences.md); the new forms reach 5.3 and 3.4 of K = 16.
 
-## P5 — 1.x's JSON (2026-12-19, bayan in cyrius 6.7.21, and again in 6.7.22 and 6.7.23)
+## P5 — 1.x's JSON (2026-12-19, bayan in cyrius 6.7.21, and again in 6.7.22, 6.7.23 and 6.7.24)
 
 `scripts/probes/p5_json.py`: **1,934 documents of all 32 serde types and 40,020 numbers on each of the three targets, 0 bytes
 differ.** Each document is written by the model from 1.1.0's recorded declarations, parsed by bayan, and written back with the
@@ -275,7 +275,7 @@ took 83 ns, and each of the others 10 to 56 % more than here.
 - For the other 11 measured benches the primitives set next to no floor: roots, arithmetic and calls decide, which only the twins will show.
 - The five rows Rust folded away have nothing to compare with.
 
-## P7 — Rust's text of an f64 (2026-12-18, bayan in cyrius 6.7.21, and again in 6.7.22 and 6.7.23)
+## P7 — Rust's text of an f64 (2026-12-18, bayan in cyrius 6.7.21, and again in 6.7.22, 6.7.23 and 6.7.24)
 
 `scripts/probes/p7_text.py`: **23,875 values in 11 forms on each target, 0 differ** from `golden.py`'s exact arithmetic.
 `{}` is bayan's `bayan_f64_to_display`. `{:.N}` and `{:.Ne}` were falak's own until cyrius 6.7.23,

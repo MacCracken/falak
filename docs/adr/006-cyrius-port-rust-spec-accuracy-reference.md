@@ -51,7 +51,7 @@ The decisions, in short. The full text, and what was not chosen, are in plan §0
 | D17 | None of the 1.2 and 1.3 roadmap folds into 2.0.0 |
 | D18 | Dependency order, with `orbit` and `kepler` first |
 | D19 | crates.io keeps `falak = "1"`; the zugot recipe moves to 1.1.0 now and to the bundle at 2.0.0 |
-| D20 | The pin is 6.7.21, then 6.7.22 and 6.7.23 since 2026-12-19. It follows cyrius's releases through the port, and 2.0.0 ships on the current one; ADRs live in `docs/adr/` and continue at 006; no start gate |
+| D20 | The pin is 6.7.21, then 6.7.22, 6.7.23 and 6.7.24, all since 2026-12-19. It follows cyrius's releases through the port, and 2.0.0 ships on the current one; ADRs live in `docs/adr/` and continue at 006; no start gate |
 
 ## Consequences
 

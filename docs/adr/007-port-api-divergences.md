@@ -11,7 +11,7 @@ is not Rust, and accuracy rather than 1.1.0 decides values. Consumers moving fro
 ## Decision
 
 Every observable difference from 1.1.0 has a row here. An item of 1.1.0's public surface with neither a Cyrius counterpart
-nor a row fails the surface gate. `docs/guides/migration-2.0.md` (M9) is written from this register.
+nor a row fails the surface gate. The [migration guide](../guides/migration-2.0.md) is written from this register.
 
 ### The API
 
@@ -75,7 +75,7 @@ worst, in the sweep or in the setup named; "port" is the same for the new form.
 | A14 | `ecef_to_geodetic` | altitude `p/cos φ − N`; latitude stops at 1e-12 rad | `p cos φ + z sin φ − a√(1 − e² sin²φ)`; stops at 1e-15 | 4.5 m beside a pole; 6e-15 rad | 1 nm; 1 ulp |
 | A15 | `radius_at_true_anomaly`, `elements_to_state`, the semi-latus rectum | `1 − e²` over `1 + e cos ν` | `(1 − e)(1 + e)` over `(1 − e) + 2e cos²(ν/2)` | 46 m in 1.5e10 m, near the apoapsis as e → 1 | 1 ulp |
 | A16 | `eccentric_to_mean_anomaly`, `true_to_mean_anomaly`, `mean_to_true_anomaly`, `propagate::kepler` | `E − e sin E`; a small negative M is taken to 2π − \|M\| | `(1 − e)E + e(E − sin E)`; an M in [−π, π] is solved as it is | 3e-11 rad after `propagate::kepler` near a periapsis, 5·10⁴ times what the inputs leave open. The first three pass by themselves; it needs them | 1 ulp |
-| A17 | `propagate::kepler_to_state`, and `GroundTrack::from_elements`, which writes the same out | elements at the new ν, then their state | the state from the eccentric anomaly | 0.05 mm at 4e8 m, e = 0.999; 63 m in 1.1e10 m, e → 1 | 1 ulp |
+| A17 | `propagate::kepler_to_state`, and `GroundTrack::from_elements`, which writes the same out (accepted with M8) | elements at the new ν, then their state | the state from the eccentric anomaly | 0.05 mm at 4e8 m, e = 0.999; 63 m in 1.1e10 m, e → 1 | 1 ulp |
 | A18 | `encke_rectified`'s reference arc | the difference of two eccentric anomalies | the same, and one Newton step on Kepler's equation for the difference | a short step's velocity loses up to 5 digits | 1 ulp |
 | A19 | `third_body_acceleration` | `μ(d/d³ − s/s³)` | Battin's `−μ/d³(r + f(q)s)`, which Encke's method here uses already; its 1 + q = (d/s)² is held at 0 or more, since beside the third body it can round below | **the Sun on a low orbit: 3e-12 of it, at worst 2e-11** | 1e-15 |
 | A20 | `propellant_mass_fraction`, `max_delta_v` | `1 − exp(−x)`, `ln(1/(1 − f))` | `−expm1(−x)`, `−log1p(−f)` | 1e-10 of it for 1 mm/s, 1e-7 for 0.01 mm/s | 1 ulp |

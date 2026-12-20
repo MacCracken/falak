@@ -139,7 +139,7 @@ beside literals '^literals --check: .* 0 problems$' $PY scripts/literals.py --ch
 beside surface-self-test 'ok \(' $PY scripts/surface_parity.py --self-test
 beside surface-parity '^surface parity: .* 0 problems$' $PY scripts/surface_parity.py .
 beside test-ledger-self-test 'ok \(' $PY scripts/rust_test_ledger.py --self-test
-beside test-ledger '^rust test ledger: .* 0 problems$' $PY scripts/rust_test_ledger.py . --check
+beside test-ledger '^rust test ledger: .* 0 problems$' $PY scripts/rust_test_ledger.py . --complete
 beside upstream-self-test 'ok \(' $PY scripts/upstream_ledger.py --self-test
 beside upstream-ledger '^upstream ledger: .* 0 problems' $PY scripts/upstream_ledger.py --check
 beside doc-links '^doc links: [1-9][0-9]* .* 0 broken, [0-9]* names, 0 unknown$' $PY scripts/doc_links.py .
@@ -196,6 +196,26 @@ for t in elf aarch64 pe; do
         fi
     done
 done
+
+# The examples, as a consumer builds them: no warning, and on each target the output the model gives.
+for e in docs/examples/*.expected; do
+    e=$(basename "$e" .expected)
+    for t in elf aarch64 pe; do
+        case $t in
+            elf) flag=() how=() ;;
+            aarch64) flag=(--aarch64) how=(qemu-aarch64) ;;
+            pe) flag=(--win) how=(wine) ;;
+        esac
+        run "example-$e-$t-build" 'OK \(' cyrius build "${flag[@]}" "docs/examples/$e.cyr" "build/gates/$e-$t"
+        clean "example-$e-$t-build"
+        run "example-$e-$t" '.' "${how[@]}" "build/gates/$e-$t"
+        if ! diff <(tr -d '\r' < "$OUT/steps/example-$e-$t.out") "docs/examples/$e.expected" > "$OUT/steps/example-$e-$t.diff"; then
+            fail "example-$e-$t (its output is not docs/examples/$e.expected)" "$OUT/steps/example-$e-$t.diff"
+        fi
+    done
+done
+run doc-code-self-test '^doc_code --self-test: 5 of 5 cases pass$' $PY scripts/doc_code.py . --self-test
+run doc-code '^doc code: [1-9][0-9]* blocks, 0 problems$' $PY scripts/doc_code.py .
 
 # ── 3. The suites: ELF, ELF --bounds, aarch64 (qemu), PE (wine) ─────────────────────────────────────────────────────
 suites=$(find tests -name '*.tcyr' | wc -l)

@@ -1,0 +1,83 @@
+# shared.cyr — what the examples share: a line built up by the say_* functions and printed by end_line, with Rust's
+# number formats, and degrees.
+
+var _say_line[64];                            # 512 bytes
+var _say_len = 0;
+
+# Adds `n` bytes to the line, with spaces before them up to `width` bytes.
+fn _say_bytes(p, n, width): i64 {
+    var pad = width - n;
+    if (pad < 0) { pad = 0; }
+    if (_say_len + pad + n > 511) { return 0; }
+    memset(&_say_line + _say_len, 32, pad);
+    memcpy(&_say_line + _say_len + pad, p, n);
+    _say_len = _say_len + pad + n;
+    return 0;
+}
+
+# Adds a C string.
+fn say(s: cstring): i64 {
+    return _say_bytes(s, strlen(s), 0);
+}
+
+# Adds a C string and the spaces that make it `width` bytes wide: Rust's `{:8}` of a name.
+fn say_name(s: cstring, width): i64 {
+    say(s);
+    return _say_bytes(s, 0, width - strlen(s));
+}
+
+# Adds x with `places` decimals, right-aligned in `width` bytes: Rust's `{:6.2}`.
+fn say_fixed(x: f64, places, width): i64 {
+    var text[400];
+    return _say_bytes(&text, fmt_float_fixed_buf(load64(&x), &text, places), width);
+}
+
+# Adds x with `places` decimals and its sign, a plus too: Rust's `{:+.6}`.
+fn say_signed(x: f64, places): i64 {
+    if (load64(&x) >= 0) { say("+"); }
+    return say_fixed(x, places, 0);
+}
+
+# Adds x as Rust's `{:.6e}`: one digit before the point, `places` after it, and the power of ten.
+fn say_power(x: f64, places): i64 {
+    var text[400];
+    return _say_bytes(&text, fmt_float_exp_buf(load64(&x), &text, places), 0);
+}
+
+# Adds x as Rust's `{}`: the fewest digits that read back as x.
+fn say_number(x: f64): i64 {
+    var text[400];
+    return _say_bytes(&text, fmt_float_display_buf(load64(&x), &text), 0);
+}
+
+# Adds an integer.
+fn say_count(n): i64 {
+    var text[24];
+    return _say_bytes(&text, fmt_int_buf(n, &text), 0);
+}
+
+# Prints the line and starts another.
+fn end_line(): i64 {
+    store8(&_say_line + _say_len, 0);
+    println(&_say_line);
+    _say_len = 0;
+    return 0;
+}
+
+# Degrees as radians.
+fn radians(x: f64): f64 {
+    return x * 0.017453292519943295;
+}
+
+# Radians as degrees.
+fn degrees(x: f64): f64 {
+    return x * 57.29577951308232;
+}
+
+# Puts x, y and z at `out`.
+fn place(out: *FalakVec3, x: f64, y: f64, z: f64): i64 {
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return 0;
+}

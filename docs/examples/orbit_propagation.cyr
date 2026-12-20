@@ -1,0 +1,88 @@
+# orbit_propagation.cyr — a satellite in a low orbit, by Kepler's motion and with the Earth's oblateness: 1.1.0's
+# examples/orbit_propagation.rs.
+#
+#   cyrius build docs/examples/orbit_propagation.cyr build/orbit_propagation && ./build/orbit_propagation
+#
+# It prints orbit_propagation.expected, which scripts/oracle/gen.py writes from the accurate model.
+
+include "dist/falak.cyr"
+include "docs/examples/shared.cyr"
+
+const MU_EARTH = 398600441800000.0;           # m³/s²
+
+# The pull of the oblate Earth, asked for at every step: the place is in `call`, and the answer goes there too.
+fn oblateness(ctx, call): i64 {
+    return falak_j2_acceleration(call + offsetof(FalakPerturbCall, acceleration),
+      call + offsetof(FalakPerturbCall, position), MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH);
+}
+
+# Runs the example.
+fn main() {
+    alloc_init();
+    # 400 km up, all but round, and tilted as the space station's orbit is.
+    var a: f64 = FALAK_R_EARTH + 400000.0;
+    var tilt: f64 = radians(51.6);
+    var el: FalakOrbitalElements;
+    if (falak_orbital_elements_new(&el, a, 0.001, tilt, 0.0, 0.0, 0.0, 0) != FALAK_ERR_NONE) { return 1; }
+
+    var period: f64 = 0.0;
+    var speed: f64 = 0.0;
+    if (falak_orbital_period(&period, a, MU_EARTH, 0) != FALAK_ERR_NONE) { return 1; }
+    if (falak_vis_viva(&speed, a, a, MU_EARTH, 0) != FALAK_ERR_NONE) { return 1; }
+    say("Orbital period: ");
+    say_fixed(period / 60.0, 1, 0);
+    say(" min");
+    end_line();
+    say("Circular velocity: ");
+    say_fixed(speed, 1, 0);
+    say(" m/s");
+    end_line();
+
+    var start: FalakStateVector;
+    if (falak_elements_to_state(&start, &el, MU_EARTH, 0) != FALAK_ERR_NONE) { return 1; }
+    say("Initial position: [");
+    say_fixed(start.position.x, 0, 0);
+    say(", ");
+    say_fixed(start.position.y, 0, 0);
+    say(", ");
+    say_fixed(start.position.z, 0, 0);
+    say("] m");
+    end_line();
+
+    # Kepler's motion, exact while nothing else pulls.
+    var half: FalakOrbitalElements;
+    if (falak_propagate_kepler(&half, &el, MU_EARTH, period / 2.0, 0) != FALAK_ERR_NONE) { return 1; }
+    say("After half orbit, true anomaly: ");
+    say_fixed(degrees(half.true_anomaly), 2, 0);
+    say("°");
+    end_line();
+
+    # Cowell's method with the oblateness.
+    var end: FalakStateVector;
+    var code = falak_propagate_cowell(&end, &start, MU_EARTH, period, 10.0, &oblateness, 0, 0);
+    if (code != FALAK_ERR_NONE) { return 1; }
+    var x: f64 = end.position.x;
+    var y: f64 = end.position.y;
+    var z: f64 = end.position.z;
+    say("After 1 orbit (J2): altitude = ");
+    say_fixed((f64_sqrt(x * x + y * y + z * z) - FALAK_R_EARTH) / 1000.0, 1, 0);
+    say(" km");
+    end_line();
+
+    # How fast it turns the orbit: the node, then the periapsis.
+    var rates: f64[2];
+    code = falak_j2_secular_rates(&rates, a, 0.001, tilt, MU_EARTH, FALAK_J2_EARTH, FALAK_R_EARTH, 0);
+    if (code != FALAK_ERR_NONE) { return 1; }
+    say("RAAN drift: ");
+    say_fixed(degrees(rates[0]) * 86400.0, 4, 0);
+    say("°/day");
+    end_line();
+    say("Arg periapsis drift: ");
+    say_fixed(degrees(rates[1]) * 86400.0, 4, 0);
+    say("°/day");
+    end_line();
+    return 0;
+}
+
+var exit_code = main();
+sys_exit_group(exit_code);

@@ -1,0 +1,110 @@
+# hohmann_transfer.cyr — from a low orbit to the geostationary one by Hohmann's transfer, its propellant, and what else
+# it could cost: 1.1.0's examples/hohmann_transfer.rs.
+#
+#   cyrius build docs/examples/hohmann_transfer.cyr build/hohmann_transfer && ./build/hohmann_transfer
+#
+# It prints hohmann_transfer.expected, which scripts/oracle/gen.py writes from the accurate model.
+
+include "dist/falak.cyr"
+include "docs/examples/shared.cyr"
+
+const MU_EARTH = 398600441800000.0;           # m³/s²
+
+# Runs the example.
+fn main() {
+    alloc_init();
+    var low: f64 = FALAK_R_EARTH + 400000.0;
+    var high: f64 = 42164000.0;
+
+    var t: FalakHohmannTransfer;
+    if (falak_hohmann(&t, low, high, MU_EARTH, 0) != FALAK_ERR_NONE) { return 1; }
+    say("=== LEO → GEO Hohmann Transfer ===");
+    end_line();
+    say("Δv₁ (departure burn):  ");
+    say_fixed(t.delta_v1, 1, 0);
+    say(" m/s");
+    end_line();
+    say("Δv₂ (arrival burn):    ");
+    say_fixed(t.delta_v2, 1, 0);
+    say(" m/s");
+    end_line();
+    say("Total Δv:              ");
+    say_fixed(t.total_delta_v, 1, 0);
+    say(" m/s");
+    end_line();
+    say("Transfer time:         ");
+    say_fixed(t.time_of_flight / 3600.0, 1, 0);
+    say(" hours");
+    end_line();
+
+    # The two burns as a plan, which owns memory: every way out drops it.
+    var plan: FalakManeuverPlan;
+    var burn: FalakImpulsiveBurn;
+    falak_maneuver_plan_new(&plan);
+    falak_impulsive_burn_prograde(&burn, t.delta_v1);
+    var code = falak_maneuver_plan_add_burn(&plan, 0.0, &burn);
+    falak_impulsive_burn_prograde(&burn, t.delta_v2);
+    if (code == FALAK_ERR_NONE) { code = falak_maneuver_plan_add_burn(&plan, t.time_of_flight, &burn); }
+    end_line();
+    say("Maneuver plan: ");
+    say_count(falak_maneuver_plan_len(&plan));
+    say(" burns, total Δv = ");
+    say_fixed(falak_maneuver_plan_total_delta_v(&plan), 1, 0);
+    say(" m/s");
+    end_line();
+    falak_maneuver_plan_drop(&plan);
+    if (code != FALAK_ERR_NONE) { return 1; }
+
+    # The propellant, by the rocket equation. It takes the specific impulse in seconds. 1.1.0's example gave it the
+    # exhaust speed, 9.80665 times as much, and so said 12.5 %.
+    var isp: f64 = 300.0;
+    var part: f64 = 0.0;
+    if (falak_propellant_mass_fraction(&part, t.total_delta_v, isp, 0) != FALAK_ERR_NONE) { return 1; }
+    end_line();
+    say("With Isp = ");
+    say_number(isp);
+    say(" s: propellant = ");
+    say_fixed(part * 100.0, 1, 0);
+    say("% of initial mass");
+    end_line();
+
+    # By way of an orbit three times as high, which pays only past a ratio of 11.94.
+    var by: f64 = high * 3.0;
+    var b: FalakBiEllipticTransfer;
+    if (falak_bi_elliptic(&b, low, high, by, MU_EARTH, 0) != FALAK_ERR_NONE) { return 1; }
+    end_line();
+    say("=== Bi-Elliptic (r_int = ");
+    say_fixed(by / 1000.0, 0, 0);
+    say(" km) ===");
+    end_line();
+    say("Total Δv:      ");
+    say_fixed(b.total_delta_v, 1, 0);
+    say(" m/s");
+    end_line();
+    say("Transfer time: ");
+    say_fixed(b.time_of_flight / 3600.0, 1, 0);
+    say(" hours");
+    end_line();
+    say("Bi-elliptic is ");
+    if (b.total_delta_v < t.total_delta_v) { say("cheaper"); } else { say("more expensive"); }
+    say(" than Hohmann by ");
+    say_fixed(f64_abs(b.total_delta_v - t.total_delta_v), 1, 0);
+    say(" m/s");
+    end_line();
+
+    # What it costs to turn the orbit once there.
+    var turn: FalakPlaneChange;
+    var speed: f64 = f64_sqrt(MU_EARTH / high);
+    if (falak_plane_change(&turn, speed, radians(28.5), 0) != FALAK_ERR_NONE) { return 1; }
+    end_line();
+    say("=== GEO Plane Change (28.5°) ===");
+    end_line();
+    say("Δv = ");
+    say_fixed(turn.delta_v, 1, 0);
+    say(" m/s");
+    end_line();
+    return 0;
+}
+
+var exit_code = main();
+sys_exit_group(exit_code);

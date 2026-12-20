@@ -5,7 +5,7 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**389 of 403 tests, 42 of 42 benches, 0 of 5 examples accounted for**.
+**403 of 403 tests, 42 of 42 benches, 5 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
@@ -17,7 +17,7 @@
 | M6 | 48 of 48 | 5 of 5 |  |
 | M7 | 59 of 59 | 7 of 7 |  |
 | M8 | 13 of 13 |  |  |
-| M9 | 0 of 14 |  | 0 of 5 |
+| M9 | 14 of 14 |  | 5 of 5 |
 
 | File | Name | Milestone | Ported by |
 |---|---|---|---|
@@ -410,20 +410,20 @@
 | `src/transfer.rs` | `combined_split_convexity_bound` | M5 | `tests/transfer.tcyr:425` |
 | `src/transfer.rs` | `combined_maneuver_optimal_invalid` | M5 | `tests/transfer.tcyr:314` |
 | `src/transfer.rs` | `combined_maneuver_deserializes_1_0_json` | M5 | `tests/transfer.tcyr:433` |
-| `tests/integration.rs` | `error_type_exists` | M9 | — |
-| `tests/integration.rs` | `valid_orbit_creation` | M9 | — |
-| `tests/integration.rs` | `invalid_orbit_rejected` | M9 | — |
-| `tests/integration.rs` | `cowell_j2_drag_third_body_combined` | M9 | — |
-| `tests/integration.rs` | `encke_vs_cowell_combined_perturbations` | M9 | — |
-| `src/lib.rs` | `doc 42` | M9 | — |
-| `src/lib.rs` | `doc 51` | M9 | — |
-| `src/lib.rs` | `doc 59` | M9 | — |
-| `src/propagate.rs` | `doc 718` | M9 | — |
-| `src/propagate.rs` | `doc 1578` | M9 | — |
-| `README.md` | `doc 46` | M9 | — |
-| `README.md` | `doc 70` | M9 | — |
-| `README.md` | `doc 84` | M9 | — |
-| `README.md` | `doc 102` | M9 | — |
+| `tests/integration.rs` | `error_type_exists` | M9 | `tests/integration.tcyr:38` |
+| `tests/integration.rs` | `valid_orbit_creation` | M9 | `tests/integration.tcyr:38` |
+| `tests/integration.rs` | `invalid_orbit_rejected` | M9 | `tests/integration.tcyr:38` |
+| `tests/integration.rs` | `cowell_j2_drag_third_body_combined` | M9 | `tests/integration.tcyr:93` |
+| `tests/integration.rs` | `encke_vs_cowell_combined_perturbations` | M9 | `tests/integration.tcyr:93` |
+| `src/lib.rs` | `doc 42` | M9 | `tests/integration.tcyr:128` |
+| `src/lib.rs` | `doc 51` | M9 | `tests/integration.tcyr:128` |
+| `src/lib.rs` | `doc 59` | M9 | `tests/integration.tcyr:128` |
+| `src/propagate.rs` | `doc 718` | M9 | `tests/integration.tcyr:148` |
+| `src/propagate.rs` | `doc 1578` | M9 | `tests/integration.tcyr:148` |
+| `README.md` | `doc 46` | M9 | `tests/integration.tcyr:170` |
+| `README.md` | `doc 70` | M9 | `tests/integration.tcyr:170` |
+| `README.md` | `doc 84` | M9 | `tests/integration.tcyr:170` |
+| `README.md` | `doc 102` | M9 | `tests/integration.tcyr:170` |
 | `benches/benchmarks.rs` | `OrbitalElements::new` | M2 | `tests/kepler.bcyr:62` |
 | `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.5)` | M2 | `tests/kepler.bcyr:62` |
 | `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.99)` | M2 | `tests/kepler.bcyr:62` |
@@ -466,8 +466,8 @@
 | `benches/benchmarks.rs` | `planetary_position(Mars)` | M3 | `tests/ephemeris.bcyr:57` |
 | `benches/benchmarks.rs` | `nbody_step_adaptive_with(2;extrapolated)` | M6 | `tests/nbody.bcyr:67` |
 | `benches/benchmarks.rs` | `barnes_hut_with(200;theta=0.5;Barnes)` | M6 | `tests/barnes_hut.bcyr:81` |
-| `examples/celestial_events.rs` | `main` | M9 | — |
-| `examples/hohmann_transfer.rs` | `main` | M9 | — |
-| `examples/lagrange_points.rs` | `main` | M9 | — |
-| `examples/nbody_simulation.rs` | `main` | M9 | — |
-| `examples/orbit_propagation.rs` | `main` | M9 | — |
+| `examples/celestial_events.rs` | `main` | M9 | `docs/examples/celestial_events.cyr` |
+| `examples/hohmann_transfer.rs` | `main` | M9 | `docs/examples/hohmann_transfer.cyr` |
+| `examples/lagrange_points.rs` | `main` | M9 | `docs/examples/lagrange_points.cyr` |
+| `examples/nbody_simulation.rs` | `main` | M9 | `docs/examples/nbody_simulation.cyr` |
+| `examples/orbit_propagation.rs` | `main` | M9 | `docs/examples/orbit_propagation.cyr` |

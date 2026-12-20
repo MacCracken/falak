@@ -8,58 +8,122 @@ Keplerian orbits, transfer maneuvers, perturbation models, N-body simulation, ep
 
 ## Status
 
-**Falak is being ported from Rust to Cyrius.** So far its bundle holds the orbital elements, Kepler's equation, state vectors, the reference frames, dates, the planets, the Moon and eclipses, perturbations, the restricted three-body problem, maneuvers, transfers with Lambert's problem, N-body systems with their integrators and the Barnes–Hut tree, propagation by Kepler's, Cowell's and Encke's methods and by mean elements, the structs that soorat draws from, and the bridge conversions, and what they stand on: every module of 1.1.0. The examples, the migration guide and the release are to come. It ships as 2.0.0. Progress is in [`state.md`](docs/development/state.md), and the [port plan](docs/development/falak-port-plan.md) says what comes when.
+**2.0.0 is the port of the Rust crate 1.1.0 to Cyrius.** It has every public item, test, benchmark and example of 1.1.0. Where 1.1.0 was not accurate, 2.0.0 is: [ADR 007](docs/adr/007-port-api-divergences.md) lists every difference, with both values. Every transcendental function is correctly rounded, so results are the same to the bit on x86_64, aarch64 and Windows.
 
-Until then, use the Rust crate. 1.1.0 is the final Rust release; it stays on crates.io and receives no new features. Its examples are in [its README](rust-old/README.md).
+1.1.0 is the final Rust release. It stays on crates.io and receives no new features.
+
+## Use it
 
 ```toml
-[dependencies]
-falak = { version = "1", features = ["logging"] }
+[deps.falak]
+git = "https://github.com/MacCracken/falak.git"
+tag = "2.0.0"
+modules = ["dist/falak.cyr"]
 ```
 
-The modules and features below are 1.1.0's, which is the port's functional spec. Where 1.1.0 is not accurate, 2.0.0 is: [ADR 007](docs/adr/007-port-api-divergences.md) lists every difference.
+- [Getting started](docs/guides/getting-started.md), and five runnable [examples](docs/examples/)
+- [Migrating from 1.x](docs/guides/migration-2.0.md), with what each part of the Rust crate became
+
+Lengths are in metres, times in seconds, angles in radians and μ in m³/s². A function that can fail returns a code, `FALAK_ERR_NONE` (0) when it did not, and puts its result at its first argument.
+
+### The period of a low orbit
+
+```cyrius
+const MU_EARTH = 398600441800000.0;           # m³/s²
+
+# The station's orbit: 400 km up, all but round, tilted by 51.6°.
+var iss: FalakOrbitalElements;
+var tilt: f64 = 51.6 * 0.017453292519943295;
+if (falak_orbital_elements_new(&iss, 6778000.0, 0.0001, tilt, 1.2, 0.5, 0.0, 0) != FALAK_ERR_NONE) { return 1; }
+
+var period: f64 = 0.0;
+if (falak_orbital_period(&period, iss.semi_major_axis, MU_EARTH, 0) != FALAK_ERR_NONE) { return 1; }
+fmt_float(period / 60.0, 1);                  # 92.6
+println(" min");
+```
+
+### Hohmann's transfer to the geostationary orbit
+
+```cyrius
+var t: FalakHohmannTransfer;
+if (falak_hohmann(&t, 6778000.0, 42164000.0, 398600441800000.0, 0) != FALAK_ERR_NONE) { return 1; }
+fmt_float(t.total_delta_v, 1);                # 3854.0
+println(" m/s");
+```
+
+### Lambert's problem between two planets
+
+```cyrius
+var r1: FalakVec3;                            # from here (m)
+var r2: FalakVec3;                            # ... to there
+r1.x = 100000000000.0;
+r1.y = 0.0;
+r1.z = 0.0;
+r2.x = 0.0;
+r2.y = 150000000000.0;
+r2.z = 0.0;
+var days: f64 = 200.0;
+var s: FalakLambertSolution;
+# 1: the motion is prograde, its angular momentum along +z; not "the short way".
+if (falak_lambert(&s, &r1, &r2, days * 86400.0, FALAK_MU_SUN, 1, 0) != FALAK_ERR_NONE) { return 1; }
+fmt_float(f64_sqrt(s.v1.x * s.v1.x + s.v1.y * s.v1.y + s.v1.z * s.v1.z) / 1000.0, 2);
+println(" km/s at departure");
+```
+
+### Bodies that pull at each other
+
+```cyrius
+var at: FalakVec3;
+var v: FalakVec3;
+var bodies: FalakBody[2];
+memset(&at, 0, sizeof(FalakVec3));
+memset(&v, 0, sizeof(FalakVec3));
+falak_body_new(&bodies, &at, &v, 1989000000000000000000000000000.0);                       # the Sun
+at.x = 149600000000.0;
+v.y = 29780.0;
+falak_body_new(&bodies + sizeof(FalakBody), &at, &v, 5972000000000000000000000.0);         # the Earth
+
+# The system owns a copy of them.
+var system: FalakSystem;
+if (falak_system_new(&system, &bodies, 2, 0.0, 0) != FALAK_ERR_NONE) { return 1; }
+var code = falak_nbody_step_leapfrog(&system, 3600.0);                   # an hour on
+falak_system_drop(&system);
+if (code != FALAK_ERR_NONE) { return 1; }
+```
 
 ## Modules
 
 | Module | Description |
 |--------|-------------|
-| `orbit` | Classical orbital elements, state vectors, periapsis/apoapsis, Keplerian parameters |
+| `orbit` | Classical orbital elements, periapsis/apoapsis, Keplerian parameters |
 | `kepler` | Kepler's equation solver, anomaly conversions (mean, eccentric, true), period, velocity, state vectors |
-| `transfer` | Hohmann, bi-elliptic, plane change, phasing, combined (incl. optimal Δi split), Lambert (single and multi-revolution) |
+| `transfer`, `lambert` | Hohmann, bi-elliptic, plane change, phasing, combined (incl. optimal Δi split), Lambert (single and multi-revolution) |
 | `perturbation` | J2/J3 oblateness, atmospheric drag (with co-rotating atmosphere helper), solar radiation pressure, third-body effects |
-| `nbody` | N-body simulation: direct and Barnes-Hut gravity (geometric or Barnes opening criterion), leapfrog, RK4 and adaptive RK4 (mixed tolerance, optional 5th-order extrapolation) |
+| `nbody`, `barnes_hut` | N-body simulation: direct and Barnes-Hut gravity (geometric or Barnes opening criterion), leapfrog, RK4 and adaptive RK4 (mixed tolerance, optional 5th-order extrapolation) |
 | `ephemeris` | Julian dates, sidereal time, planetary (JPL Keplerian elements) and lunar positions, eclipses, rise/set |
 | `frame` | Reference frames (ECI, ECEF, perifocal, rotating, geodetic), IAU 2006 precession, IAU 1980 nutation (9-term and full 106-term) |
 | `maneuver` | Delta-v budgets, impulsive burns, rocket equation, escape/capture maneuvers |
-| `propagate` | Kepler, Cowell and Encke (optionally rectified) propagation; Brouwer–Lyddane mean elements and analytic J2 propagation |
+| `propagate`, `mean_elements` | Kepler, Cowell and Encke (optionally rectified) propagation; Brouwer–Lyddane mean elements and analytic J2 propagation |
 | `cr3bp` | Circular Restricted Three-Body Problem: Lagrange points, Jacobi constant, zero-velocity curves |
 | `bridge` | Cross-crate conversions — primitive-value bridges to other AGNOS science crates |
-| `integration::soorat` | Downstream consumer API for soorat rendering integration |
-| `error` | Unified error types (`FalakError`) for all orbital computations |
-| `logging` | Structured logging via `FALAK_LOG` env var (feature-gated) |
+| `soorat` | Orbit paths, ground tracks and transfers as soorat draws them |
+| `error` | The error codes and `FalakError`, the message of one |
+| `logging` | Spans by way of the stdlib's sakshi, at the level `FALAK_LOG` asks for |
 
-## Feature Flags
+Everything is in one bundle, and a program built with `dce = true` carries only what it calls. The spans are compiled in with `-D FALAK_LOGGING`.
 
-| Feature | Default | Description |
-|---------|---------|-------------|
-| `default` | — | No optional features enabled |
-| `soorat-compat` | no | Compatibility layer for soorat rendering integration |
-| `logging` | no | Structured tracing via `FALAK_LOG` env var |
-| `physics` | no | Reserved for a future impetus integration; enables nothing today (the `bridge` module is always available) |
-
-In 2.0.0, `soorat-compat` is part of the one bundle, `logging` becomes the build flag `-D FALAK_LOGGING`, and `physics` stays reserved.
-
-## Building the port
+## Development
 
 ```sh
-cyrius deps                              # vendors the pinned stdlib into lib/
-cyrius build src/main.cyr build/falak    # compile
-cyrius test                              # run the suites
+cyrius deps                                     # resolve dependencies (vendors lib/)
+python3 -I -B scripts/oracle/gen.py --write .   # write the golden corpus the tests replay
+cyrius test                                     # run the suites
+bash scripts/gates.sh                           # every gate, on three targets: what CI runs
 ```
 
 ## Validated Results
 
-1.1.0 was validated against known astrodynamics results. The port keeps these checks and adds its own reference ([ADR 008](docs/adr/008-two-gates-truth-and-bits.md)):
+1.1.0 was validated against known astrodynamics results. 2.0.0 keeps these checks and adds a reference of its own, exact values at 256 bits ([ADR 008](docs/adr/008-two-gates-truth-and-bits.md)):
 
 | Test | Expected | Verified |
 |------|----------|----------|
@@ -81,7 +145,7 @@ cyrius test                              # run the suites
 falak (orbits) ────┼── joshua (simulation)
                    └── soorat (rendering)
 
-tara / impetus / badal ──(primitive f64 values via falak::bridge)──► falak
+tara / impetus / badal ──(plain f64 values, by the bridge functions)──► falak
 ```
 
 ## Dependencies

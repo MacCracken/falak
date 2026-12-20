@@ -1,6 +1,6 @@
 # Contributing to Falak
 
-Falak is being ported from Rust to Cyrius ([port plan](docs/development/falak-port-plan.md)). The Rust crate 1.1.0 is frozen in
+Falak was ported from Rust to Cyrius in 2.0.0 ([port plan](docs/development/falak-port-plan.md)). The Rust crate 1.1.0 is frozen in
 `rust-old/` as the functional spec: it is read as text, never edited, compiled or run.
 
 ## Getting Started

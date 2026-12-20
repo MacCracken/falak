@@ -1,0 +1,9 @@
+=== Earth-Moon Lagrange Points (synodic frame) ===
+L1: (+0.836915, +0.000000)  C_J = 3.188341
+L2: (+1.155682, +0.000000)  C_J = 3.172160
+L3: (-1.005063, +0.000000)  C_J = 3.012147
+L4: (+0.487849, +0.866025)  C_J = 2.987997
+L5: (+0.487849, -0.866025)  C_J = 2.987997
+
+Zero-velocity surface at L1: 2*Omega = 3.188341
+Particles with C_J > 3.1883 cannot cross between Earth and Moon.

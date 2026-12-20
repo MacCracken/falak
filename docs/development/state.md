@@ -36,17 +36,32 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M6 part 2: the Barnes–Hut tree, and the milestone's close | done 2026-12-19 (b849475). **M6 is complete** |
 | M7 part 1: propagation by Kepler's, Cowell's and Encke's methods | done 2026-12-19 (b79c051) |
 | M7 part 2: the Brouwer–Lyddane mean elements, and the milestone's close | done 2026-12-19 (9295eb4). **M7 is complete**; A30 accepted |
-| M8: the soorat structs | done 2026-12-19, to be committed. **M8 is complete**, and with it the surface: 390 of 390 items |
-| M9: the release | next |
+| M8: the soorat structs | done 2026-12-19 (c1da6b4). **M8 is complete**, and with it the surface: 390 of 390 items |
+| M9: the release | done 2026-12-19, to be committed. `VERSION` waits for the maintainer |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M9, 2026-12-19
+
+- **The pin moved to cyrius 6.7.24**, released the same day (D20). Of what falak vendors, `bayan` changed in its Markdown, which falak does not call, and `hashseed` took in a function. `dist/falak.cyr`
+  is the same to the byte. `cr_verify.py` in full: 7,450,473 arguments on each of the three targets, 0 problems. No upstream request closed.
+- **The five examples** are in `docs/examples/`, each with its `.expected` from the accurate model. They call public names alone, and the gate builds and runs each on the three targets.
+- **1.1.0's Hohmann example had a mistake**: it gave `propellant_mass_fraction` the exhaust speed where it takes the specific impulse, and printed 12.5 % of the initial mass. It is 73.0 %.
+- **`tests/integration.tcyr`**, 27 assertions on the bundle as a consumer takes it: the five integration tests and the code of 1.1.0's documentation. The Rust test ledger is complete, and the gate
+  asks for that now.
+- **The documentation's code is checked**: `scripts/doc_code.py` builds and runs the nine pieces of Cyrius in the README and the guides. On its first run it found two that did not compile.
+- **The [migration guide](../guides/migration-2.0.md)** is written from ADR 007.
+- **The release was rehearsed** in a scratch repository with the version at 2.0.0: each step of `release.yml`, the recipe's build and check from the tarball, and a program that takes the bundle
+  through `cyrius deps`, with the spans and without. That showed that a consumer needs `dce = true` to leave out what it does not call, and the guide says so.
+- **The gate**: all 88 steps pass in 435 s, none skipped; 100 % of the 279 public functions run. The 32 new steps are the examples and the documentation's code.
+- **What is left is after the tag**: the zugot recipe needs the tarball's checksum, and the agnosticos page the release itself.
 
 ### M8, 2026-12-19
 
 - **`src/soorat.cyr`**: an orbit's path with its speeds, in its plane or in the inertial frame; a transfer with its burns; a track over the ground; bodies with their names. Each of the five
   records has its memory, its equality and its JSON, and a function that fails leaves the one it was given as it was.
-- **A17 reaches the ground track.** 1.1.0 writes the two steps of `kepler_to_state` out there, so the loss that A17 repairs is in it too. The port calls the repaired function. Over 20,000 drawn
+- **A17 reaches the ground track**, which the maintainer accepted. 1.1.0 writes the two steps of `kepler_to_state` out there, so the loss that A17 repairs is in it too. The port calls the repaired function. Over 20,000 drawn
   orbits the two differ by 1.3·10⁻¹⁵ of the distance up to e = 0.8, and by 3·10⁻¹³ at most past it. The row in [ADR 007](../adr/007-port-api-divergences.md) names both functions now.
 - **Measured, and ported as it is**: 500 draws a kind against exact values. A path's speeds by vis-viva are at worst 9.4 of K = 16, at e to 1 − 10⁻⁸; its points 0.9; the Δv to the circular
   orbit 3.2, also for a velocity almost the circle's own or almost along the radius.
@@ -438,7 +453,7 @@ before any module is written** (plan §5).
 
 ## Toolchain
 
-- **Cyrius pin**: 6.7.23 (`cyrius.cyml` `[package].cyrius`), since 2026-12-19. It follows cyrius's releases until 2.0.0 (D20)
+- **Cyrius pin**: 6.7.24 (`cyrius.cyml` `[package].cyrius`), since 2026-12-19. It follows cyrius's releases until 2.0.0 (D20)
 - **Reference tooling** ([`scripts/oracle/`](../../scripts/oracle/README.md)): Python 3 and MPFR 4.2.2 through ctypes; gcc 16.2.1
   and ERFA 2.0.1 for the third references. No Rust.
 
@@ -451,10 +466,10 @@ before any module is written** (plan §5).
 
 ## Tests
 
-5,019 assertions in twenty-two suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
-`frame` 66, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `mean_elements` 572, `nbody` 288, `numtext` 60, `orbit` 60, `parity` 21, `perturbation` 48, `propagate` 1,844,
-`soorat` 216, `state` 86, `transfer` 143. They replay 63,026 golden rows. Two fuzz harnesses. The Rust test ledger stands at 389 of 403 (389 unit, 5 integration,
-9 doc).
+5,046 assertions in twenty-three suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
+`frame` 66, `integration` 27, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `mean_elements` 572, `nbody` 288, `numtext` 60, `orbit` 60, `parity` 21, `perturbation` 48, `propagate` 1,844,
+`soorat` 216, `state` 86, `transfer` 143. They replay 63,026 golden rows. Two fuzz harnesses. The Rust test ledger is complete: 403 of 403 (389 unit, 5 integration,
+9 doc), 42 of 42 benches and 5 of 5 examples.
 
 ## Dependencies
 
@@ -467,5 +482,5 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M9**, the release: the pin at the current cyrius release, the last 14 tests of the ledger (5 integration, 9 doc), the 5 examples, the migration guide from ADR 007, the release workflow,
-the zugot recipe and the agnosticos page. `VERSION` waits for the maintainer's word.
+**2.0.0**: `VERSION`, the date in the CHANGELOG and the bundle's header, with the maintainer's word; then the tag, the zugot recipe and the agnosticos page. After it the audit and its repairs, and only then
+bridges and consumers (port plan §12).

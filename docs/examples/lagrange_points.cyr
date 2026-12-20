@@ -1,0 +1,54 @@
+# lagrange_points.cyr — the five points of the Earth and the Moon where a third body can stay, and the energy at each:
+# 1.1.0's examples/lagrange_points.rs.
+#
+#   cyrius build docs/examples/lagrange_points.cyr build/lagrange_points && ./build/lagrange_points
+#
+# It prints lagrange_points.expected, which scripts/oracle/gen.py writes from the accurate model.
+
+include "dist/falak.cyr"
+include "docs/examples/shared.cyr"
+
+# The Moon's part of the mass of both.
+const MU_EM = 0.012150585;
+
+# Runs the example.
+fn main() {
+    alloc_init();
+    var points: FalakLagrangePoints;
+    if (falak_cr3bp_lagrange_points(&points, MU_EM, 0) != FALAK_ERR_NONE) { return 1; }
+    say("=== Earth-Moon Lagrange Points (synodic frame) ===");
+    end_line();
+    var k = 0;
+    while (k < 5) {
+        var p: *FalakVec3 = &points + k * sizeof(FalakVec3);          # l1 to l5, one after another
+        var still: FalakSynodicState;
+        memset(&still, 0, sizeof(FalakSynodicState));
+        memcpy(&still, p, sizeof(FalakVec3));
+        say("L");
+        say_count(k + 1);
+        say(": (");
+        say_signed(p.x, 6);
+        say(", ");
+        say_signed(p.y, 6);
+        say(")  C_J = ");
+        say_fixed(falak_cr3bp_jacobi_constant(&still, MU_EM), 6, 0);
+        end_line();
+        k = k + 1;
+    }
+
+    # The surface that a body with the energy of L1 cannot cross.
+    var l1: *FalakVec3 = &points;
+    var limit: f64 = falak_cr3bp_zero_velocity_value(l1.x, l1.y, l1.z, MU_EM);
+    end_line();
+    say("Zero-velocity surface at L1: 2*Omega = ");
+    say_fixed(limit, 6, 0);
+    end_line();
+    say("Particles with C_J > ");
+    say_fixed(limit, 4, 0);
+    say(" cannot cross between Earth and Moon.");
+    end_line();
+    return 0;
+}
+
+var exit_code = main();
+sys_exit_group(exit_code);
