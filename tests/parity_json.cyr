@@ -4,31 +4,6 @@
 # codecs written out from the parts of src/json.cyr, in every form a codec takes. When a type's module lands, its own
 # codec takes the place of the one here.
 
-# Body: two vectors, a number and an Option at the end.
-fn _par_json_body(r: *FalakJson, v, out: *FalakBuf): i64 {
-    var at: f64[6];
-    v = _falak_json_struct(r, v, 4);
-    _falak_json_vec3(r, _falak_json_field(r, v, 0, "position"), &at);
-    _falak_json_vec3(r, _falak_json_field(r, v, 1, "velocity"), &at + 24);
-    var mass: f64 = _falak_json_f64(r, _falak_json_field(r, v, 2, "mass"));
-    var some, mu = _falak_json_f64_option(r, v, 3, "mu");
-    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "position") | _falak_json_put_f64_array(out, &at, 3);
-    e = e | _falak_json_put_key(out, "velocity") | _falak_json_put_f64_array(out, &at + 24, 3);
-    e = e | _falak_json_put_key(out, "mass") | _falak_json_put_f64(out, mass);
-    return e | _falak_json_put_key(out, "mu") | _falak_json_put_option(out, some, mu) | _falak_buf_cstr(out, "}");
-}
-
-# AdaptiveOptions: two numbers and a bool.
-fn _par_json_options(r: *FalakJson, v, out: *FalakBuf): i64 {
-    v = _falak_json_struct(r, v, 3);
-    var a: f64 = _falak_json_f64(r, _falak_json_field(r, v, 0, "abs_tol"));
-    var b: f64 = _falak_json_f64(r, _falak_json_field(r, v, 1, "rel_tol"));
-    var c = _falak_json_bool(r, _falak_json_field(r, v, 2, "extrapolate"));
-    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "abs_tol") | _falak_json_put_f64(out, a);
-    e = e | _falak_json_put_key(out, "rel_tol") | _falak_json_put_f64(out, b) | _falak_json_put_key(out, "extrapolate");
-    return e | _falak_json_put_bool(out, c) | _falak_buf_cstr(out, "}");
-}
-
 # A `Vec` of rows of `width` f64s, or for a width of 0 of u32s.
 fn _par_json_vec(r: *FalakJson, v, width, out: *FalakBuf): i64 {
     var b: FalakBuf;
@@ -49,8 +24,6 @@ fn _par_json_vec(r: *FalakJson, v, width, out: *FalakBuf): i64 {
 
 # Reads the node `v` as the type that the `n` bytes at `ty` name and writes it to `out`: 1, or 0 for another type.
 fn _par_json_type(r: *FalakJson, v, ty, n, out: *FalakBuf): i64 {
-    if (_par_eq(ty, n, "Body") == 1) { return 1 | _par_json_body(r, v, out); }
-    if (_par_eq(ty, n, "AdaptiveOptions") == 1) { return 1 | _par_json_options(r, v, out); }
     if (_par_eq(ty, n, "Vec<f64>") == 1) { return 1 | _par_json_vec(r, v, 1, out); }
     if (_par_eq(ty, n, "Vec<[f64;3]>") == 1) { return 1 | _par_json_vec(r, v, 3, out); }
     if (_par_eq(ty, n, "Vec<[f64;2]>") == 1) { return 1 | _par_json_vec(r, v, 2, out); }
@@ -99,6 +72,31 @@ fn _par_codec(ty, n, p, len, err: *FalakError, out: *FalakBuf): (i64, i64) {
     if (_par_eq(ty, n, "EclipseState") == 1) {
         e = falak_eclipse_state_from_json(&k, p, len, err);
         if (e == FALAK_ERR_NONE) { e = falak_eclipse_state_to_json(k, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "Integrator") == 1) {
+        e = falak_integrator_from_json(&k, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_integrator_to_json(k, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "Body") == 1) {
+        var body: FalakBody;
+        e = falak_body_from_json(&body, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_body_to_json(&body, out); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "System") == 1) {
+        var system: FalakSystem;
+        falak_system_init(&system, 0);
+        e = falak_system_from_json(&system, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_system_to_json(&system, out); }
+        falak_system_drop(&system);
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "AdaptiveOptions") == 1) {
+        var options: FalakAdaptiveOptions;
+        e = falak_adaptive_options_from_json(&options, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = falak_adaptive_options_to_json(&options, out); }
         return (1, e);
     }
     if (_par_eq(ty, n, "PlanetaryPosition") == 1) {

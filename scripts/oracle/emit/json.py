@@ -13,8 +13,15 @@ from emit import jsonread as JR
 from model import jsontext as J
 from truth import cases as T
 
-TYPES = ["OrbitalElements", "Geodetic", "StateVector", "PlanetaryPosition", "LunarPosition", "RiseTransitSet", "EclipseInfo", "EclipseState", "AtmosphereParams", "LagrangePoints", "ImpulsiveBurn", "ScheduledBurn", "ManeuverPlan", "LowThrustTransfer", "HohmannTransfer", "BiEllipticTransfer", "PlaneChange", "CombinedManeuver", "LambertSolution", "Body", "AdaptiveOptions", "LambertMultiRev", "Planet"]
-SAMPLED = {"OrbitalElements": lambda rng: list(T.any_conic(rng))}          # a type whose reader refuses most values drawn at random
+TYPES = ["OrbitalElements", "Geodetic", "StateVector", "PlanetaryPosition", "LunarPosition", "RiseTransitSet", "EclipseInfo", "EclipseState", "AtmosphereParams", "LagrangePoints", "ImpulsiveBurn", "ScheduledBurn", "ManeuverPlan", "LowThrustTransfer", "HohmannTransfer", "BiEllipticTransfer", "PlaneChange", "CombinedManeuver", "LambertSolution", "Body", "AdaptiveOptions", "LambertMultiRev", "Planet", "Integrator", "System"]
+def system(rng):
+    """A system that is valid: one to four bodies."""
+    place = lambda: [rng.choice((0.0, -0.0, rng.uniform(-1e11, 1e11), 5e-324)) for _ in range(3)]
+    mu = lambda: rng.choice((None, M.pow(10.0, rng.uniform(5, 20))))
+    return [[[place(), place(), M.pow(10.0, rng.uniform(-3, 31)), mu()] for _ in range(rng.randrange(1, 5))], rng.choice((0.0, -0.0, 1e6, 4.0))]
+
+
+SAMPLED = {"OrbitalElements": lambda rng: list(T.any_conic(rng)), "System": system}          # a type whose reader refuses most values drawn at random
 KINDS = ["[f64;3]", "Option<f64>", "bool", "Vec<f64>", "Vec<[f64;3]>", "Vec<[f64;2]>", "Vec<u32>"]
 F64_EDGES = [0.0, -0.0, 1.0, -1.0, 0.1, 6378137.0, 1e15, 1e16, 1.5e16, 123456789012345680.0, 1e-5, 1e-6, 9.999e-6, 5e-324, -5e-324,
              2.2250738585072014e-308, 1.7976931348623157e308, float("nan"), float("inf"), float("-inf"), 2.0 ** 53, 0.1 + 0.2]
@@ -85,6 +92,16 @@ def type_docs(ty, rng):
             docs += map(swap, ("[[]]", "[{}]", "[null]", "[1]", x[:-1] + ",null]" if (x := rows[0][k]) != "[]" else "[[[]]]"))
     docs = [d.encode() for d in docs]
     return docs, mutations(docs[:8], rng, 60)
+
+
+def system_docs():
+    """Systems whose values the reader refuses, or lets through, one at a time."""
+    body = '{"position":[7e6,0,0],"velocity":[0,7546.0,0],"mass":%s,"mu":%s}'
+    whole = lambda mass="1.0", mu="null", eps="0.0", more="": f'{{"bodies":[{body % ("5.972e24", "3.986004418e14")},{body % (mass, mu)}{more}],"softening_sq":{eps}}}'
+    docs = [whole(), whole(mass="-1.0"), whole(mass="0"), whole(mass="-0.0"), whole(mass="5e-324"), whole(mu="0.0"), whole(mu="-4e14"), whole(mu="4e14"), whole(eps="-1.0"), whole(eps="4.0"),
+            whole(eps="-0.0"), whole(mass="-1.0", eps="-1.0"), whole(more=",null"), whole(more=",[[1,2,3],[4,5,6],7]"), whole(more=",[[1,2,3],[4,5,6],7,null]"), '{"bodies":[],"softening_sq":0.0}',
+            '{"bodies":null,"softening_sq":0.0}', '{"bodies":{},"softening_sq":0.0}', whole(mass="1e400"), whole(mu='"4e14"')]
+    return [d.encode() for d in docs]
 
 
 def mutations(docs, rng, n):
@@ -159,6 +176,8 @@ def emit():
     docs = body_docs()
     for doc in docs + mutations(docs[:4], rng, 400):
         read_row(m, "Body", doc)
+    for doc in system_docs():
+        read_row(m, "System", doc)
     for ty in TYPES:
         for doc in sum(type_docs(ty, random.Random(ty)), []):
             read_row(m, ty, doc)

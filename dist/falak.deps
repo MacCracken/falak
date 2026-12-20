@@ -8,5 +8,5 @@ freelist
 string
 float_text
 fmt
-str
 fnptr
+str

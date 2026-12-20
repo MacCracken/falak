@@ -70,6 +70,19 @@ fn _falak_json_put_rows(out: *FalakBuf, p, n, width): i64 {
     return e | _falak_buf_cstr(out, "]");
 }
 
+# Appends the records of `b`, `size` bytes each, as an array: `write(record, out)` gives each one's JSON.
+#must_use
+fn _falak_json_put_list(out: *FalakBuf, b: *FalakBuf, write, size): i64 {
+    var e = _falak_buf_cstr(out, "[");
+    var k = 0;
+    while (k < b.len && e == FALAK_ERR_NONE) {
+        if (k > 0) { e = e | _falak_buf_cstr(out, ","); }
+        e = e | fncall2(write, b.ptr + k * size, out);
+        k = k + 1;
+    }
+    return e | _falak_buf_cstr(out, "]");
+}
+
 # Appends the `n` integers at `p` as an array.
 #must_use
 fn _falak_json_put_int_array(out: *FalakBuf, p, n): i64 {
@@ -286,6 +299,23 @@ fn _falak_json_f64_array(r: *FalakJson, v, width, b: *FalakBuf): i64 {
             store64(at + 8 * i, load64(&x));
             i = i + 1;
         }
+        b.len = b.len + 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Appends the records of the array node `v` to `b`, whose elements have `size` bytes: `read(r, node, record)` fills
+# each.
+fn _falak_json_list(r: *FalakJson, v, read, size, b: *FalakBuf): i64 {
+    _falak_json_array(r, v, 0 - 1);
+    var n = bayan_json_v_arr_len(v);
+    if (r.code == FALAK_ERR_NONE && _falak_buf_reserve(b, b.len + n, size) != FALAK_ERR_NONE) {
+        _falak_json_no_room(r);
+    }
+    var k = 0;
+    while (k < n && r.code == FALAK_ERR_NONE) {
+        fncall3(read, r, bayan_json_v_arr_get(v, k), b.ptr + b.len * size);
         b.len = b.len + 1;
         k = k + 1;
     }

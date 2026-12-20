@@ -1,0 +1,169 @@
+# parity_nbody.cyr — how tests/parity.tcyr replays the golden module `nbody` (scripts/oracle/emit/nbody.py).
+#
+# A row's last inputs are a system: the softening, or its square, and eight cells a body, its place, velocity, mass and
+# μ, which is None for a body that has none. It is built from them as they are, with nothing checked.
+
+# The cells of a body in a row.
+const PAR_BODY = 8;
+
+# Fills `bodies` with the bodies that the row's inputs from `from` on are, and returns how many.
+fn _par_bodies(from, bodies): i64 {
+    var n = (_par_in_n - from) / PAR_BODY;
+    var b: *FalakBody = _falak_body_at(bodies);
+    var k = 0;
+    while (k < n) {
+        var first = from + k * PAR_BODY;
+        var at = &_par_in_val + 8 * first;
+        falak_body_new(b, at, at + 24, load64(at + 48));
+        if (load64(&_par_in_kind + 8 * (first + 7)) == 102) {
+            falak_body_with_mu(b, at, at + 24, load64(at + 48), load64(at + 56));
+        }
+        b = b + 1;
+        k = k + 1;
+    }
+    return n;
+}
+
+# Makes `system` a new one from the row's inputs from `from` on: the square of the softening, and the bodies.
+fn _par_system(system: *FalakSystem, from): i64 {
+    var bodies[1152];
+    falak_system_init(system, 0);
+    system.softening_sq = load64(&_par_in_val + 8 * from);
+    var n = _par_bodies(from + 1, &bodies);
+    return _falak_buf_append(_falak_system_bodies(system), &bodies, n, sizeof(FalakBody));
+}
+
+# Records the place and the velocity of every body.
+fn _par_got_state(system: *FalakSystem): i64 {
+    var k = 0;
+    while (k < _FALAK_STATE * falak_system_len(system)) {
+        _par_got_f(load64(_falak_state_at(system, k)));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The energies, the centre of mass, and what is asked of each body.
+fn _par_system_row(system: *FalakSystem): i64 {
+    var centre: FalakVec3;
+    falak_system_centre_of_mass(&centre, system);
+    _par_got_f(falak_system_kinetic_energy(system));
+    _par_got_f(falak_system_potential_energy(system));
+    _par_got_f(falak_system_total_energy(system));
+    _par_got_f(centre.x);
+    _par_got_f(centre.y);
+    _par_got_f(centre.z);
+    var k = 0;
+    while (k < falak_system_len(system)) {
+        _par_got_f(falak_body_gravitational_parameter(_falak_system_body(system, k)));
+        _par_got_f(falak_body_kinetic_energy(_falak_system_body(system, k)));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The pull, both ways of asking, the second into a buffer that held something else.
+fn _par_pull_row(system: *FalakSystem): i64 {
+    var acc: FalakBuf;
+    var again: FalakBuf;
+    var junk: FalakSynodicState;
+    falak_buf_init(&acc, 0);
+    falak_buf_init(&again, 0);
+    memset(&junk, 9, sizeof(FalakSynodicState));
+    var e = _falak_buf_append(&again, &junk, 2, sizeof(FalakVec3));
+    e = e | falak_nbody_compute_accelerations(&acc, system) | falak_nbody_compute_accelerations_into(&again, system);
+    var n = falak_system_len(system);
+    if (e != FALAK_ERR_NONE || acc.len != n || again.len != n) { _par_got(105, 0); }
+    var k = 0;
+    while (k < 3 * n) {
+        _par_got_f(load64(acc.ptr + 8 * k));
+        k = k + 1;
+    }
+    if (n > 0 && memeq(acc.ptr, again.ptr, n * sizeof(FalakVec3)) == 0) { _par_got(105, 0); }
+    falak_buf_drop(&acc);
+    falak_buf_drop(&again);
+    return 0;
+}
+
+# System::new: the softening's square and how many bodies it has, or why there is none.
+fn _par_system_new(err: *FalakError, text: *FalakBuf): i64 {
+    var bodies[1152];
+    var system: FalakSystem;
+    var n = _par_bodies(1, &bodies);
+    var code = falak_system_new(&system, &bodies, n, load64(&_par_in_val), err);
+    if (code == FALAK_ERR_NONE) {
+        _par_got_f(system.softening_sq);
+        _par_got(105, falak_system_len(&system));
+        if (memeq(_falak_system_body(&system, 0), &bodies, n * sizeof(FalakBody)) == 0) { _par_got(105, 0); }
+    } else {
+        if (falak_system_is_empty(&system) == 0) { _par_got(105, 0); }
+        _par_got_check(code, 0, 0.0, err, text);
+    }
+    return falak_system_drop(&system);
+}
+
+# evolve: where it ends, or why it does not start, with the system as it was.
+fn _par_evolve(system: *FalakSystem, total_time: f64, dt: f64, err: *FalakError, text: *FalakBuf): i64 {
+    var before: FalakSystem;
+    falak_system_clone(&before, system);
+    var integrator = _par_in_enum(2, &_falak_integrator_name, _FALAK_INTEGRATORS);
+    var code = falak_nbody_evolve(system, total_time, dt, integrator, err);
+    if (code == FALAK_ERR_NONE) {
+        _par_got_state(system);
+    } else {
+        if (falak_system_eq(system, &before) == 0) { _par_got(105, 0); }
+        _par_got_check(code, 0, 0.0, err, text);
+    }
+    return falak_system_drop(&before);
+}
+
+# nbody: one row's function, 1, or 0 for another.
+fn _par_nbody(fp, n, err: *FalakError, text: *FalakBuf): i64 {
+    if (n < 7 || memeq(fp, "nbody::", 7) == 0) { return 0; }
+    if (_par_eq(fp, n, "nbody::System::new") == 1) {
+        _par_system_new(err, text);
+        return 1;
+    }
+    var x: f64 = load64(&_par_in_val);
+    var y: f64 = load64(&_par_in_val + 8);
+    var z: f64 = load64(&_par_in_val + 16);
+    var got: f64[2];
+    var system: FalakSystem;
+    var known = 1;
+    var e = FALAK_ERR_NONE;
+    if (_par_eq(fp, n, "nbody::System") == 1) {
+        e = _par_system(&system, 0);
+        _par_system_row(&system);
+    } elif (_par_eq(fp, n, "nbody::compute_accelerations") == 1) {
+        e = _par_system(&system, 0);
+        _par_pull_row(&system);
+    } elif (_par_eq(fp, n, "nbody::step_leapfrog") == 1) {
+        e = _par_system(&system, 1) | falak_nbody_step_leapfrog(&system, x);
+        _par_got_state(&system);
+    } elif (_par_eq(fp, n, "nbody::step_rk4") == 1) {
+        e = _par_system(&system, 1) | falak_nbody_step_rk4(&system, x);
+        _par_got_state(&system);
+    } elif (_par_eq(fp, n, "nbody::step_adaptive") == 1) {
+        e = _par_system(&system, 2) | falak_nbody_step_adaptive(&got, &system, x, y);
+        _par_got_f(got[0]);
+        _par_got_f(got[1]);
+        _par_got_state(&system);
+    } elif (_par_eq(fp, n, "nbody::step_adaptive_with") == 1) {
+        var options: FalakAdaptiveOptions;
+        falak_adaptive_options_new(&options, y, z);
+        falak_adaptive_options_with_extrapolation(&options, &options, load64(&_par_in_val + 24));
+        e = _par_system(&system, 4) | falak_nbody_step_adaptive_with(&got, &system, x, &options);
+        _par_got_f(got[0]);
+        _par_got_f(got[1]);
+        _par_got_state(&system);
+    } elif (_par_eq(fp, n, "nbody::evolve") == 1) {
+        e = _par_system(&system, 3);
+        _par_evolve(&system, x, y, err, text);
+    } else {
+        falak_system_init(&system, 0);
+        known = 0;
+    }
+    if (e != FALAK_ERR_NONE) { _par_got(105, 0); }
+    falak_system_drop(&system);
+    return known;
+}

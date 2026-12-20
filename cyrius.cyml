@@ -54,6 +54,7 @@ modules = [
     "src/transfer.cyr",
     "src/lambert_data.cyr",
     "src/lambert.cyr",
+    "src/nbody.cyr",
     "src/bridge.cyr",
 ]
 

@@ -5,7 +5,7 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**269 of 403 tests, 30 of 42 benches, 0 of 5 examples accounted for**.
+**303 of 403 tests, 33 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
@@ -14,7 +14,7 @@
 | M3 | 82 of 82 | 9 of 9 |  |
 | M4 | 73 of 73 | 5 of 5 |  |
 | M5 | 52 of 52 | 7 of 7 |  |
-| M6 | 0 of 48 | 0 of 5 |  |
+| M6 | 34 of 48 | 3 of 5 |  |
 | M7 | 0 of 59 | 0 of 7 |  |
 | M8 | 0 of 13 |  |  |
 | M9 | 0 of 14 |  | 0 of 5 |
@@ -216,23 +216,23 @@
 | `src/maneuver.rs` | `low_thrust_spiral_revolutions_match_integration` | M4 | `tests/maneuver.tcyr:371` |
 | `src/maneuver.rs` | `add_burn_keeps_order_with_nan_and_ties` | M4 | `tests/maneuver.tcyr:72` |
 | `src/maneuver.rs` | `maneuver_functions_reject_non_finite` | M4 | `tests/maneuver.tcyr:372` |
-| `src/nbody.rs` | `system_creation` | M6 | — |
-| `src/nbody.rs` | `system_empty_rejected` | M6 | — |
-| `src/nbody.rs` | `system_single_body` | M6 | — |
-| `src/nbody.rs` | `system_negative_mass` | M6 | — |
-| `src/nbody.rs` | `energy_conservation_basic` | M6 | — |
-| `src/nbody.rs` | `centre_of_mass` | M6 | — |
-| `src/nbody.rs` | `accelerations_newton_third_law` | M6 | — |
-| `src/nbody.rs` | `acceleration_magnitude` | M6 | — |
-| `src/nbody.rs` | `leapfrog_one_orbit` | M6 | — |
-| `src/nbody.rs` | `rk4_one_orbit` | M6 | — |
-| `src/nbody.rs` | `evolve_leapfrog` | M6 | — |
-| `src/nbody.rs` | `evolve_rk4` | M6 | — |
-| `src/nbody.rs` | `evolve_invalid` | M6 | — |
-| `src/nbody.rs` | `adaptive_conserves_energy` | M6 | — |
-| `src/nbody.rs` | `adaptive_reduces_step_for_tight_tolerance` | M6 | — |
-| `src/nbody.rs` | `three_body_energy` | M6 | — |
-| `src/nbody.rs` | `body_kinetic_energy` | M6 | — |
+| `src/nbody.rs` | `system_creation` | M6 | `tests/nbody.tcyr:135` |
+| `src/nbody.rs` | `system_empty_rejected` | M6 | `tests/nbody.tcyr:218` |
+| `src/nbody.rs` | `system_single_body` | M6 | `tests/nbody.tcyr:135` |
+| `src/nbody.rs` | `system_negative_mass` | M6 | `tests/nbody.tcyr:218` |
+| `src/nbody.rs` | `energy_conservation_basic` | M6 | `tests/nbody.tcyr:135` |
+| `src/nbody.rs` | `centre_of_mass` | M6 | `tests/nbody.tcyr:135` |
+| `src/nbody.rs` | `accelerations_newton_third_law` | M6 | `tests/nbody.tcyr:136` |
+| `src/nbody.rs` | `acceleration_magnitude` | M6 | `tests/nbody.tcyr:136` |
+| `src/nbody.rs` | `leapfrog_one_orbit` | M6 | `tests/nbody.tcyr:276` |
+| `src/nbody.rs` | `rk4_one_orbit` | M6 | `tests/nbody.tcyr:276` |
+| `src/nbody.rs` | `evolve_leapfrog` | M6 | `tests/nbody.tcyr:276` |
+| `src/nbody.rs` | `evolve_rk4` | M6 | `tests/nbody.tcyr:276` |
+| `src/nbody.rs` | `evolve_invalid` | M6 | `tests/nbody.tcyr:318` |
+| `src/nbody.rs` | `adaptive_conserves_energy` | M6 | `tests/nbody.tcyr:393` |
+| `src/nbody.rs` | `adaptive_reduces_step_for_tight_tolerance` | M6 | `tests/nbody.tcyr:393` |
+| `src/nbody.rs` | `three_body_energy` | M6 | `tests/nbody.tcyr:136` |
+| `src/nbody.rs` | `body_kinetic_energy` | M6 | `tests/nbody.tcyr:135` |
 | `src/nbody.rs` | `barnes_hut_matches_direct_two_body` | M6 | — |
 | `src/nbody.rs` | `barnes_hut_approximate_accuracy` | M6 | — |
 | `src/nbody.rs` | `barnes_hut_single_body` | M6 | — |
@@ -241,29 +241,29 @@
 | `src/nbody.rs` | `barnes_hut_degenerate_positions_terminate` | M6 | — |
 | `src/nbody.rs` | `barnes_hut_excludes_own_mass_at_large_theta` | M6 | — |
 | `src/nbody.rs` | `barnes_hut_random_cluster_error_bounded` | M6 | — |
-| `src/nbody.rs` | `adaptive_exhaustion_reports_time_actually_taken` | M6 | — |
-| `src/nbody.rs` | `adaptive_step_floored_when_tolerance_below_round_off` | M6 | — |
-| `src/nbody.rs` | `adaptive_negative_dt_integrates_backward` | M6 | — |
-| `src/nbody.rs` | `adaptive_invalid_inputs_leave_system_untouched` | M6 | — |
-| `src/nbody.rs` | `adaptive_never_accepts_non_finite_state` | M6 | — |
-| `src/nbody.rs` | `evolve_rejects_non_finite_and_unresolvable_inputs` | M6 | — |
-| `src/nbody.rs` | `evolve_covers_exact_total_time` | M6 | — |
-| `src/nbody.rs` | `system_new_validates_inputs` | M6 | — |
-| `src/nbody.rs` | `system_deserialize_validates_and_keeps_format` | M6 | — |
-| `src/nbody.rs` | `adaptive_absolute_tolerance_bit_identical_to_1_0_1` | M6 | — |
-| `src/nbody.rs` | `adaptive_matches_written_out_step_doubling` | M6 | — |
-| `src/nbody.rs` | `adaptive_mixed_tolerance_acceptance_boundary` | M6 | — |
-| `src/nbody.rs` | `adaptive_convergence_order_with_and_without_extrapolation` | M6 | — |
-| `src/nbody.rs` | `adaptive_relative_tolerance_at_au_scale` | M6 | — |
-| `src/nbody.rs` | `adaptive_with_invalid_options_leave_system_untouched` | M6 | — |
-| `src/nbody.rs` | `adaptive_with_backward_and_non_finite_states` | M6 | — |
+| `src/nbody.rs` | `adaptive_exhaustion_reports_time_actually_taken` | M6 | `tests/nbody.tcyr:394` |
+| `src/nbody.rs` | `adaptive_step_floored_when_tolerance_below_round_off` | M6 | `tests/nbody.tcyr:395` |
+| `src/nbody.rs` | `adaptive_negative_dt_integrates_backward` | M6 | `tests/nbody.tcyr:514` |
+| `src/nbody.rs` | `adaptive_invalid_inputs_leave_system_untouched` | M6 | `tests/nbody.tcyr:515` |
+| `src/nbody.rs` | `adaptive_never_accepts_non_finite_state` | M6 | `tests/nbody.tcyr:515` |
+| `src/nbody.rs` | `evolve_rejects_non_finite_and_unresolvable_inputs` | M6 | `tests/nbody.tcyr:318` |
+| `src/nbody.rs` | `evolve_covers_exact_total_time` | M6 | `tests/nbody.tcyr:318` |
+| `src/nbody.rs` | `system_new_validates_inputs` | M6 | `tests/nbody.tcyr:218` |
+| `src/nbody.rs` | `system_deserialize_validates_and_keeps_format` | M6 | `tests/nbody.tcyr:959` |
+| `src/nbody.rs` | `adaptive_absolute_tolerance_bit_identical_to_1_0_1` | M6 | `tests/nbody.tcyr:610` |
+| `src/nbody.rs` | `adaptive_matches_written_out_step_doubling` | M6 | `tests/nbody.tcyr:785` |
+| `src/nbody.rs` | `adaptive_mixed_tolerance_acceptance_boundary` | M6 | `tests/nbody.tcyr:785` |
+| `src/nbody.rs` | `adaptive_convergence_order_with_and_without_extrapolation` | M6 | `tests/nbody.tcyr:856` |
+| `src/nbody.rs` | `adaptive_relative_tolerance_at_au_scale` | M6 | `tests/nbody.tcyr:922` |
+| `src/nbody.rs` | `adaptive_with_invalid_options_leave_system_untouched` | M6 | `tests/nbody.tcyr:516` |
+| `src/nbody.rs` | `adaptive_with_backward_and_non_finite_states` | M6 | `tests/nbody.tcyr:514` |
 | `src/nbody.rs` | `adaptive_options_and_criterion_construction_and_serde` | M6 | — |
 | `src/nbody.rs` | `barnes_hut_geometric_bit_identical_to_1_0_1` | M6 | — |
 | `src/nbody.rs` | `barnes_criterion_theta_zero_matches_direct` | M6 | — |
 | `src/nbody.rs` | `barnes_criterion_opens_lopsided_cell` | M6 | — |
 | `src/nbody.rs` | `barnes_criterion_lowers_error_on_random_clusters` | M6 | — |
 | `src/nbody.rs` | `barnes_criterion_edge_cases` | M6 | — |
-| `src/nbody.rs` | `accelerations_into_resizes_buffer` | M6 | — |
+| `src/nbody.rs` | `accelerations_into_resizes_buffer` | M6 | `tests/nbody.tcyr:137` |
 | `src/orbit.rs` | `valid_elliptical` | M2 | `tests/orbit.tcyr:30` |
 | `src/orbit.rs` | `valid_hyperbolic` | M2 | `tests/orbit.tcyr:30` |
 | `src/orbit.rs` | `valid_parabolic` | M2 | `tests/orbit.tcyr:30` |
@@ -444,8 +444,8 @@
 | `benches/benchmarks.rs` | `j2_acceleration` | M4 | `tests/forces.bcyr:61` |
 | `benches/benchmarks.rs` | `propellant_mass_fraction` | M4 | `tests/forces.bcyr:62` |
 | `benches/benchmarks.rs` | `escape_delta_v` | M4 | `tests/forces.bcyr:62` |
-| `benches/benchmarks.rs` | `nbody_leapfrog_step(2)` | M6 | — |
-| `benches/benchmarks.rs` | `nbody_rk4_step(2)` | M6 | — |
+| `benches/benchmarks.rs` | `nbody_leapfrog_step(2)` | M6 | `tests/nbody.bcyr:67` |
+| `benches/benchmarks.rs` | `nbody_rk4_step(2)` | M6 | `tests/nbody.bcyr:67` |
 | `benches/benchmarks.rs` | `stellar_mass_to_mu` | M4 | `tests/forces.bcyr:61` |
 | `benches/benchmarks.rs` | `orbital_to_gravity_force` | M4 | `tests/forces.bcyr:61` |
 | `benches/benchmarks.rs` | `solve_kepler_elliptic(e=0.999;M=0.03)` | M2 | `tests/kepler.bcyr:64` |
@@ -464,7 +464,7 @@
 | `benches/benchmarks.rs` | `lambert_multi_rev(N=1;100deg)` | M5 | `tests/lambert.bcyr:61` |
 | `benches/benchmarks.rs` | `combined_maneuver_optimal(LEO->GEO;28.5deg)` | M5 | `tests/transfer.bcyr:54` |
 | `benches/benchmarks.rs` | `planetary_position(Mars)` | M3 | `tests/ephemeris.bcyr:57` |
-| `benches/benchmarks.rs` | `nbody_step_adaptive_with(2;extrapolated)` | M6 | — |
+| `benches/benchmarks.rs` | `nbody_step_adaptive_with(2;extrapolated)` | M6 | `tests/nbody.bcyr:67` |
 | `benches/benchmarks.rs` | `barnes_hut_with(200;theta=0.5;Barnes)` | M6 | — |
 | `examples/celestial_events.rs` | `main` | M9 | — |
 | `examples/hohmann_transfer.rs` | `main` | M9 | — |

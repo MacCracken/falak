@@ -1,0 +1,901 @@
+# nbody.cyr — bodies that pull on each other: the systems that own them, their energies, gravity by direct summation,
+# and the integrators: leapfrog, Runge and Kutta's method, and the latter with its step controlled.
+# spec: nbody.rs
+#
+# Lengths are in metres, times in seconds, masses in kg and μ in m³/s². A step allocates its scratch memory from the
+# system's owner before it moves anything, so one that returns FALAK_ERR_OUT_OF_MEMORY leaves the system as it was.
+
+# ── a body ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# A body: where it is, how it moves, and how hard it pulls.
+struct FalakBody {
+    position: FalakVec3;
+    velocity: FalakVec3;
+    mass: f64;
+    # 1 when the body has a μ of its own in `mu`, and 0 when it pulls with G times its mass.
+    has_mu;
+    mu: f64;
+}
+
+# A raw address as that of a body. A typed pointer's `+ 1` is the next one.
+#must_use
+fn _falak_body_at(p): *FalakBody {
+    return p;
+}
+
+# The f64s of a body's state, its position and velocity, which come first in it.
+const _FALAK_STATE = 6;
+
+# Makes `out` a body that pulls with G times its mass. Nothing is checked here: falak_system_new does that.
+fn falak_body_new(out: *FalakBody, position: *FalakVec3, velocity: *FalakVec3, mass: f64): i64 {
+    var at = out;
+    memcpy(at + offsetof(FalakBody, position), position, sizeof(FalakVec3));
+    memcpy(at + offsetof(FalakBody, velocity), velocity, sizeof(FalakVec3));
+    out.mass = mass;
+    out.has_mu = 0;
+    out.mu = 0.0;
+    return FALAK_ERR_NONE;
+}
+
+# Makes `out` a body with a μ of its own, for one whose μ is known better than its mass: the Earth's is 3.986004418e14.
+# Nothing is checked here: falak_system_new does that.
+fn falak_body_with_mu(out: *FalakBody, position: *FalakVec3, velocity: *FalakVec3, mass: f64, mu: f64): i64 {
+    falak_body_new(out, position, velocity, mass);
+    out.has_mu = 1;
+    out.mu = mu;
+    return FALAK_ERR_NONE;
+}
+
+# The μ that the body pulls with: its own, or G times its mass.
+#must_use
+fn falak_body_gravitational_parameter(body: *FalakBody): f64 {
+    if (body.has_mu == 0) { return FALAK_G * body.mass; }
+    return body.mu;
+}
+
+# The body's kinetic energy (J).
+#must_use
+fn falak_body_kinetic_energy(body: *FalakBody): f64 {
+    var vx: f64 = body.velocity.x;
+    var vy: f64 = body.velocity.y;
+    var vz: f64 = body.velocity.z;
+    return 0.5 * body.mass * (vx * vx + vy * vy + vz * vz);
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it. The `mu` of a body that has none does not count.
+#must_use
+fn falak_body_eq(a: *FalakBody, b: *FalakBody): i64 {
+    if (_falak_same_f64s(a, b, _FALAK_STATE + 1) == 0 || a.has_mu != b.has_mu) { return 0; }
+    return a.has_mu == 0 || a.mu == b.mu;
+}
+
+# Appends the body as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_body_to_json(body: *FalakBody, out: *FalakBuf): i64 {
+    var at = body;
+    var before = out.len;
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "position") | _falak_json_put_f64_array(out, at, 3);
+    e = e | _falak_json_put_key(out, "velocity");
+    e = e | _falak_json_put_f64_array(out, at + offsetof(FalakBody, velocity), 3);
+    e = e | _falak_json_put_key(out, "mass") | _falak_json_put_f64(out, body.mass);
+    e = e | _falak_json_put_key(out, "mu") | _falak_json_put_option(out, body.has_mu, body.mu);
+    e = e | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Puts the body that the node `v` is at `out`, which has room for it whatever the outcome.
+fn _falak_json_body(r: *FalakJson, v, out: *FalakBody): i64 {
+    var position: FalakVec3;
+    var velocity: FalakVec3;
+    v = _falak_json_struct(r, v, 4);
+    _falak_json_vec3(r, _falak_json_field(r, v, 0, "position"), &position);
+    _falak_json_vec3(r, _falak_json_field(r, v, 1, "velocity"), &velocity);
+    falak_body_new(out, &position, &velocity, _falak_json_f64(r, _falak_json_field(r, v, 2, "mass")));
+    var has_mu, mu = _falak_json_f64_option(r, v, 3, "mu");
+    out.has_mu = has_mu;
+    out.mu = mu;
+    return 0;
+}
+
+# Reads the `n` bytes at `p` as the JSON of a body into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0. Its values are not checked, as
+# in 1.1.0: those of a whole system are.
+fn falak_body_from_json(out: *FalakBody, p, n, err: *FalakError): i64 {
+    var r: FalakJson;
+    var read: FalakBody;
+    _falak_json_body(&r, _falak_json_open(&r, p, n, err), &read);
+    var e = _falak_json_close(&r);
+    if (e == FALAK_ERR_NONE) { memcpy(out, &read, sizeof(FalakBody)); }
+    return e;
+}
+
+# ── a system ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Bodies and the softening of their gravity. It owns them: make it with falak_system_new, or with falak_system_init and
+# falak_system_from_json, and give its memory back with falak_system_drop. A system that falak_system_new made or
+# falak_system_from_json read is valid. Values written to it later are not checked: no function here fails on them, but
+# a NaN or an infinity goes through the whole state.
+struct FalakSystem {
+    # FalakBodys, sizeof(FalakBody) bytes each.
+    bodies: FalakBuf;
+    # The square of the softening length (m²), which keeps two bodies in one place from an infinite pull.
+    softening_sq: f64;
+}
+
+# The bodies of a system, as the array they are.
+#must_use
+fn _falak_system_bodies(system: *FalakSystem): *FalakBuf {
+    return system;
+}
+
+# The address of body k of a system, which has it.
+#must_use
+fn _falak_system_body(system: *FalakSystem, k): *FalakBody {
+    var b: *FalakBuf = _falak_system_bodies(system);
+    return b.ptr + k * sizeof(FalakBody);
+}
+
+# Makes `system` a new one with no body and no softening, whose memory comes from the Allocator `owner` (0: the
+# freelist).
+fn falak_system_init(system: *FalakSystem, owner): i64 {
+    system.softening_sq = 0.0;
+    return falak_buf_init(_falak_system_bodies(system), owner);
+}
+
+# Frees what `system` holds and leaves it with no body, with the same owner.
+fn falak_system_drop(system: *FalakSystem): i64 {
+    system.softening_sq = 0.0;
+    return falak_buf_drop(_falak_system_bodies(system));
+}
+
+# Makes `dst`, a new system, a copy of `src` with memory of its own from the same owner. FALAK_ERR_OUT_OF_MEMORY leaves
+# it with no body.
+fn falak_system_clone(dst: *FalakSystem, src: *FalakSystem): i64 {
+    dst.softening_sq = src.softening_sq;
+    return _falak_buf_clone(_falak_system_bodies(dst), _falak_system_bodies(src), sizeof(FalakBody));
+}
+
+# Checks the `n` bodies at `p`: at least one, each with a mass above 0, every value finite, and a μ of its own, where it
+# has one, above 0.
+fn _falak_check_bodies(p, n, err: *FalakError): i64 {
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    if (n <= 0) { return _falak_fail(err, bad, "need at least 1 body", 0, 0); }
+    var b: *FalakBody = _falak_body_at(p);
+    var k = 0;
+    while (k < n) {
+        var at = b;
+        var code = falak_require_finite(b.mass, "nbody::System: body mass", err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        if (b.mass <= 0.0) { return _falak_fail(err, bad, "body {i} has non-positive mass: {}", k, b.mass); }
+        code = falak_require_finite_vec3(at, "nbody::System: body position", err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        code = falak_require_finite_vec3(at + offsetof(FalakBody, velocity), "nbody::System: body velocity", err);
+        if (code != FALAK_ERR_NONE) { return code; }
+        if (b.has_mu != 0) {
+            code = falak_require_finite(b.mu, "nbody::System: body mu", err);
+            if (code != FALAK_ERR_NONE) { return code; }
+            if (b.mu <= 0.0) {
+                return _falak_fail(err, bad, "body {i} has non-positive gravitational parameter: {}", k, b.mu);
+            }
+        }
+        b = b + 1;
+        k = k + 1;
+    }
+    return FALAK_ERR_NONE;
+}
+
+# Checks a softening length, or with `what` its square: finite, which `context` names, and not negative.
+fn _falak_check_softening(value: f64, context: cstring, what: cstring, err: *FalakError): i64 {
+    var code = falak_require_finite(value, context, err);
+    if (code != FALAK_ERR_NONE || value >= 0.0) { return code; }
+    return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "{s} must be non-negative, got {}", what, value);
+}
+
+# Checks the square of a softening length.
+fn _falak_check_softening_sq(value: f64, err: *FalakError): i64 {
+    return _falak_check_softening(value, "nbody::System: softening squared", "softening squared", err);
+}
+
+# Makes `out` a new system, its memory from the freelist, with copies of the `n` FalakBodys at `bodies` and this
+# softening length (m), 0 for Newton's own gravity. Returns FALAK_ERR_NONE; or, with `out` a system that has no body,
+# FALAK_ERR_NON_FINITE when a value is a NaN or an infinity, or the length's square is; FALAK_ERR_INVALID_PARAMETER when
+# there is no body, a mass or a μ is not positive, or the length is negative; or FALAK_ERR_OUT_OF_MEMORY.
+fn falak_system_new(out: *FalakSystem, bodies, n, softening: f64, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::nbody::new");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    falak_system_init(out, 0);
+    var code = _falak_check_softening(softening, "nbody::System::new: softening", "softening", err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    code = _falak_check_bodies(bodies, n, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    var softening_sq: f64 = softening * softening;
+    code = _falak_check_softening_sq(softening_sq, err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    code = _falak_buf_append(_falak_system_bodies(out), bodies, n, sizeof(FalakBody));
+    if (code != FALAK_ERR_NONE) { return _falak_fail(err, code, "a system's bodies", 0, 0); }
+    out.softening_sq = softening_sq;
+    return FALAK_ERR_NONE;
+}
+
+# How many bodies the system has.
+#must_use
+fn falak_system_len(system: *FalakSystem): i64 {
+    var b: *FalakBuf = _falak_system_bodies(system);
+    return b.len;
+}
+
+# 1 when it has none.
+#must_use
+fn falak_system_is_empty(system: *FalakSystem): i64 {
+    return falak_system_len(system) == 0;
+}
+
+# The sum of the bodies' kinetic energies (J); of none it is −0.0, as Rust's sum of no f64s is.
+#must_use
+fn falak_system_kinetic_energy(system: *FalakSystem): f64 {
+    var n = falak_system_len(system);
+    var total: f64 = -0.0;                    # lit: what Rust's sum of f64s starts from
+    var k = 0;
+    while (k < n) {
+        total = total + falak_body_kinetic_energy(_falak_system_body(system, k));
+        k = k + 1;
+    }
+    return total;
+}
+
+# The gravitational potential energy (J) of every pair of bodies, softened as their pull is. A pair's is
+# −(μ₁m₂ + μ₂m₁)/2r, which is −Gm₁m₂/r when both pull with G times their mass.
+#must_use
+fn falak_system_potential_energy(system: *FalakSystem): f64 {
+    var n = falak_system_len(system);
+    var total: f64 = 0.0;
+    var i = 0;
+    while (i < n) {
+        var a: *FalakBody = _falak_system_body(system, i);
+        var mu: f64 = falak_body_gravitational_parameter(a);
+        var j = i + 1;
+        while (j < n) {
+            var b: *FalakBody = _falak_system_body(system, j);
+            var dx: f64 = b.position.x - a.position.x;
+            var dy: f64 = b.position.y - a.position.y;
+            var dz: f64 = b.position.z - a.position.z;
+            var r: f64 = f64_sqrt(dx * dx + dy * dy + dz * dz + system.softening_sq);
+            var other: f64 = falak_body_gravitational_parameter(b);
+            total = total - (mu * b.mass + other * a.mass) / (2.0 * r);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return total;
+}
+
+# The kinetic and the potential energy together (J): negative for a bound system.
+#must_use
+fn falak_system_total_energy(system: *FalakSystem): f64 {
+    var kinetic: f64 = falak_system_kinetic_energy(system);
+    return kinetic + falak_system_potential_energy(system);
+}
+
+# Makes `out` the centre of mass, each body's place weighed by its mass; of no body it is the origin.
+fn falak_system_centre_of_mass(out: *FalakVec3, system: *FalakSystem): i64 {
+    var n = falak_system_len(system);
+    var total: f64 = 0.0;
+    var x: f64 = 0.0;
+    var y: f64 = 0.0;
+    var z: f64 = 0.0;
+    var k = 0;
+    while (k < n) {
+        var b: *FalakBody = _falak_system_body(system, k);
+        total = total + b.mass;
+        x = x + b.mass * b.position.x;
+        y = y + b.mass * b.position.y;
+        z = z + b.mass * b.position.z;
+        k = k + 1;
+    }
+    if (total > 0.0) { return _falak_vec3_set(out, x / total, y / total, z / total); }
+    return _falak_vec3_set(out, x, y, z);
+}
+
+# 1 when the two have equal bodies in the same order and the same softening, as Rust's `==` has it.
+#must_use
+fn falak_system_eq(a: *FalakSystem, b: *FalakSystem): i64 {
+    var n = falak_system_len(a);
+    if (falak_system_len(b) != n || a.softening_sq != b.softening_sq) { return 0; }
+    var k = 0;
+    while (k < n) {
+        if (falak_body_eq(_falak_system_body(a, k), _falak_system_body(b, k)) == 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Appends the system as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_system_to_json(system: *FalakSystem, out: *FalakBuf): i64 {
+    var before = out.len;
+    var b: *FalakBuf = _falak_system_bodies(system);
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "bodies");
+    e = e | _falak_json_put_list(out, b, &falak_body_to_json, sizeof(FalakBody));
+    e = e | _falak_json_put_key(out, "softening_sq") | _falak_json_put_f64(out, system.softening_sq);
+    e = e | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Reads the `n` bytes at `p` as the JSON of a system into `out`, which is one already: its bodies are freed, and the new
+# ones come from the same owner. It is checked as falak_system_new checks it. Returns FALAK_ERR_NONE, or
+# FALAK_ERR_DESERIALIZE or FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_system_from_json(out: *FalakSystem, p, n, err: *FalakError): i64 {
+    var old: *FalakBuf = _falak_system_bodies(out);
+    var fresh: FalakBuf;
+    falak_buf_init(&fresh, old.owner);
+    var r: FalakJson;
+    var v = _falak_json_struct(&r, _falak_json_open(&r, p, n, err), 2);
+    _falak_json_list(&r, _falak_json_field(&r, v, 0, "bodies"), &_falak_json_body, sizeof(FalakBody), &fresh);
+    var softening_sq: f64 = _falak_json_f64(&r, _falak_json_field(&r, v, 1, "softening_sq"));
+    var e = _falak_json_close(&r);
+    if (e == FALAK_ERR_NONE) {
+        e = _falak_check_bodies(fresh.ptr, fresh.len, err);
+        if (e == FALAK_ERR_NONE) { e = _falak_check_softening_sq(softening_sq, err); }
+        if (e != FALAK_ERR_NONE) { e = _falak_json_invalid(err); }
+    }
+    if (e != FALAK_ERR_NONE) {
+        falak_buf_drop(&fresh);
+        return e;
+    }
+    falak_buf_drop(old);
+    memcpy(old, &fresh, sizeof(FalakBuf));
+    out.softening_sq = softening_sq;
+    return FALAK_ERR_NONE;
+}
+
+# ── gravity by direct summation ─────────────────────────────────────────────────────────────────────────────────────
+
+# Puts the acceleration of every body of the system at `acc`, a FalakVec3 each: each pair is taken once, and pulls both
+# ways.
+fn _falak_pull(system: *FalakSystem, acc): i64 {
+    var n = falak_system_len(system);
+    var a: *FalakBody = _falak_system_body(system, 0);
+    var to_a: *FalakVec3 = _falak_vec3_at(acc);
+    var eps2: f64 = system.softening_sq;
+    memset(acc, 0, n * sizeof(FalakVec3));
+    var i = 0;
+    while (i < n) {
+        var mu: f64 = falak_body_gravitational_parameter(a);
+        var b: *FalakBody = a + 1;
+        var to_b: *FalakVec3 = to_a + 1;
+        var j = i + 1;
+        while (j < n) {
+            var dx: f64 = b.position.x - a.position.x;
+            var dy: f64 = b.position.y - a.position.y;
+            var dz: f64 = b.position.z - a.position.z;
+            var r2: f64 = dx * dx + dy * dy + dz * dz + eps2;
+            var r3: f64 = r2 * f64_sqrt(r2);
+            var other: f64 = falak_body_gravitational_parameter(b);
+            var by_b: f64 = other / r3;
+            var by_a: f64 = mu / r3;
+            to_a.x = to_a.x + by_b * dx;
+            to_a.y = to_a.y + by_b * dy;
+            to_a.z = to_a.z + by_b * dz;
+            to_b.x = to_b.x - by_a * dx;
+            to_b.y = to_b.y - by_a * dy;
+            to_b.z = to_b.z - by_a * dz;
+            b = b + 1;
+            to_b = to_b + 1;
+            j = j + 1;
+        }
+        a = a + 1;
+        to_a = to_a + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Fills `out`, a buffer of FalakVec3s, with the acceleration (m/s²) of each body in order: μr/(r² + ε²)^(3/2) from every
+# other, r to it and ε the softening length. What `out` held is gone; its memory is used again when there is enough of
+# it. The time goes with the square of the number of bodies. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with
+# `out` as it was.
+fn falak_nbody_compute_accelerations_into(out: *FalakBuf, system: *FalakSystem): i64 {
+    var n = falak_system_len(system);
+    var code = _falak_buf_reserve(out, n, sizeof(FalakVec3));
+    if (code != FALAK_ERR_NONE) { return code; }
+    out.len = n;
+    _falak_pull(system, out.ptr);
+    return FALAK_ERR_NONE;
+}
+
+# 1.1.0's other name for the same: there it returns a new array, and the one above reuses the caller's.
+fn falak_nbody_compute_accelerations(out: *FalakBuf, system: *FalakSystem): i64 {
+    return falak_nbody_compute_accelerations_into(out, system);
+}
+
+# ── leapfrog ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Turns every body's velocity by its acceleration at `acc` over the time `dt`.
+fn _falak_kick(system: *FalakSystem, acc, dt: f64): i64 {
+    var b: *FalakBody = _falak_system_body(system, 0);
+    var a: *FalakVec3 = _falak_vec3_at(acc);
+    var left = falak_system_len(system);
+    while (left > 0) {
+        b.velocity.x = b.velocity.x + dt * a.x;
+        b.velocity.y = b.velocity.y + dt * a.y;
+        b.velocity.z = b.velocity.z + dt * a.z;
+        b = b + 1;
+        a = a + 1;
+        left = left - 1;
+    }
+    return 0;
+}
+
+# A leapfrog step, its scratch at `acc`: a FalakVec3 a body.
+fn _falak_leapfrog(system: *FalakSystem, dt: f64, acc): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::nbody::step_leapfrog");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var half: f64 = 0.5 * dt;
+    _falak_pull(system, acc);
+    _falak_kick(system, acc, half);
+    var b: *FalakBody = _falak_system_body(system, 0);
+    var left = falak_system_len(system);
+    while (left > 0) {
+        b.position.x = b.position.x + dt * b.velocity.x;
+        b.position.y = b.position.y + dt * b.velocity.y;
+        b.position.z = b.position.z + dt * b.velocity.z;
+        b = b + 1;
+        left = left - 1;
+    }
+    _falak_pull(system, acc);
+    return _falak_kick(system, acc, half);
+}
+
+# Moves the system on by `dt` with one leapfrog step: half a kick, a drift, half a kick. It is of the second order and
+# symplectic, so the energy of a long run does not drift. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with the
+# system as it was.
+fn falak_nbody_step_leapfrog(system: *FalakSystem, dt: f64): i64 {
+    return _falak_with_scratch(system, sizeof(FalakVec3), &_falak_leapfrog, dt);
+}
+
+# Calls `step(system, dt, scratch)` with `size` bytes a body of memory, and frees it.
+fn _falak_with_scratch(system: *FalakSystem, size, step, dt: f64): i64 {
+    var b: *FalakBuf = _falak_system_bodies(system);
+    var scratch: FalakBuf;
+    falak_buf_init(&scratch, b.owner);
+    var code = _falak_buf_reserve(&scratch, b.len, size);
+    if (code == FALAK_ERR_NONE) { fncall3(step, system, load64(&dt), scratch.ptr); }
+    falak_buf_drop(&scratch);
+    return code;
+}
+
+# ── Runge and Kutta's method ────────────────────────────────────────────────────────────────────────────────────────
+
+# What a step keeps of one body beside its acceleration: where the step began, and the weighted sums of the stages'
+# rates.
+struct FalakRates {
+    start: FalakVec3;
+    start_v: FalakVec3;
+    sum: FalakVec3;
+    sum_v: FalakVec3;
+}
+
+# The FalakRates of the first body of a step of `n`, whose scratch is at `scratch`: they come after all accelerations.
+#must_use
+fn _falak_rates(scratch, n): *FalakRates {
+    return scratch + n * sizeof(FalakVec3);
+}
+
+# The bytes a step needs for a body: an acceleration and its FalakRates.
+const _FALAK_RK4_SCRATCH = 120;
+
+# One stage: the rates where the system is join the sums with weight `weight`, and the system goes to `ahead` of them
+# from where the step began.
+fn _falak_rk4_stage(system: *FalakSystem, scratch, weight: f64, ahead: f64): i64 {
+    _falak_pull(system, scratch);
+    var left = falak_system_len(system);
+    var b: *FalakBody = _falak_system_body(system, 0);
+    var a: *FalakVec3 = _falak_vec3_at(scratch);
+    var r: *FalakRates = _falak_rates(scratch, left);
+    while (left > 0) {
+        r.sum.x = r.sum.x + weight * b.velocity.x;
+        r.sum.y = r.sum.y + weight * b.velocity.y;
+        r.sum.z = r.sum.z + weight * b.velocity.z;
+        r.sum_v.x = r.sum_v.x + weight * a.x;
+        r.sum_v.y = r.sum_v.y + weight * a.y;
+        r.sum_v.z = r.sum_v.z + weight * a.z;
+        b.position.x = r.start.x + ahead * b.velocity.x;
+        b.position.y = r.start.y + ahead * b.velocity.y;
+        b.position.z = r.start.z + ahead * b.velocity.z;
+        b.velocity.x = r.start_v.x + ahead * a.x;
+        b.velocity.y = r.start_v.y + ahead * a.y;
+        b.velocity.z = r.start_v.z + ahead * a.z;
+        b = b + 1;
+        a = a + 1;
+        r = r + 1;
+        left = left - 1;
+    }
+    return 0;
+}
+
+# A step of the classical method, its scratch, _FALAK_RK4_SCRATCH bytes a body, at `scratch`. The sums start from −0.0,
+# which leaves the first rate as it is, so they are 1.1.0's k₁ + 2k₂ + 2k₃ + k₄ in its order.
+fn _falak_rk4(system: *FalakSystem, dt: f64, scratch): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_TRACE, "falak::nbody::step_rk4");
+    defer { sakshi_span_exit_at(SK_TRACE); }
+    #endif
+    var n = falak_system_len(system);
+    var rates: *FalakRates = _falak_rates(scratch, n);
+    var at = rates;
+    var k = 0;
+    while (k < n) {
+        memcpy(at, _falak_system_body(system, k), 8 * _FALAK_STATE);
+        _falak_vec3_set(at + offsetof(FalakRates, sum), -0.0, -0.0, -0.0);        # lit: the zero that changes nothing
+        _falak_vec3_set(at + offsetof(FalakRates, sum_v), -0.0, -0.0, -0.0);      # lit: the same
+        at = at + sizeof(FalakRates);
+        k = k + 1;
+    }
+    var half: f64 = 0.5 * dt;
+    _falak_rk4_stage(system, scratch, 1.0, half);      # lit: k₁ and k₄ count once
+    _falak_rk4_stage(system, scratch, 2.0, half);
+    _falak_rk4_stage(system, scratch, 2.0, dt);
+    _falak_rk4_stage(system, scratch, 1.0, dt);        # lit: the same; where it goes is not kept
+    var sixth: f64 = dt / 6.0;
+    var b: *FalakBody = _falak_system_body(system, 0);
+    var r: *FalakRates = rates;
+    while (n > 0) {
+        b.position.x = r.start.x + sixth * r.sum.x;
+        b.position.y = r.start.y + sixth * r.sum.y;
+        b.position.z = r.start.z + sixth * r.sum.z;
+        b.velocity.x = r.start_v.x + sixth * r.sum_v.x;
+        b.velocity.y = r.start_v.y + sixth * r.sum_v.y;
+        b.velocity.z = r.start_v.z + sixth * r.sum_v.z;
+        b = b + 1;
+        r = r + 1;
+        n = n - 1;
+    }
+    return 0;
+}
+
+# Moves the system on by `dt` with one step of the classical Runge–Kutta method. It is of the fourth order and not
+# symplectic: better than leapfrog for a short and accurate run, worse for a long one. Returns FALAK_ERR_NONE, or
+# FALAK_ERR_OUT_OF_MEMORY with the system as it was.
+fn falak_nbody_step_rk4(system: *FalakSystem, dt: f64): i64 {
+    return _falak_with_scratch(system, _FALAK_RK4_SCRATCH, &_falak_rk4, dt);
+}
+
+# ── a step whose size is controlled ─────────────────────────────────────────────────────────────────────────────────
+
+# What falak_nbody_step_adaptive_with accepts: every coordinate x of every body must satisfy
+#
+#     |x₂ − x₁| ≤ abs_tol + rel_tol · max(|x₁|, |x₂|)
+#
+# x₁ being the result of one step and x₂ that of two half steps. Both tolerances are finite and not negative, and not
+# both 0. The relative one is of a coordinate, measured from the origin: one near 0 gets almost nothing from it, so make
+# `abs_tol` the least error that matters, not 0.
+struct FalakAdaptiveOptions {
+    # A distance (m).
+    abs_tol: f64;
+    # A fraction of the coordinate's size.
+    rel_tol: f64;
+    # 1 to keep x₂ + (x₂ − x₁)/15, of the fifth order, in place of x₂, of the fourth, for positions and velocities. It
+    # costs nothing, and the step is judged by the same difference, which then overstates the error.
+    extrapolate;
+}
+
+# Makes `out` these tolerances, without extrapolation. Nothing is checked here: falak_nbody_step_adaptive_with does
+# nothing with options that are not valid.
+fn falak_adaptive_options_new(out: *FalakAdaptiveOptions, abs_tol: f64, rel_tol: f64): i64 {
+    out.abs_tol = abs_tol;
+    out.rel_tol = rel_tol;
+    out.extrapolate = 0;
+    return FALAK_ERR_NONE;
+}
+
+# Makes `out`, which may be `options` itself, the same options with extrapolation on, or with it off for an `on` of 0.
+fn falak_adaptive_options_with_extrapolation(out: *FalakAdaptiveOptions, options: *FalakAdaptiveOptions, on): i64 {
+    falak_adaptive_options_new(out, options.abs_tol, options.rel_tol);
+    out.extrapolate = on != 0;
+    return FALAK_ERR_NONE;
+}
+
+# 1 when the two are equal field by field, as Rust's `==` has it.
+#must_use
+fn falak_adaptive_options_eq(a: *FalakAdaptiveOptions, b: *FalakAdaptiveOptions): i64 {
+    return _falak_same_f64s(a, b, 2) == 1 && a.extrapolate == b.extrapolate;
+}
+
+# Appends the options as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
+fn falak_adaptive_options_to_json(options: *FalakAdaptiveOptions, out: *FalakBuf): i64 {
+    var before = out.len;
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "abs_tol") | _falak_json_put_f64(out, options.abs_tol);
+    e = e | _falak_json_put_key(out, "rel_tol") | _falak_json_put_f64(out, options.rel_tol);
+    e = e | _falak_json_put_key(out, "extrapolate") | _falak_json_put_bool(out, options.extrapolate);
+    e = e | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Reads the `n` bytes at `p` as the JSON of options into `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_DESERIALIZE or
+# FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0. The tolerances are not checked.
+fn falak_adaptive_options_from_json(out: *FalakAdaptiveOptions, p, n, err: *FalakError): i64 {
+    var r: FalakJson;
+    var v = _falak_json_struct(&r, _falak_json_open(&r, p, n, err), 3);
+    var abs_tol: f64 = _falak_json_f64(&r, _falak_json_field(&r, v, 0, "abs_tol"));
+    var rel_tol: f64 = _falak_json_f64(&r, _falak_json_field(&r, v, 1, "rel_tol"));
+    var extrapolate = _falak_json_bool(&r, _falak_json_field(&r, v, 2, "extrapolate"));
+    var e = _falak_json_close(&r);
+    if (e != FALAK_ERR_NONE) { return e; }
+    falak_adaptive_options_new(out, abs_tol, rel_tol);
+    out.extrapolate = extrapolate;
+    return FALAK_ERR_NONE;
+}
+
+# 1 when both tolerances are finite and not negative, and one is above 0.
+#must_use
+fn _falak_options_valid(options: *FalakAdaptiveOptions): i64 {
+    var a: f64 = options.abs_tol;
+    var b: f64 = options.rel_tol;
+    if (_falak_is_finite(a) == 0 || _falak_is_finite(b) == 0) { return 0; }
+    return a >= 0.0 && b >= 0.0 && (a > 0.0 || b > 0.0);
+}
+
+# Copies the state of every body to `to`, _FALAK_STATE f64s each.
+fn _falak_states_save(system: *FalakSystem, to): i64 {
+    var n = falak_system_len(system);
+    var k = 0;
+    while (k < n) {
+        memcpy(to + 8 * _FALAK_STATE * k, _falak_system_body(system, k), 8 * _FALAK_STATE);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# 1 when every body's position and velocity are finite.
+#must_use
+fn _falak_states_finite(system: *FalakSystem): i64 {
+    var n = falak_system_len(system);
+    var k = 0;
+    while (k < n) {
+        var b = _falak_system_body(system, k);
+        if (falak_require_all_finite(b, _FALAK_STATE, "", 0) != FALAK_ERR_NONE) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The address of f64 `k` of the states of a system, _FALAK_STATE of them a body.
+#must_use
+fn _falak_state_at(system: *FalakSystem, k): i64 {
+    var body = _falak_system_body(system, k / _FALAK_STATE);
+    return body + 8 * (k % _FALAK_STATE);
+}
+
+# Puts the states at `from` back.
+fn _falak_states_restore(system: *FalakSystem, from): i64 {
+    var n = falak_system_len(system);
+    var k = 0;
+    while (k < n) {
+        memcpy(_falak_system_body(system, k), from + 8 * _FALAK_STATE * k, 8 * _FALAK_STATE);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Holds the system's positions, those of two half steps, against the whole step's at `full`: 1 when every coordinate is
+# within its tolerance; and the difference and the tolerance of the coordinate where their ratio is largest, of two the
+# one that differs more, the difference 0 when there is none. A NaN is within nothing.
+fn _falak_step_error(system: *FalakSystem, full, options: *FalakAdaptiveOptions): (i64, f64, f64) {
+    var n = falak_system_len(system);
+    var within = 1;
+    var worst_ratio: f64 = 0.0;
+    var worst_error: f64 = 0.0;
+    var worst_scale: f64 = options.abs_tol;
+    var k = 0;
+    while (k < 3 * n) {
+        var place = _FALAK_STATE * (k / 3) + k % 3;
+        var x2: f64 = load64(_falak_state_at(system, place));
+        var x1: f64 = load64(full + 8 * place);
+        var error: f64 = f64_abs(x2 - x1);
+        var larger: f64 = _falak_max(f64_abs(x1), f64_abs(x2));
+        var scale: f64 = options.abs_tol + options.rel_tol * larger;
+        if ((error <= scale) == 0) { within = 0; }
+        if (error > 0.0) {
+            var ratio: f64 = error / scale;
+            if (ratio > worst_ratio || (ratio == worst_ratio && error > worst_error)) {
+                worst_ratio = ratio;
+                worst_error = error;
+                worst_scale = scale;
+            }
+        }
+        k = k + 1;
+    }
+    return (within, worst_error, worst_scale);
+}
+
+# Takes the system's states x₂ to x₂ + (x₂ − x₁)/15, x₁ being those at `full`.
+fn _falak_extrapolate(system: *FalakSystem, full): i64 {
+    var n = falak_system_len(system);
+    var k = 0;
+    while (k < _FALAK_STATE * n) {
+        var at = _falak_state_at(system, k);
+        var x2: f64 = load64(at);
+        var x1: f64 = load64(full + 8 * k);
+        var x: f64 = x2 + (x2 - x1) / 15.0;
+        store64(at, load64(&x));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Moves the system on by one step of a size that keeps the error in position within `options`, at most `dt`, which is
+# negative to go back in time. Puts two f64s at `out`: the time the system has moved by, and the step to ask for next,
+# 0.1 to 2 times the one taken. Both have the sign of `dt`.
+#
+# A step is tried whole and as two halves, and kept, as the two halves gave it, when every coordinate of the two agrees
+# within its tolerance; their difference is about 15 times the error. Otherwise the step is halved and tried again, down
+# to the least of |dt| and the larger of |dt|/2³⁰ and a microsecond. A step of that least size is kept whatever the
+# difference, if its result is finite: a tolerance below the rounding of the coordinates, 3·10⁻⁵ m at 1 au, cannot be
+# met. Velocities are not judged: their error is one of position a step later.
+#
+# When the first f64 is 0, nothing was done, the system is as it was, and the second is `dt`. That is the answer for a
+# `dt` that is 0, a NaN or an infinity, for options that are not valid, and where every step down to the least gives a
+# state that is not finite, as two bodies in one place do without softening. A loop towards a time must look for it, or
+# it never ends.
+#
+# Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with the system and `out` as they were.
+fn falak_nbody_step_adaptive_with(out, system: *FalakSystem, dt: f64, options: *FalakAdaptiveOptions): i64 {
+    var taken: f64 = 0.0;
+    var next: f64 = dt;
+    if (_falak_is_finite(dt) == 1 && dt != 0.0 && _falak_options_valid(options) == 1) {
+        var b: *FalakBuf = _falak_system_bodies(system);
+        var states = 8 * _FALAK_STATE;
+        var scratch: FalakBuf;
+        falak_buf_init(&scratch, b.owner);
+        var code = _falak_buf_reserve(&scratch, b.len, 2 * states + _FALAK_RK4_SCRATCH);
+        if (code != FALAK_ERR_NONE) { return code; }
+        var start = scratch.ptr;
+        var full = start + b.len * states;
+        taken, next = _falak_adapt(system, dt, options, start, full, full + b.len * states);
+        falak_buf_drop(&scratch);
+    }
+    store64(out, load64(&taken));
+    store64(out + 8, load64(&next));
+    return FALAK_ERR_NONE;
+}
+
+# The work of falak_nbody_step_adaptive_with, with room for the states at `start` and `full` and for a step at
+# `scratch`.
+fn _falak_adapt(system: *FalakSystem, dt: f64, options: *FalakAdaptiveOptions, start, full, scratch): (f64, f64) {
+    var sign: f64 = _falak_signum(dt);
+    var size: f64 = f64_abs(dt);
+    var halved: f64 = size / f64_from(1 << _FALAK_ADAPTIVE_MAX_HALVINGS);
+    var floor: f64 = _falak_max(halved, _FALAK_ADAPTIVE_MIN_STEP);
+    var least: f64 = _falak_min(size, floor);
+    _falak_states_save(system, start);
+    var h: f64 = size;
+    var attempt = 0;
+    while (attempt <= _FALAK_ADAPTIVE_MAX_HALVINGS) {
+        var at_floor = h <= least || attempt == _FALAK_ADAPTIVE_MAX_HALVINGS;
+        _falak_rk4(system, sign * h, scratch);
+        var finite = _falak_states_finite(system);
+        _falak_states_save(system, full);
+        _falak_states_restore(system, start);
+        _falak_rk4(system, sign * 0.5 * h, scratch);
+        _falak_rk4(system, sign * 0.5 * h, scratch);
+        if (_falak_states_finite(system) == 0) { finite = 0; }
+        var within, error, scale = _falak_step_error(system, full, options);
+        if (finite == 1 && (within == 1 || at_floor == 1)) {
+            if (options.extrapolate != 0) {
+                _falak_extrapolate(system, full);
+                finite = _falak_states_finite(system);
+            }
+            if (finite == 1) {
+                var next: f64 = 2.0 * h;
+                if (error > 0.0) {
+                    var root: f64 = _falak_powf(scale / error, 0.2);
+                    next = _FALAK_ADAPTIVE_SAFETY * h * root;
+                }
+                next = _falak_min(_falak_max(next, 0.1 * h), 2.0 * h);
+                next = _falak_max(next, least);
+                return (sign * h, sign * next);
+            }
+        }
+        _falak_states_restore(system, start);
+        if (at_floor == 1) { break; }
+        h = _falak_max(0.5 * h, least);
+        attempt = attempt + 1;
+    }
+    return (0.0, dt);
+}
+
+# The same with an absolute tolerance alone, `tolerance` (m), and no extrapolation.
+fn falak_nbody_step_adaptive(out, system: *FalakSystem, dt: f64, tolerance: f64): i64 {
+    var options: FalakAdaptiveOptions;
+    falak_adaptive_options_new(&options, tolerance, 0.0);
+    return falak_nbody_step_adaptive_with(out, system, dt, &options);
+}
+
+# ── a run of equal steps ────────────────────────────────────────────────────────────────────────────────────────────
+
+# What falak_nbody_evolve steps with.
+enum FalakIntegrator {
+    # falak_nbody_step_leapfrog: symplectic, of the second order.
+    FALAK_INTEGRATOR_LEAPFROG = 0;
+    # falak_nbody_step_rk4: of the fourth order, and not symplectic.
+    FALAK_INTEGRATOR_RK4 = 1;
+}
+
+# How many there are.
+const _FALAK_INTEGRATORS = 2;
+
+# An integrator's name, 1.1.0's variant.
+#must_use
+fn _falak_integrator_name(integrator): cstring {
+    match integrator {
+        FALAK_INTEGRATOR_LEAPFROG => { return "Leapfrog"; }
+        FALAK_INTEGRATOR_RK4 => { return "Rk4"; }
+        _ => { return "Unknown"; }
+    }
+}
+
+# 1 when the two are the same integrator.
+#must_use
+fn falak_integrator_eq(a, b): i64 {
+    return a == b;
+}
+
+# Appends an integrator's JSON, its name, to `out`. Returns FALAK_ERR_NONE, FALAK_ERR_INVALID_PARAMETER for a number
+# that is none, or FALAK_ERR_OUT_OF_MEMORY, each with `out` as it was.
+fn falak_integrator_to_json(integrator, out: *FalakBuf): i64 {
+    return _falak_json_write_variant(integrator, &_falak_integrator_name, _FALAK_INTEGRATORS, out);
+}
+
+# Reads the `n` bytes at `p` as the JSON of an integrator into the word at `out`. Returns FALAK_ERR_NONE, or
+# FALAK_ERR_DESERIALIZE or FALAK_ERR_OUT_OF_MEMORY with `out` as it was and the reason in `err`, which may be 0.
+fn falak_integrator_from_json(out, p, n, err: *FalakError): i64 {
+    return _falak_json_read_variant(out, p, n, err, &_falak_integrator_name, _FALAK_INTEGRATORS);
+}
+
+# Moves the system on by `total_time` in steps of `dt`, the last one shorter where they do not fit; a `total_time` of 0
+# takes none. Returns FALAK_ERR_NONE; or, with the system as it was, FALAK_ERR_NON_FINITE when either is a NaN or an
+# infinity; FALAK_ERR_INVALID_PARAMETER when `dt` is not positive, `total_time` is negative, the steps would be more
+# than 2⁵³, which an f64 does not count, or `integrator` is no FALAK_INTEGRATOR_*; or FALAK_ERR_OUT_OF_MEMORY.
+fn falak_nbody_evolve(system: *FalakSystem, total_time: f64, dt: f64, integrator, err: *FalakError): i64 {
+    #ifdef FALAK_LOGGING
+    _falak_span(SK_DEBUG, "falak::nbody::evolve");
+    defer { sakshi_span_exit_at(SK_DEBUG); }
+    #endif
+    var bad = FALAK_ERR_INVALID_PARAMETER;
+    var code = falak_require_finite(dt, "nbody::evolve: dt", err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    code = falak_require_finite(total_time, "nbody::evolve: total_time", err);
+    if (code != FALAK_ERR_NONE) { return code; }
+    if (dt <= 0.0) { return _falak_fail(err, bad, "time step must be positive, got {}", dt, 0); }
+    if (total_time < 0.0) { return _falak_fail(err, bad, "total time must be non-negative, got {}", total_time, 0); }
+    var steps: f64 = f64_ceil(total_time / dt);
+    if (steps > _FALAK_EVOLVE_MAX_STEPS) {
+        return _falak_fail(err, bad, "total_time / dt = {} steps is too many to integrate", steps, 0);
+    }
+    var step = &_falak_leapfrog;
+    match integrator {
+        FALAK_INTEGRATOR_LEAPFROG => {}
+        FALAK_INTEGRATOR_RK4 => { step = &_falak_rk4; }
+        _ => { return _falak_fail(err, bad, "evolve: no integrator has the number {i}", integrator, 0); }
+    }
+    var b: *FalakBuf = _falak_system_bodies(system);
+    var scratch: FalakBuf;
+    falak_buf_init(&scratch, b.owner);
+    code = _falak_buf_reserve(&scratch, b.len, _FALAK_RK4_SCRATCH);
+    if (code != FALAK_ERR_NONE) { return _falak_fail(err, code, "evolve: its scratch", 0, 0); }
+    var count = f64_to(steps);
+    var k = 0;
+    while (k < count) {
+        var left: f64 = total_time - f64_from(k) * dt;        # from k, not a running sum, which would drift
+        var h: f64 = _falak_min(dt, left);
+        if (h > 0.0) { fncall3(step, system, load64(&h), scratch.ptr); }
+        k = k + 1;
+    }
+    falak_buf_drop(&scratch);
+    return FALAK_ERR_NONE;
+}

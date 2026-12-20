@@ -1,0 +1,83 @@
+# nbody.bcyr — the twins of 1.1.0's criterion benches of N-body systems, with their inputs. The Rust column is
+# docs/benchmarks-rust-v-cyrius.md's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/json.cyr"
+include "src/nbody.cyr"
+
+const CALLS = 1024;       # calls a window
+const WINDOWS = 15;       # the least of these is the figure to read on a busy host
+
+var leo: i64[5];          # a FalakSystem
+var solar: i64[5];        # the same
+var options: i64[3];      # FalakAdaptiveOptions
+var out: f64[2];
+var sink = 0;
+
+# Makes `system` a body of this mass at rest and one `x` from it that moves at `speed`. Its state goes on from call to
+# call, as in 1.1.0.
+fn pair(system: *FalakSystem, mass: f64, x: f64, speed: f64, other: f64): i64 {
+    var bodies[144];
+    var still: FalakVec3;
+    var place: FalakVec3;
+    var along: FalakVec3;
+    _falak_vec3_set(&still, 0.0, 0.0, 0.0);
+    _falak_vec3_set(&place, x, 0.0, 0.0);
+    _falak_vec3_set(&along, 0.0, speed, 0.0);
+    falak_body_new(&bodies, &still, &still, mass);
+    falak_body_new(&bodies + sizeof(FalakBody), &place, &along, other);
+    return falak_system_new(system, &bodies, 2, 0.0, 0);
+}
+
+# One bench by number; 0 is the loop's floor.
+fn call(which): i64 {
+    if (which == 0) { return 0; }
+    if (which == 1) { return falak_nbody_step_leapfrog(&leo, 10.0); }
+    if (which == 2) { return falak_nbody_step_rk4(&leo, 10.0); }
+    return falak_nbody_step_adaptive_with(&out, &solar, 3600.0, &options);
+}
+
+# Times WINDOWS windows of CALLS calls of bench `which`.
+fn measure(name, which) {
+    var b = bench_new(name);
+    var w = 0;
+    while (w < WINDOWS) {
+        var i = 0;
+        bench_batch_start(b);
+        while (i < CALLS) {
+            sink = sink + call(which) + load64(&out);
+            i = i + 1;
+        }
+        bench_batch_stop(b, CALLS);
+        w = w + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# Runs the benches.
+# rust benches/benchmarks.rs: nbody_leapfrog_step(2), nbody_rk4_step(2), nbody_step_adaptive_with(2;extrapolated)
+fn main(): i64 {
+    alloc_init();
+    pair(&leo, 5972000000000000000000000.0, 7000000.0, f64_sqrt(398600000000000.0 / 7000000.0), 1.0);
+    pair(&solar, 1989000000000000000000000000000.0, 149600000000.0, 29780.0, 5972000000000000000000000.0);
+    falak_adaptive_options_new(&options, 0.001, 0.000000000001);
+    falak_adaptive_options_with_extrapolation(&options, &options, 1);
+    measure("nbody_floor", 0);
+    measure("nbody_leapfrog_step(2)", 1);
+    measure("nbody_rk4_step(2)", 2);
+    measure("nbody_step_adaptive_with(2;extrapolated)", 3);
+    if (sink == 1) { println("sink"); }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

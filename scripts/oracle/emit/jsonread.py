@@ -10,15 +10,21 @@ import re
 
 import mpfr_ref as M
 from model import jsontext as J
-from model import orbit
+from model import nbody, orbit
 from model.num import FalakError
 
 
 DEFAULTS = {(ty, name): 0.0 for ty, fields in J.STRUCTS.items() for name, t, attr in fields if attr}
 assert all(t == "f64" and attr == "serde(default)" for fields in J.STRUCTS.values() for _, t, attr in fields if attr)
-VALIDATED = {"OrbitalElements": lambda v: orbit.new(*v), "System": None}          # their readers check the values too; None: not modelled yet
+VALIDATED = {"OrbitalElements": lambda v: orbit.new(*v), "System": lambda v: system(*v)}          # their readers check the values too
 DEPTH = 128             # the open containers the port's parser allows (bayan's limit)
 ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+
+
+def system(bodies, softening_sq):
+    """The checks of System's reader."""
+    nbody.validate_bodies([nbody.Body(tuple(p), tuple(v), m, mu) for p, v, m, mu in bodies])
+    nbody.validate_softening_sq(softening_sq)
 
 
 class Refused(Exception):
@@ -282,8 +288,6 @@ class Reader:
         return out
 
     def read(self, ty):
-        if ty in VALIDATED and not VALIDATED[ty]:
-            raise ValueError(f"{ty}'s checks are not modelled yet")
         if ty in ("f64", "bool"):
             return getattr(self, ty)()
         if ty in J.INTS:

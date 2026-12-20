@@ -247,15 +247,10 @@ fn falak_maneuver_plan_eq(a: *FalakManeuverPlan, b: *FalakManeuverPlan): i64 {
 # Appends the plan as JSON to `out`. Returns FALAK_ERR_NONE, or FALAK_ERR_OUT_OF_MEMORY with `out` as it was.
 fn falak_maneuver_plan_to_json(plan: *FalakManeuverPlan, out: *FalakBuf): i64 {
     var before = out.len;
-    var n = falak_maneuver_plan_len(plan);
-    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "burns") | _falak_buf_cstr(out, "[");
-    var k = 0;
-    while (k < n && e == FALAK_ERR_NONE) {
-        if (k > 0) { e = e | _falak_buf_cstr(out, ","); }
-        e = e | falak_scheduled_burn_to_json(_falak_plan_burn(plan, k), out);
-        k = k + 1;
-    }
-    e = e | _falak_buf_cstr(out, "]}");
+    var b: *FalakBuf = _falak_plan_burns(plan);
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "burns");
+    e = e | _falak_json_put_list(out, b, &falak_scheduled_burn_to_json, sizeof(FalakScheduledBurn));
+    e = e | _falak_buf_cstr(out, "}");
     if (e != FALAK_ERR_NONE) { out.len = before; }
     return e;
 }
@@ -270,18 +265,8 @@ fn falak_maneuver_plan_from_json(out: *FalakManeuverPlan, p, n, err: *FalakError
     falak_buf_init(&fresh, old.owner);
     var r: FalakJson;
     var v = _falak_json_struct(&r, _falak_json_open(&r, p, n, err), 1);
-    var list = _falak_json_field(&r, v, 0, "burns");
-    _falak_json_array(&r, list, 0 - 1);
-    var size = sizeof(FalakScheduledBurn);
-    var count = 0;
-    if (r.code == FALAK_ERR_NONE) {
-        count = bayan_json_v_arr_len(list);
-        if (_falak_buf_reserve(&fresh, count, size) != FALAK_ERR_NONE) { _falak_json_no_room(&r); }
-    }
-    while (fresh.len < count && r.code == FALAK_ERR_NONE) {
-        _falak_json_scheduled_burn(&r, bayan_json_v_arr_get(list, fresh.len), fresh.ptr + fresh.len * size);
-        fresh.len = fresh.len + 1;
-    }
+    var burns = _falak_json_field(&r, v, 0, "burns");
+    _falak_json_list(&r, burns, &_falak_json_scheduled_burn, sizeof(FalakScheduledBurn), &fresh);
     var e = _falak_json_close(&r);
     if (e != FALAK_ERR_NONE) {
         falak_buf_drop(&fresh);

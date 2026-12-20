@@ -8,9 +8,9 @@ plan §9). Speed is measured, never gated; a claim of a speedup carries its numb
 "folded" and a twin has nothing to be compared with.
 
 **Method for the twins**: the least of five runs on one pinned core, less a floor (the same loop with no call). A run counts only if
-other processes used under 3 % of the host while it ran. All 27 were taken on 2026-12-19 at cyrius 6.7.23; their minima
-spread by 1 to 6 % from run to run. 6.7.23 keeps the values of a float expression in registers, which took 21 to 38 % off most of them and 6 to 44 %
-off the rest. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
+other processes used under 3 % of the host while it ran. All 33 were taken on 2026-12-19 at cyrius 6.7.23; their minima
+spread by 1 to 9 % from run to run. 6.7.23 keeps the values of a float expression in registers, which took 21 to 38 % off most of those also taken at
+6.7.22 and 6 to 44 % off the rest. Most of the cost is the correctly rounded sines ([P6](development/port-parity.md)), the price of the same bits on every target.
 
 Figures are ns per call. "—" is a twin not yet landed.
 
@@ -26,7 +26,7 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `hohmann(LEO→GEO)` | 10.9 | 52 (4.7×) |
 | `bi_elliptic` | 16.2 | 78 (4.8×) |
 | `plane_change` | 9.0 | 99 (11.0×) |
-| `lambert(90°)` | 96.8 | — |
+| `lambert(90°)` | 96.8 | 1,309 (13.5×) |
 | `perifocal_to_eci` | folded | 275 |
 | `ecef_to_geodetic` | 159 | 1,148 (7.2×) |
 | `calendar_to_jd` | 8.6 | 18 (2.0×) |
@@ -36,13 +36,13 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `j2_acceleration` | folded | 16 |
 | `propellant_mass_fraction` | 7.4 | 75 (10.2×) |
 | `escape_delta_v` | 8.0 | 40 (5.0×) |
-| `nbody_leapfrog_step(2)` | 53.1 | — |
-| `nbody_rk4_step(2)` | 149 | — |
+| `nbody_leapfrog_step(2)` | 53.1 | 240 (4.5×) |
+| `nbody_rk4_step(2)` | 149 | 558 (3.7×) |
 | `stellar_mass_to_mu` | folded | 2 |
 | `orbital_to_gravity_force` | folded | 6 |
 | `solve_kepler_elliptic(e=0.999;M=0.03)` | 147 | 1,081 (7.4×) |
 | `solve_kepler_hyperbolic(e=2;M=100)` | 106 | 1,032 (9.7×) |
-| `lambert(300d;heliocentric)` | 400 | — |
+| `lambert(300d;heliocentric)` | 400 | 3,024 (7.6×) |
 | `precess_j2000_to_date` | 30.8 | 306 (9.9×) |
 | `nutation` | 147 | 991 (6.7×) |
 | `rise_transit_set` | 61.7 | 468 (7.6×) |
@@ -53,8 +53,8 @@ Figures are ns per call. "—" is a twin not yet landed.
 | `osculating_to_mean_brouwer` | 226 | — |
 | `mean_to_osculating` | 413 | — |
 | `propagate::encke_rectified(1d;dt=60;J2;1e-3)` | 402,990 | — |
-| `lambert_multi_rev(N=1;100deg)` | 1,123 | — |
+| `lambert_multi_rev(N=1;100deg)` | 1,123 | 5,597 (5.0×) |
 | `combined_maneuver_optimal(LEO->GEO;28.5deg)` | 383 | 4,713 (12.3×) |
 | `planetary_position(Mars)` | 157 | 1,170 (7.5×) |
-| `nbody_step_adaptive_with(2;extrapolated)` | 548 | — |
+| `nbody_step_adaptive_with(2;extrapolated)` | 548 | 2,375 (4.3×) |
 | `barnes_hut_with(200;theta=0.5;Barnes)` | 209,910 | — |

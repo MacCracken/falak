@@ -31,12 +31,32 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | The pin to cyrius 6.7.23 | done 2026-12-19 (7ee4349) |
 | M4 part 2: maneuvers, and the milestone's close | done 2026-12-19 (be39ab3). **M4 is complete**; A29 accepted |
 | M5 part 1: transfers between circular orbits | done 2026-12-19 (a0d7ce6) |
-| M5 part 2: Lambert's problem, single and multi-revolution, and the milestone's close | done 2026-12-19, to be committed. **M5 is complete** |
-| M6: N-body | next |
+| M5 part 2: Lambert's problem, single and multi-revolution, and the milestone's close | done 2026-12-19 (0f51fd8). **M5 is complete** |
+| M6 part 1: bodies and systems, direct gravity, the integrators | done 2026-12-19, to be committed |
+| M6 part 2: the Barnes–Hut tree, and the milestone's close | next |
 | M7–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M6 part 1, 2026-12-19
+
+- **`src/nbody.cyr`**: bodies and the systems that own them, with their energies, centre of mass and JSON; the pull of every body on every other; leapfrog,
+  Runge and Kutta's method, the same with its step controlled, and runs of equal steps. 45 of M6's 53 items. No new row of
+  [ADR 007](../adr/007-port-api-divergences.md): the functions that allocate return a code, as rows 7 and 8 have it.
+- **The formulas lose nothing.** Held to the exact values far past the gate's own range (bodies a metre apart at 10¹³ m, pulls that cancel, forty bodies, and
+  sizes from 10⁻⁹⁵ to 10⁹⁶ m), the worst of 5,050 rows is 1.6 of K = 16. So 1.1.0's formulas port as they are, and the port gives the bits that 1.0.1
+  recorded in its own tests: 216 controlled steps by either function.
+- **Less memory, the same bits**: a Runge–Kutta step adds the stages' rates up as it goes, in 1.1.0's order, where 1.1.0 keeps all four. A run allocates once,
+  not at every step, and what runs out of memory leaves the system as it was.
+- **1,798 golden rows** for `nbody`, most of them an integrator's steps and runs: every branch of the step control from both sides, each refusal with its text, and runs of up to
+  100 steps. The reader of a system's JSON is checked by the rules that make one.
+- **Planted faults**: 100. Twenty-one were missed at first. Ten change no result. The other eleven are caught now, three of them by rows that were built for it: a
+  whole step that passes through another body where its two halves do not, the reverse, and an extrapolation that overflows when neither of its two results does.
+- **The gate**: all 56 steps pass in 318 s, none skipped; 100 % of the 226 public functions run.
+- **Three benches**: a leapfrog step of two bodies takes 240 ns, a Runge–Kutta step 558 ns and a controlled one 2.4 µs, 3.7 to 4.5 times Rust's, with no
+  transcendental but the fifth root. Lambert's three are timed too now: 1.3, 3.0 and 5.6 µs, 5 to 14 times
+  ([benchmarks](../benchmarks-rust-v-cyrius.md)).
 
 ### M5 part 2, 2026-12-19
 
@@ -54,8 +74,7 @@ before any module is written** (plan §5).
   that is infinite with no NaN beside it.
 - **The gate**: all 56 steps pass in 500 s on a busy host, none skipped; 100 % of the 191 public functions run. The first run failed on two
   long lines in the generated replay, which the generator wraps now.
-- **Its three benches are ported and not timed yet**: other sessions kept the host busy, and a figure counts only from a
-  quiet one. They are to be taken with M6's.
+- **Its three benches** were timed with M6 part 1, when the host was quiet.
 - **M5 closes** with its surface at 42 of 42, its 52 Rust tests and its 7 benches. Five more tests of Lambert's problem fly their solutions with
   `propagate`, and come with M7.
 
@@ -357,15 +376,15 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: twenty-three modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+- **Cyrius port**: twenty-four modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
   `owned`, `error`, `logging`, `json`, `orbit`, `kepler`, `nutation_data` (generated), `frame`, `ephemeris_data` (generated), `ephemeris`, `perturbation`,
-  `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert` and `bridge`.
+  `cr3bp`, `maneuver`, `transfer`, `lambert_data` (generated), `lambert`, `nbody` and `bridge`.
 
 ## Tests
 
-1,578 assertions in seventeen suites, the same on the three targets: `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
-`frame` 66, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `numtext` 60, `orbit` 60, `parity` 18, `perturbation` 48,
-`state` 86, `transfer` 143. They replay 52,698 golden rows. Two fuzz harnesses. The Rust test ledger stands at 269 of 403 (389 unit, 5 integration,
+1,867 assertions in eighteen suites, the same on the three targets: `bridge` 35, `cr3bp` 58, `crmath` 192, `ephemeris` 240, `foundation` 126,
+`frame` 66, `kepler` 54, `lambert` 191, `logging` 48, `maneuver` 137, `mathx` 16, `nbody` 288, `numtext` 60, `orbit` 60, `parity` 19, `perturbation` 48,
+`state` 86, `transfer` 143. They replay 54,664 golden rows. Two fuzz harnesses. The Rust test ledger stands at 303 of 403 (389 unit, 5 integration,
 9 doc).
 
 ## Dependencies
@@ -379,5 +398,4 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M6**: `nbody`. Bodies and systems that own them, the leapfrog, Runge–Kutta and adaptive steps, energies and momenta, and the Barnes–Hut tree as a
-node arena: 53 items of the surface.
+**M6 part 2**: the Barnes–Hut tree as a node arena, with both opening criteria: the last 8 of M6's 53 items, 14 tests and 2 benches.
