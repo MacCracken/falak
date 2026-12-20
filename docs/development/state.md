@@ -20,13 +20,34 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | M0 part 3: the constants audit P3 against its sources, and ERFA with P8 | done 2026-12-19 (5fbc7af); A1–A12 accepted |
 | M0 part 4: the truth model and the conflict sweep P4, which fixes K; P5, P6 | done 2026-12-19 (7c05e81); A13–A26 accepted; the timings wait for a quiet host |
 | M0 part 5: `gates.sh`, the ledgers, the upstream review; CI runs the gates | done 2026-12-19 (c1f2be6). **M0 is complete** |
-| M1 part 1: the constants, the math primitives, the vector records and a number's text; the first bundle; the golden replay | done 2026-12-19, to be committed |
-| M1 part 2: owned arrays, the errors with Rust's text, the JSON parts | next |
-| M1 part 3: logging, and the milestone's close | — |
+| M1 part 1: the constants, the math primitives, the vector records and a number's text; the first bundle; the golden replay | done 2026-12-19 (1076261) |
+| M1 part 2: owned arrays, the errors with Rust's text, the JSON parts | done 2026-12-19, to be committed |
+| M1 part 3: logging, and the milestone's close | next |
 | M2–M9 | — |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### M1 part 2, 2026-12-19
+
+- **`src/owned.cyr`**: `FalakBuf`, an owned growable array whose refused allocation is a code, and `FalakRegion`, scratch memory that goes
+  back at once. Both are tara's.
+- **`src/error.cyr`**: the codes, 1.1.0's six variants and the port's three; `FalakError` with Rust's text, which is read from the spec's own
+  `#[error("…")]` attributes and compared byte for byte; and the four checks of `error.rs`. A message is written as Rust has it, `"mu must be
+  positive, got {}"`, with at most four values, which is the most 1.1.0 uses.
+- **`src/json.cyr`**: the parts of every codec, writers and readers, by serde's rules ([ADR 010](../adr/010-json-byte-compatible-with-1x.md)).
+  Fifteen of the 28 structs are numbers and vectors alone, and each of those will be one line, its shape.
+- **The first nine Rust tests are ported**, `error.rs`'s. The surface of M1 stands at 13 of 15; logging has the other two.
+- **The golden replay** is at 18,154 rows on the three targets. The module `json` has 3,377 documents, 1,600 of them refused; nine whole types are among
+  them, read by codecs the suite writes out until their modules land.
+- **Fuzzing**: 60,000 damaged documents, a quarter of them with memory that runs out. None leaves a block behind, and what is read writes back
+  the same bytes.
+- **Planted faults**: 64. The first run missed five. Four were gaps, closed with new tests: a size whose bytes wrap round to a few, memory that runs
+  out inside a message (twice), and a variant's name with a NUL after it. The fifth removed a line that did nothing, and the line is gone.
+- **Register rows 18 to 20** ([ADR 007](../adr/007-port-api-divergences.md)): an error's message without memory, and two things that serde reads and
+  the port refuses.
+- **The gate**: all 56 steps pass in 328 s, none skipped. It has two changes: coverage now runs (100 % of the 11 public functions), and a
+  bundle that uses a name nothing defines fails. `distlib --check` only warns of one.
 
 ### M1 part 1, 2026-12-19
 
@@ -158,17 +179,17 @@ before any module is written** (plan §5).
 ## Source
 
 - **Rust spec**: 17,453 lines at `rust-old/`, of which 5,155 are library code. Frozen.
-- **Cyrius port**: six modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3` and `numtext`. No
-  public function yet.
+- **Cyrius port**: nine modules in `dist/falak.cyr`: `constants` and `crmath_data` (generated), `crmath_ext`, `mathx`, `vec3`, `numtext`,
+  `owned`, `error` and `json`.
 
 ## Tests
 
-274 assertions in four suites, the same on the three targets: `crmath` 192, `mathx` 16, `numtext` 60, `parity` 6 over 14,129 golden rows. One fuzz
-harness. The Rust test ledger stands at 0 of 403 (389 unit, 5 integration, 9 doc).
+403 assertions in five suites, the same on the three targets: `crmath` 192, `foundation` 126, `mathx` 16, `numtext` 60, `parity` 9 over 18,154 golden
+rows. Two fuzz harnesses. The Rust test ledger stands at 9 of 403 (389 unit, 5 integration, 9 doc).
 
 ## Dependencies
 
-stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita, bayan; for tests, assert and bench.
+stdlib only: string, fmt, alloc, vec, str, syscalls, io, math, ganita, bayan, freelist; for tests, assert and bench.
 
 ## Consumers
 
@@ -177,6 +198,6 @@ the repairs are done (plan §12).
 
 ## Next
 
-**M1 part 2**: owned arrays with `_init`, `_drop` and `_clone`; the `FALAK_ERR_*` codes and `FalakError` with Rust's text, and the four checks of
-`error.rs`; the JSON parts every codec is made of. Then part 3: logging. The timings of P1 and P6 are repeated before M2 records the first
-twin, when the host is quiet.
+**M1 part 3**: logging, under `-D FALAK_LOGGING` (D14): `falak_log_init`, `falak_log_init_with_level`, `FALAK_LOG`, and the spans and events the
+modules will call. Then the milestone closes. The timings of P1 and P6 are repeated before M2 records the first twin, when the host is
+quiet.

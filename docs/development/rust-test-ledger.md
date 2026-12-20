@@ -5,11 +5,11 @@
 > gets a twin named the same way, and every example a counterpart in `docs/examples/`. Each is due when its module
 > lands; a test that calls a later module waits for that one.
 
-**0 of 403 tests, 0 of 42 benches, 0 of 5 examples accounted for**.
+**9 of 403 tests, 0 of 42 benches, 0 of 5 examples accounted for**.
 
 | Milestone | Tests | Benches | Examples |
 |---|---:|---:|---:|
-| M1 | 0 of 10 |  |  |
+| M1 | 9 of 10 |  |  |
 | M2 | 0 of 52 | 0 of 9 |  |
 | M3 | 0 of 82 | 0 of 9 |  |
 | M4 | 0 of 73 | 0 of 5 |  |
@@ -98,15 +98,15 @@
 | `src/ephemeris.rs` | `eclipse_conical_sun_radius_seen_from_satellite` | M3 | — |
 | `src/ephemeris.rs` | `eclipse_conical_inside_body_radius_is_finite` | M3 | — |
 | `src/ephemeris.rs` | `standard_refraction_value` | M3 | — |
-| `src/error.rs` | `require_finite_accepts_normal` | M1 | — |
-| `src/error.rs` | `require_finite_rejects_nan` | M1 | — |
-| `src/error.rs` | `require_finite_rejects_infinity` | M1 | — |
-| `src/error.rs` | `require_all_finite_rejects_first_bad` | M1 | — |
-| `src/error.rs` | `ensure_finite_passes_through` | M1 | — |
-| `src/error.rs` | `ensure_finite_catches_nan` | M1 | — |
-| `src/error.rs` | `ensure_finite_catches_infinity` | M1 | — |
-| `src/error.rs` | `require_finite_vec3_ok` | M1 | — |
-| `src/error.rs` | `require_finite_vec3_catches_nan` | M1 | — |
+| `src/error.rs` | `require_finite_accepts_normal` | M1 | `tests/foundation.tcyr:186` |
+| `src/error.rs` | `require_finite_rejects_nan` | M1 | `tests/foundation.tcyr:186` |
+| `src/error.rs` | `require_finite_rejects_infinity` | M1 | `tests/foundation.tcyr:186` |
+| `src/error.rs` | `require_all_finite_rejects_first_bad` | M1 | `tests/foundation.tcyr:187` |
+| `src/error.rs` | `ensure_finite_passes_through` | M1 | `tests/foundation.tcyr:187` |
+| `src/error.rs` | `ensure_finite_catches_nan` | M1 | `tests/foundation.tcyr:187` |
+| `src/error.rs` | `ensure_finite_catches_infinity` | M1 | `tests/foundation.tcyr:188` |
+| `src/error.rs` | `require_finite_vec3_ok` | M1 | `tests/foundation.tcyr:188` |
+| `src/error.rs` | `require_finite_vec3_catches_nan` | M1 | `tests/foundation.tcyr:188` |
 | `src/frame.rs` | `perifocal_eci_identity` | M3 | — |
 | `src/frame.rs` | `perifocal_eci_roundtrip` | M3 | — |
 | `src/frame.rs` | `perifocal_eci_roundtrip_nonzero_w` | M3 | — |

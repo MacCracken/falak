@@ -1,0 +1,205 @@
+# parity_json.cyr — how tests/parity.tcyr replays the golden module `json`: what serde_json writes, and what it reads.
+#
+# A document is read by the port and written back, and the text must be the row's. The whole types here have their
+# codecs written out from the parts of src/json.cyr, in every form a codec takes. When a type's module lands, its own
+# codec takes the place of the one here.
+
+# The enum Planet's names.
+fn _par_planet_name(k): cstring {
+    match k {
+        0 => { return "Mercury"; }
+        1 => { return "Venus"; }
+        2 => { return "Earth"; }
+        3 => { return "Mars"; }
+        4 => { return "Jupiter"; }
+        5 => { return "Saturn"; }
+        _ => { return "Unknown"; }
+    }
+    return "Unknown";
+}
+
+# The shape of a type of numbers and vectors alone, or 0.
+#must_use
+fn _par_shape(ty, n): i64 {
+    if (_par_eq(ty, n, "Geodetic") == 1) { return "1latitude\01longitude\01altitude\0"; }
+    if (_par_eq(ty, n, "StateVector") == 1) { return "3position\03velocity\0"; }
+    if (_par_eq(ty, n, "ImpulsiveBurn") == 1) { return "3delta_v\01magnitude\0"; }
+    if (_par_eq(ty, n, "LagrangePoints") == 1) { return "3l1\03l2\03l3\03l4\03l5\0"; }
+    if (_par_eq(ty, n, "CombinedManeuver") == 1) {
+        return "1delta_v\01separate_delta_v\01savings\01v_initial\01v_final\0"
+            + "ddelta_v1\0ddelta_v2\0dinclination_change_1\0dinclination_change_2\0";
+    }
+    return 0;
+}
+
+# Body: two vectors, a number and an Option at the end.
+fn _par_json_body(r: *FalakJson, v, out: *FalakBuf): i64 {
+    var at: f64[6];
+    v = _falak_json_struct(r, v, 4);
+    _falak_json_vec3(r, _falak_json_field(r, v, 0, "position"), &at);
+    _falak_json_vec3(r, _falak_json_field(r, v, 1, "velocity"), &at + 24);
+    var mass: f64 = _falak_json_f64(r, _falak_json_field(r, v, 2, "mass"));
+    var some, mu = _falak_json_f64_option(r, v, 3, "mu");
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "position") | _falak_json_put_f64_array(out, &at, 3);
+    e = e | _falak_json_put_key(out, "velocity") | _falak_json_put_f64_array(out, &at + 24, 3);
+    e = e | _falak_json_put_key(out, "mass") | _falak_json_put_f64(out, mass);
+    return e | _falak_json_put_key(out, "mu") | _falak_json_put_option(out, some, mu) | _falak_buf_cstr(out, "}");
+}
+
+# AdaptiveOptions: two numbers and a bool.
+fn _par_json_options(r: *FalakJson, v, out: *FalakBuf): i64 {
+    v = _falak_json_struct(r, v, 3);
+    var a: f64 = _falak_json_f64(r, _falak_json_field(r, v, 0, "abs_tol"));
+    var b: f64 = _falak_json_f64(r, _falak_json_field(r, v, 1, "rel_tol"));
+    var c = _falak_json_bool(r, _falak_json_field(r, v, 2, "extrapolate"));
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "abs_tol") | _falak_json_put_f64(out, a);
+    e = e | _falak_json_put_key(out, "rel_tol") | _falak_json_put_f64(out, b) | _falak_json_put_key(out, "extrapolate");
+    return e | _falak_json_put_bool(out, c) | _falak_buf_cstr(out, "}");
+}
+
+# LambertMultiRev: a count, and two records within it.
+fn _par_json_multi_rev(r: *FalakJson, v, out: *FalakBuf): i64 {
+    var shape = "3v1\03v2\0";
+    var short: f64[6];
+    var long: f64[6];
+    v = _falak_json_struct(r, v, 3);
+    var n = _falak_json_int(r, _falak_json_field(r, v, 0, "revolutions"), 0, _FALAK_U32_MAX);
+    _falak_json_record(r, _falak_json_field(r, v, 1, "short_period"), &short, shape);
+    _falak_json_record(r, _falak_json_field(r, v, 2, "long_period"), &long, shape);
+    var e = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "revolutions") | _falak_buf_int(out, n);
+    e = e | _falak_json_put_key(out, "short_period") | _falak_json_put_record(out, &short, shape);
+    e = e | _falak_json_put_key(out, "long_period") | _falak_json_put_record(out, &long, shape);
+    return e | _falak_buf_cstr(out, "}");
+}
+
+# A `Vec` of rows of `width` f64s, or for a width of 0 of u32s.
+fn _par_json_vec(r: *FalakJson, v, width, out: *FalakBuf): i64 {
+    var b: FalakBuf;
+    var e = falak_buf_init(&b, 0);
+    if (width == 0) {
+        _falak_json_int_array(r, v, 0, _FALAK_U32_MAX, &b);
+        e = _falak_json_put_int_array(out, b.ptr, b.len);
+    } elif (width == 1) {
+        _falak_json_f64_array(r, v, 1, &b);
+        e = _falak_json_put_f64_array(out, b.ptr, b.len);
+    } else {
+        _falak_json_f64_array(r, v, width, &b);
+        e = _falak_json_put_rows(out, b.ptr, b.len, width);
+    }
+    falak_buf_drop(&b);
+    return e;
+}
+
+# Reads the node `v` as the type that the `n` bytes at `ty` name and writes it to `out`: 1, or 0 for another type.
+fn _par_json_type(r: *FalakJson, v, ty, n, out: *FalakBuf): i64 {
+    if (_par_eq(ty, n, "Body") == 1) { return 1 | _par_json_body(r, v, out); }
+    if (_par_eq(ty, n, "AdaptiveOptions") == 1) { return 1 | _par_json_options(r, v, out); }
+    if (_par_eq(ty, n, "LambertMultiRev") == 1) { return 1 | _par_json_multi_rev(r, v, out); }
+    if (_par_eq(ty, n, "Vec<f64>") == 1) { return 1 | _par_json_vec(r, v, 1, out); }
+    if (_par_eq(ty, n, "Vec<[f64;3]>") == 1) { return 1 | _par_json_vec(r, v, 3, out); }
+    if (_par_eq(ty, n, "Vec<[f64;2]>") == 1) { return 1 | _par_json_vec(r, v, 2, out); }
+    if (_par_eq(ty, n, "Vec<u32>") == 1) { return 1 | _par_json_vec(r, v, 0, out); }
+    if (_par_eq(ty, n, "bool") == 1) { return 1 | _falak_json_put_bool(out, _falak_json_bool(r, v)); }
+    if (_par_eq(ty, n, "[f64;3]") == 1) {
+        var at: f64[3];
+        _falak_json_vec3(r, v, &at);
+        return 1 | _falak_json_put_f64_array(out, &at, 3);
+    }
+    if (_par_eq(ty, n, "Option<f64>") == 1) {
+        if (bayan_json_v_is_null(v)) { return 1 | _falak_json_put_option(out, 0, 0.0); }
+        return 1 | _falak_json_put_option(out, 1, _falak_json_f64(r, v));
+    }
+    return 0;
+}
+
+# Reads the `len` bytes at `p` as a type and writes it to `out`: (1, the read's code), or (0, 0) for a type that is not
+# here. A record of numbers and an enum go through the calls a `_from_json` makes.
+fn _par_codec(ty, n, p, len, err: *FalakError, out: *FalakBuf): (i64, i64) {
+    var e = FALAK_ERR_NONE;
+    var shape = _par_shape(ty, n);
+    if (shape != 0) {
+        var rec: f64[_FALAK_JSON_CELLS];
+        e = _falak_json_read_record(&rec, shape, p, len, err);
+        if (e == FALAK_ERR_NONE) { e = _falak_json_put_record(out, &rec, shape); }
+        return (1, e);
+    }
+    if (_par_eq(ty, n, "Planet") == 1) {
+        var k = 0;
+        e = _falak_json_read_variant(&k, p, len, err, &_par_planet_name, 6);
+        if (e == FALAK_ERR_NONE) { e = _falak_json_write_variant(k, &_par_planet_name, 6, out); }
+        return (1, e);
+    }
+    var r: FalakJson;
+    var known = _par_json_type(&r, _falak_json_open(&r, p, len, err), ty, n, out);
+    e = _falak_json_close(&r);
+    if (known == 0) { return (0, 0); }
+    return (1, e);
+}
+
+# Records a refused document, by the code in its error record, which must say why.
+fn _par_got_refusal(e, err: *FalakError): i64 {
+    var name = "no reason given";
+    if (err.code == e && err.msg.len > 0) { name = falak_error_name(e); }
+    return _par_got_bytes(69, name, strlen(name));
+}
+
+# What serde_json writes, `to_string<T>`.
+fn _par_json_write(fp, n, out: *FalakBuf): i64 {
+    var len = 0;
+    if (_par_eq(fp, n, "serde_json::to_string<f64>") == 1) {
+        return 1 | _falak_json_put_f64(out, load64(&_par_in_val));
+    }
+    if (_par_eq(fp, n, "serde_json::to_string<String>") == 1) {
+        var text = _par_in_text(0, &len);
+        return 1 | _falak_json_put_text(out, text, len);
+    }
+    return 0;
+}
+
+# What serde_json reads, `from_str<T>`: a scalar, or a document of a type written back.
+fn _par_json_read(fp, n, err: *FalakError, out: *FalakBuf): i64 {
+    if (n < 23 || memeq(fp, "serde_json::from_str<", 21) == 0) { return 0; }
+    var len = 0;
+    var p = _par_in_text(0, &len);
+    var r: FalakJson;
+    var e = FALAK_ERR_NONE;
+    var ty = fp + 21;
+    var most = 0;
+    if (_par_eq(ty, n - 22, "u32") == 1) { most = _FALAK_U32_MAX; }
+    if (_par_eq(ty, n - 22, "usize") == 1) { most = _FALAK_USIZE_MAX; }
+    if (_par_eq(ty, n - 22, "f64") == 1) {
+        var x: f64 = _falak_json_f64(&r, _falak_json_open(&r, p, len, err));
+        e = _falak_json_close(&r);
+        if (e == FALAK_ERR_NONE) { _par_got_f(x); }
+    } elif (most > 0) {
+        var k = _falak_json_int(&r, _falak_json_open(&r, p, len, err), 0, most);
+        e = _falak_json_close(&r);
+        if (e == FALAK_ERR_NONE) { _par_got(105, k); }
+    } elif (_par_eq(ty, n - 22, "String") == 1) {
+        _falak_json_text_into(&r, _falak_json_open(&r, p, len, err), out);
+        e = _falak_json_close(&r);
+        if (e == FALAK_ERR_NONE) { _par_got_buf(out); }
+    } else {
+        var known, code = _par_codec(ty, n - 22, p, len, err, out);
+        if (known == 0) { return 0; }
+        e = code;
+        if (e == FALAK_ERR_NONE) { _par_got_buf(out); }
+    }
+    if (e != FALAK_ERR_NONE) { _par_got_refusal(e, err); }
+    return 1;
+}
+
+# json: both ways, each row leaving no block behind.
+fn _par_json(fp, n): i64 {
+    var live = fl_live_count();
+    var err: FalakError;
+    var out: FalakBuf;
+    falak_error_init(&err, 0);
+    falak_buf_init(&out, 0);
+    var known = _par_json_write(fp, n, &out);
+    if (known == 1) { _par_got_buf(&out); } else { known = _par_json_read(fp, n, &err, &out); }
+    falak_error_drop(&err);
+    falak_buf_drop(&out);
+    if (fl_live_count() != live) { _par_got(105, 0); }
+    return known;
+}

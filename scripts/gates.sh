@@ -165,6 +165,9 @@ run build 'OK \(' cyrius build src/main.cyr build/falak
 clean build
 run scaffold-runs '^falak ready$' ./build/falak
 run distlib-check 'current: dist/falak.cyr' cyrius distlib --check
+if grep -q 'undefined' "$OUT/steps/distlib-check.out"; then # it only warns, and a consumer would meet it at a call
+    fail "distlib-check (the bundle uses a name nothing defines)" "$OUT/steps/distlib-check.out"
+fi
 # The bundle as a consumer takes it: included alone, built without a warning, and run on each target, with events and without.
 printf 'include "dist/falak.cyr"\n\nalloc_init();\nprintln("falak bundle ready");\nsys_exit_group(0);\n' > "$OUT/consumer.cyr"
 for t in elf aarch64 pe; do
@@ -210,11 +213,7 @@ run bench '^=== [1-9][0-9]* passed, 0 failed ===$' cyrius bench
 clean bench
 run fuzz '^=== [1-9][0-9]* passed, 0 failed ===$' cyrius fuzz --poison=ab --bounds
 clean fuzz
-if grep -qE '^(public |pub )?fn falak_' src/*.cyr; then
-    run coverage 'Functions executed' cyrius coverage --exec --min 80
-else
-    skip "cyrius coverage --exec --min 80 (no public fn in src/ until M1 part 2, the errors)"
-fi
+run coverage 'Functions executed' cyrius coverage --exec --min 80
 run audit 'ok: lint clean' cyrius audit
 
 # ── 6. What the run must not have changed ───────────────────────────────────────────────────────────────────────────

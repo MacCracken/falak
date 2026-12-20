@@ -16,6 +16,10 @@ The port to Cyrius, which ships as 2.0.0 ([port plan](docs/development/falak-por
   - **mathx** — every transcendental falak calls, correctly rounded (7,450,473 arguments on each of three targets), and Rust's float rules.
   - **vec3** — the records `FalakVec3` and `FalakSynodicState`, for 1.1.0's `[f64; 3]` and `SynodicState`.
   - The golden replay `tests/parity.tcyr`: 14,129 rows, bit for bit on three targets.
+- **M1 part 2, the errors and the parts that own memory or read JSON**:
+  - **error** — the `FALAK_ERR_*` codes, `FalakError` with 1.1.0's text byte for byte, and `falak_require_finite`, `falak_require_all_finite`, `falak_require_finite_vec3` and `falak_ensure_finite`.
+  - **owned** — `FalakBuf`, an owned growable array. A refused allocation is a code, where Rust aborts.
+  - **json** — the parts of the 32 codecs, byte-compatible with 1.x in both directions ([ADR 010](docs/adr/010-json-byte-compatible-with-1x.md)).
 - **crmath_ext** — correctly rounded `sinh`, `cosh`, `asinh` and `atanh`, which ganita does not have yet ([ADR 009](docs/adr/009-correct-rounding-and-rust-float-semantics.md)).
 - **numtext** — Rust's text of an f64 in 1.1.0's messages: `{}`, `{:.N}` and `{:.Ne}`.
 - ADRs 006–011: the port and its decisions, the divergence register, the two accuracy gates, correct rounding, JSON compatibility, and the perturbation callback's shape.

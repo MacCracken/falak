@@ -34,6 +34,9 @@ nor a row fails the surface gate. `docs/guides/migration-2.0.md` (M9) is written
 | 15 | a float read from JSON can be off in the last place, because serde_json was built without `float_roundtrip` (measured by tara, its ADR 002 row 15) | correctly rounded, so every value written reads back to the bit | class A |
 | 16 | `propagate::f`, `nbody::f`, `cr3bp::f`, and every other `module::f` | `falak_propagate_f`, `falak_nbody_f`, `falak_cr3bp_f`: these modules' names say what their functions work on. The others drop theirs: `falak_hohmann`, `falak_gmst` (D5) | the surface gate, which lists every name |
 | 17 | the aliases `MassRatio` (an `f64`) and `Result` | not carried: an `f64`, and row 2 | — |
+| 18 | building an error's message aborts the process when memory runs out | the code stands and the message is empty | `tests/foundation.tcyr` |
+| 19 | in a JSON member the type does not have, serde_json passes over a lone surrogate escape and nesting of any depth | such a document is refused when a string in it holds a lone surrogate escape, or past 128 open containers (bayan's limits) | golden rows, class A |
+| 20 | a `usize` read from JSON (`TransferTrajectory.burns`' indices) goes up to 2⁶⁴ − 1 | up to 2⁶³ − 1; a larger one is refused as out of range (row 10). No array is that long | golden rows, class A |
 
 ### Accuracy
 

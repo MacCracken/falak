@@ -1,0 +1,208 @@
+# json.fcyr — damaged JSON through the parts of src/json.cyr, under `cyrius fuzz --poison=ab --bounds`.
+#
+# Each input is a document with a few bytes changed, cut short, or random bytes. A document that is read is written back
+# and read again to the same bytes; a refused one gives a reason and leaves the output as it was; and neither leaves a
+# block behind. One input in four is read with memory that runs out. Values are parity.tcyr's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath_ext.cyr"
+include "src/mathx.cyr"
+include "src/vec3.cyr"
+include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/json.cyr"
+
+const ROUNDS = 60000;
+const ROOM = 600;
+const FORMS = 5;
+
+var state = 0x2545F4914F6CDD1D;
+var bad = 0;
+var read = 0;
+var short_of = 0;
+
+# The next pseudo-random integer in 0 to n - 1 (xorshift64*).
+fn below(n): i64 {
+    state = state ^ (state >> 12);
+    state = state ^ (state << 25);
+    state = state ^ (state >> 27);
+    return ((state * 0x2545F4914F6CDD1D) >> 1) % n;
+}
+
+# Counts a broken promise, and says which the first few times.
+fn expect(held, what: cstring): i64 {
+    if (held == 1) { return 0; }
+    bad = bad + 1;
+    if (bad <= 10) { println(what); }
+    return 0;
+}
+
+# The documents of each form to start from, two each.
+fn seed(k): cstring {
+    match k {
+        0 => { return "{\"position\":[1.5,-2.25e-3,0.1],\"velocity\":[1e300,5e-324,-0.0]}"; }
+        1 => { return " [[1,2,3] , [4, 5,6]] "; }
+        2 => {
+            return "{\"mass\":5.972e24,\"mu\":null,\"x\":[{\"a\":[]},{\"\":1,\"\":2},1e999],"
+                + "\"name\":\"a\\u00e9\\n\"}";
+        }
+        3 => { return "[1,0.5,\"\\ud83d\\ude00\"]"; }
+        4 => { return "[4294967295,0,17]"; }
+        5 => { return "[]"; }
+        6 => { return "[[1.5,2.5],[3.5,4.5],[1e-7,1e21]]"; }
+        7 => { return "[[0,-0]]"; }
+        8 => { return "\"MathError\""; }
+        _ => { return " {\"Io\" : null} "; }
+    }
+    return "";
+}
+
+# Fills `buf`, of `cap` bytes, with an input for `form`: one of its seeds under up to four edits, or one time in eight
+# random bytes. Returns its length.
+fn input(buf, cap, form): i64 {
+    var n = 0;
+    if (below(8) == 0) {
+        n = below(40);
+        var i = 0;
+        while (i < n) {
+            store8(buf + i, below(256));
+            i = i + 1;
+        }
+        return n;
+    }
+    var s = seed(2 * form + below(2));
+    n = strlen(s);
+    memcpy(buf, s, n);
+    var edits = below(5);
+    while (edits > 0) {
+        var at = below(n + 1);
+        var what = below(4);
+        var c = below(256);
+        if (below(4) > 0) { c = load8("{}[]:,\"\\0123456789.eE+-ntua= \t" + below(31)); }
+        if (what == 0 && at < n) { store8(buf + at, c); }
+        if (what == 1 && at < n) {
+            memmove(buf + at, buf + at + 1, n - at - 1);
+            n = n - 1;
+        }
+        if (what == 2 && n < cap) {
+            memmove(buf + at + 1, buf + at, n - at);
+            store8(buf + at, c);
+            n = n + 1;
+        }
+        if (what == 3 && below(4) == 0) { n = at; }
+        edits = edits - 1;
+    }
+    return n;
+}
+
+# Reads the `n` bytes at `p` as `form` and, when they are read, writes the value to `out`. Returns the read's code.
+fn through(form, p, n, err: *FalakError, out: *FalakBuf): i64 {
+    var e = FALAK_ERR_NONE;
+    if (form == 0) {                                          # a record of two vectors
+        var rec: f64[6];
+        rec[5] = 7.0;
+        e = _falak_json_read_record(&rec, "3position\03velocity\0", p, n, err);
+        if (e != FALAK_ERR_NONE) {
+            expect(rec[5] == 7.0, "a refused record is as it was");
+            return e;
+        }
+        return e | _falak_json_put_record(out, &rec, "3position\03velocity\0");
+    }
+    if (form == 4) {                                          # a unit enum
+        var k = 77;
+        e = _falak_json_read_variant(&k, p, n, err, &falak_error_name, 10);
+        if (e != FALAK_ERR_NONE) {
+            expect(k == 77, "a refused variant leaves the word");
+            return e;
+        }
+        return e | _falak_json_write_variant(k, &falak_error_name, 10, out);
+    }
+    var r: FalakJson;
+    var b: FalakBuf;
+    falak_buf_init(&b, 0);
+    var v = _falak_json_open(&r, p, n, err);
+    var wrote = FALAK_ERR_NONE;
+    if (form == 1) {                                          # a number, an Option and a String
+        v = _falak_json_struct(&r, v, 3);
+        var mass: f64 = _falak_json_f64(&r, _falak_json_field(&r, v, 0, "mass"));
+        var some, mu = _falak_json_f64_option(&r, v, 1, "mu");
+        _falak_json_text_into(&r, _falak_json_field(&r, v, 2, "name"), &b);
+        wrote = _falak_buf_cstr(out, "{") | _falak_json_put_key(out, "mass") | _falak_json_put_f64(out, mass);
+        wrote = wrote | _falak_json_put_key(out, "mu") | _falak_json_put_option(out, some, mu);
+        wrote = wrote | _falak_json_put_key(out, "name") | _falak_json_put_text(out, b.ptr, b.len);
+        wrote = wrote | _falak_buf_cstr(out, "}");
+    } elif (form == 2) {                                      # integers
+        _falak_json_int_array(&r, v, 0, _FALAK_U32_MAX, &b);
+        wrote = _falak_json_put_int_array(out, b.ptr, b.len);
+    } else {                                                  # rows of two
+        _falak_json_f64_array(&r, v, 2, &b);
+        wrote = _falak_json_put_rows(out, b.ptr, b.len, 2);
+    }
+    e = _falak_json_close(&r);
+    falak_buf_drop(&b);
+    if (e != FALAK_ERR_NONE) { return e; }
+    return wrote;
+}
+
+# One input: read, written, read again and written again.
+fn round(form, p, n, starve): i64 {
+    var err: FalakError;
+    var first: FalakBuf;
+    var second: FalakBuf;
+    var live = fl_live_count();
+    falak_error_init(&err, 0);
+    falak_buf_init(&first, 0);
+    falak_buf_init(&second, 0);
+    if (starve >= 0) { fl_fail_after(starve); }
+    var e = through(form, p, n, &err, &first);
+    fl_fail_after(-1);
+    if (e == FALAK_ERR_NONE) {
+        read = read + 1;
+        expect(err.code == FALAK_ERR_NONE, "a document that is read gives no reason");
+        expect(through(form, first.ptr, first.len, 0, &second) == FALAK_ERR_NONE, "what is written is read");
+        expect(first.len == second.len && memeq(first.ptr, second.ptr, first.len) == 1, "... to the same bytes");
+    } elif (starve >= 0 && e == FALAK_ERR_OUT_OF_MEMORY) {
+        short_of = short_of + 1;
+    } else {
+        expect(e == FALAK_ERR_DESERIALIZE && err.code == e, "a refusal is one of the document");
+        expect(starve >= 0 || err.msg.len > 0, "... and gives its reason");
+    }
+    falak_error_drop(&err);
+    falak_buf_drop(&first);
+    falak_buf_drop(&second);
+    expect(fl_live_count() == live, "no block is left behind");
+    return 0;
+}
+
+# Runs the rounds; a promise that was broken fails the harness.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();
+    var buf[ROOM];
+    var k = 0;
+    while (k < ROUNDS) {
+        var form = k % FORMS;
+        var n = input(&buf, ROOM, form);
+        var starve = -1;
+        if (below(4) == 0) { starve = below(12); }
+        round(form, &buf, n, starve);
+        k = k + 1;
+    }
+    expect(read > ROUNDS / 10 && short_of > ROUNDS / 100, "every way through was taken");
+    expect(fl_poison_violations() == 0, "nothing was written outside a block or after its free");
+    print("fuzz: ", 6);
+    print_num(ROUNDS);
+    print(" documents, ", 12);
+    print_num(read);
+    print(" read, ", 7);
+    print_num(short_of);
+    print(" out of memory, ", 16);
+    print_num(bad);
+    println(" promises broken");
+    return bad > 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -2,8 +2,8 @@
 #
 # The corpus is generated, never committed: run `python3 -I -B scripts/oracle/gen.py --write .` first. Its values are
 # the accurate ones (ADR 008). The reader and the comparison are tests/parity_core.cyr; tests/parity_const.cyr,
-# generated, reads the constants back; this file holds the other dispatchers, and replays every module that modules.txt
-# lists.
+# generated, reads the constants back; tests/parity_json.cyr has the JSON; this file holds the other dispatchers, and
+# replays every module that modules.txt lists.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -11,12 +11,23 @@ include "src/crmath_ext.cyr"
 include "src/mathx.cyr"
 include "src/vec3.cyr"
 include "src/numtext.cyr"
+include "src/owned.cyr"
+include "src/error.cyr"
+include "src/json.cyr"
 include "tests/parity_const.cyr"
 include "tests/parity_core.cyr"
+include "tests/parity_json.cyr"
 
 # Records an f64 output.
 fn _par_got_f(x: f64): i64 {
     return _par_got(102, load64(&x));
+}
+
+# Records the bytes of `b` as a text output, copied so that the buffer can be dropped.
+fn _par_got_buf(b: *FalakBuf): i64 {
+    var p = alloc(b.len + 1);
+    memcpy(p, b.ptr, b.len);
+    return _par_got_bytes(115, p, b.len);
 }
 
 # constants: `<file>::<NAME>`.
@@ -88,11 +99,93 @@ fn _par_text(fp, n): i64 {
     return 0;
 }
 
+# The FALAK_ERR_* code that input k, an `e:FalakError.<Variant>` token, names, or -1.
+#must_use
+fn _par_error_code(k): i64 {
+    var c = _par_in_enum(k, &falak_error_name, FALAK_ERR_BUFFER_TOO_SMALL + 1);
+    if (c == FALAK_ERR_NONE) { return 0 - 1; }
+    return c;
+}
+
+# error: what a check gave: 0 or the f64 it lets through, or its error's variant and Display text.
+fn _par_got_check(e, through, x: f64, err: *FalakError, out: *FalakBuf): i64 {
+    if (e == FALAK_ERR_NONE) {
+        if (through == 1) { return _par_got_f(x); }
+        return _par_got(105, 0);
+    }
+    var name = "another code in the record";
+    if (err.code == e) { name = falak_error_name(e); }
+    _par_got_bytes(69, name, strlen(name));
+    if (falak_error_display(err, out) == FALAK_ERR_NONE) { _par_got_buf(out); }
+    return 0;
+}
+
+# error: FalakError's Display text, the checks of error.rs, and a message's placeholders.
+fn _par_error_row(fp, n, err: *FalakError, out: *FalakBuf): i64 {
+    var len = 0;
+    var x: f64 = load64(&_par_in_val);
+    var e = FALAK_ERR_NONE;
+    if (_par_eq(fp, n, "FalakError::to_string") == 1) {
+        var text = _par_in_text(1, &len);
+        falak_error_set(err, _par_error_code(0), text, len);
+        err.iterations = load64(&_par_in_val + 16);
+        err.value = load64(&_par_in_val + 24);
+        if (falak_error_display(err, out) == FALAK_ERR_NONE) { _par_got_buf(out); }
+        return 1;
+    }
+    if (_par_eq(fp, n, "error::require_finite") == 1) {
+        e = falak_require_finite(x, _par_in_text(1, &len), err);
+        return 1 + _par_got_check(e, 0, x, err, out);
+    }
+    if (_par_eq(fp, n, "error::ensure_finite") == 1) {
+        var y: f64 = 7.0;
+        e = falak_ensure_finite(&y, x, _par_in_text(1, &len), err);
+        if (e != FALAK_ERR_NONE && y != 7.0) { return 1 + _par_got_f(y); }
+        return 1 + _par_got_check(e, 1, y, err, out);
+    }
+    if (_par_eq(fp, n, "error::require_finite_vec3") == 1) {
+        e = falak_require_finite_vec3(&_par_in_val, _par_in_text(3, &len), err);
+        return 1 + _par_got_check(e, 0, x, err, out);
+    }
+    if (_par_eq(fp, n, "error::require_all_finite") == 1) {
+        e = falak_require_all_finite(&_par_in_val + 8, _par_in_n - 1, _par_in_text(0, &len), err);
+        return 1 + _par_got_check(e, 0, x, err, out);
+    }
+    if (_par_eq(fp, n, "format!") == 1) {
+        var words: i64[4];
+        var k = 0;
+        while (k < 4) {
+            words[k] = load64(&_par_in_val + 8 * (k + 1));
+            var text = _par_in_text(k + 1, &len);          # 0 for an input that is none
+            if (text != 0) { words[k] = text; }
+            k = k + 1;
+        }
+        _falak_fail4(err, FALAK_ERR_MATH, _par_in_text(0, &len), words[0], words[1], words[2], words[3]);
+        return 1 + _par_got_buf(_falak_error_msg(err));
+    }
+    return 0;
+}
+
+# error: one row, leaving no block behind.
+fn _par_error(fp, n): i64 {
+    var live = fl_live_count();
+    var err: FalakError;
+    var out: FalakBuf;
+    falak_error_init(&err, 0);
+    falak_buf_init(&out, 0);
+    var known = _par_error_row(fp, n, &err, &out);
+    falak_error_drop(&err);
+    falak_buf_drop(&out);
+    if (fl_live_count() != live) { _par_got(105, 0); }
+    return known;
+}
+
 # Runs one row's function: 1, or 0 for a function this suite does not know.
 fn _par_dispatch(fp, n): i64 {
     if (_par_constants(fp, n) == 1 || _par_math(fp, n) == 1) { return 1; }
     if (_par_floats(fp, n) == 1) { return 1; }
-    return _par_text(fp, n);
+    if (_par_text(fp, n) == 1 || _par_error(fp, n) == 1) { return 1; }
+    return _par_json(fp, n);
 }
 
 # Replays tests/golden/<name>.tsv, the name being the `n` bytes at `p`; a missing or empty file fails.
@@ -109,6 +202,7 @@ fn _par_replay(p, n): i64 {
 # Replays every module that modules.txt lists.
 fn main(): i64 {
     alloc_init();
+    fl_poison_enable();          # so that fl_live_count counts
     test_group("golden corpus (python3 -I -B scripts/oracle/gen.py --write . writes it)");
     var size = 0;
     var list = file_read_whole("tests/golden/modules.txt", &size);
@@ -120,7 +214,8 @@ fn main(): i64 {
         modules = modules + 1;
         at = end + 1;
     }
-    assert(modules >= 3, "modules.txt lists the golden modules");
+    assert(modules >= 5, "modules.txt lists the golden modules");
+    assert_eq(fl_poison_violations(), 0, "no write outside a block or after its free");
     _par_summary();
     assert_eq(_par_failed, 0, "every golden row is bit-identical");
     assert_eq(_par_ok, _par_rows, "every golden row was judged");

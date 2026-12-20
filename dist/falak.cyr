@@ -5,9 +5,14 @@
 
 # Requires (compile-verified; the leaves of dist/falak.deps):
 include "lib/ganita.cyr"
-include "lib/math.cyr"
 include "lib/bayan.cyr"
+include "lib/math.cyr"
 include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/freelist.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/fnptr.cyr"
 
 # --- constants.cyr ---
 
@@ -1197,4 +1202,928 @@ fn _falak_lower_exp(x: f64, places, out): i64 {
         p = p / 10;
     }
     return at;
+}
+
+# --- owned.cyr ---
+
+# owned.cyr — owned, growable memory: what stands in for Rust's `Vec` and `String` fields (D11, ADR 007 row 7).
+#
+# A FalakBuf holds bytes or records; the code that owns it knows the element size and passes it. It records the
+# Allocator its block came from, so growing, dropping and cloning go back to the same one. With no Allocator named,
+# that is the freelist (lib/freelist.cyr), whose blocks are freed one by one. A refused allocation is
+# FALAK_ERR_OUT_OF_MEMORY with the buffer as it was, where Rust aborts the process.
+
+# `ptr` is 0 while nothing is allocated; `len` and `cap` count elements; `owner` is an Allocator, or 0 for the
+# freelist. Call falak_buf_init on a new record before anything else: a struct local starts with whatever the stack
+# held.
+struct FalakBuf { ptr; len; cap; owner; }
+
+# The most bytes one buffer may hold: past any path or message, and small enough that no size computed here overflows.
+const _FALAK_BUF_MAX = 1099511627776;
+
+# Makes `b` empty, its memory to come from the Allocator `owner` (0: the freelist). It frees nothing: use it on a new
+# record, and falak_buf_drop on one that holds memory. Returns FALAK_ERR_NONE.
+fn falak_buf_init(b: *FalakBuf, owner): i64 {
+    b.ptr = 0;
+    b.len = 0;
+    b.cap = 0;
+    b.owner = owner;
+    return FALAK_ERR_NONE;
+}
+
+# Frees what `b` holds and leaves it empty, with the same owner. Dropping an empty buffer does nothing.
+fn falak_buf_drop(b: *FalakBuf): i64 {
+    if (b.ptr != 0) { free_via(_falak_buf_owner(b), b.ptr); }
+    return falak_buf_init(b, b.owner);
+}
+
+# The Allocator `b` draws from.
+#must_use
+fn _falak_buf_owner(b: *FalakBuf): i64 {
+    if (b.owner != 0) { return b.owner; }
+    return fl_allocator();
+}
+
+# Makes room for `need` elements of `esize` bytes: at least twice the capacity, so appending one at a time costs a
+# constant number of copies an element. The contents and the length stay. FALAK_ERR_OUT_OF_MEMORY leaves `b` as it was.
+#must_use
+fn _falak_buf_reserve(b: *FalakBuf, need, esize): i64 {
+    if (need <= b.cap) { return FALAK_ERR_NONE; }
+    var most = _FALAK_BUF_MAX / esize;
+    if (need > most) { return FALAK_ERR_OUT_OF_MEMORY; }
+    var cap = 2 * b.cap;
+    if (cap < 4) { cap = 4; }
+    if (cap * esize < 32) { cap = 32 / esize; }
+    if (cap > most) { cap = most; }
+    if (cap < need) { cap = need; }
+    var a = _falak_buf_owner(b);
+    var p = alloc_via(a, cap * esize);
+    if (p == 0) { return FALAK_ERR_OUT_OF_MEMORY; }
+    if (b.len > 0) { memcpy(p, b.ptr, b.len * esize); }
+    if (b.ptr != 0) { free_via(a, b.ptr); }
+    b.ptr = p;
+    b.cap = cap;
+    return FALAK_ERR_NONE;
+}
+
+# Appends the `n` elements of `esize` bytes at `src`, which must not lie in `b` itself: growing frees the old block.
+# FALAK_ERR_OUT_OF_MEMORY leaves `b` as it was.
+#must_use
+fn _falak_buf_append(b: *FalakBuf, src, n, esize): i64 {
+    if (n <= 0) { return FALAK_ERR_NONE; }
+    if (n > _FALAK_BUF_MAX) { return FALAK_ERR_OUT_OF_MEMORY; }
+    var e = _falak_buf_reserve(b, b.len + n, esize);
+    if (e != FALAK_ERR_NONE) { return e; }
+    memcpy(b.ptr + b.len * esize, src, n * esize);
+    b.len = b.len + n;
+    return FALAK_ERR_NONE;
+}
+
+# Appends the C string `s`, without its NUL.
+#must_use
+fn _falak_buf_cstr(b: *FalakBuf, s: cstring): i64 {
+    return _falak_buf_append(b, s, strlen(s), 1);
+}
+
+# Makes `dst`, a new record, a copy of `src` with memory of its own from the same owner, its capacity src's length.
+# FALAK_ERR_OUT_OF_MEMORY leaves `dst` empty.
+#must_use
+fn _falak_buf_clone(dst: *FalakBuf, src: *FalakBuf, esize): i64 {
+    falak_buf_init(dst, src.owner);
+    if (src.len == 0) { return FALAK_ERR_NONE; }
+    var p = alloc_via(_falak_buf_owner(src), src.len * esize);
+    if (p == 0) { return FALAK_ERR_OUT_OF_MEMORY; }
+    memcpy(p, src.ptr, src.len * esize);
+    dst.ptr = p;
+    dst.len = src.len;
+    dst.cap = src.len;
+    return FALAK_ERR_NONE;
+}
+
+# Appends x as Rust's `{}` writes an f64: positional, never an exponent.
+#must_use
+fn _falak_buf_display(b: *FalakBuf, x: f64): i64 {
+    var text[_FALAK_F64_TEXT];
+    return _falak_buf_append(b, &text, _falak_display(x, &text), 1);
+}
+
+# Appends x as Rust's `{:.N}` writes an f64, N being `places`, at most 10.
+#must_use
+fn _falak_buf_fixed(b: *FalakBuf, x: f64, places): i64 {
+    var text[_FALAK_F64_TEXT];
+    return _falak_buf_append(b, &text, _falak_fixed(x, places, &text), 1);
+}
+
+# Appends x as Rust's `{:.Ne}` writes an f64, N being `places`.
+#must_use
+fn _falak_buf_lower_exp(b: *FalakBuf, x: f64, places): i64 {
+    var text[_FALAK_F64_TEXT];
+    return _falak_buf_append(b, &text, _falak_lower_exp(x, places, &text), 1);
+}
+
+# Appends the integer n, a minus sign before a negative one.
+#must_use
+fn _falak_buf_int(b: *FalakBuf, n): i64 {
+    var text[24];
+    return _falak_buf_append(b, &text, fmt_int_buf(n, &text), 1);
+}
+
+# Scratch memory given back all at once: blocks of the freelist, handed out in pieces. Its first five words are an
+# Allocator (lib/alloc.cyr's layout), so a region's address is one, for a library that takes its allocator as an
+# argument. `refused` is 1 once an allocation failed.
+struct FalakRegion { alloc_fn; realloc_fn; free_fn; reset_fn; state; block; at; end; refused; }
+
+# The first block's bytes: the freelist's largest class. Each later one is at least twice the last.
+const _FALAK_REGION_BLOCK = 4096;
+
+# Makes `r` an empty region. It allocates nothing.
+fn _falak_region_init(r: *FalakRegion): i64 {
+    r.alloc_fn = &_falak_region_alloc;
+    r.realloc_fn = &_falak_region_realloc;
+    r.free_fn = &_falak_region_free;
+    r.reset_fn = &_falak_region_drop;
+    r.state = r;
+    r.block = 0;
+    r.at = 0;
+    r.end = 0;
+    r.refused = 0;
+    return 0;
+}
+
+# `size` bytes of `r`, 8-aligned, or 0 when the freelist refuses another block. Each block starts with the address of
+# the one before it.
+fn _falak_region_alloc(r: *FalakRegion, size): i64 {
+    if (size <= 0) { return 0; }
+    var n = (size + 7) & (0 - 8);
+    if (n > r.end - r.at) {
+        var want = 2 * (r.end - r.block);
+        if (want < _FALAK_REGION_BLOCK) { want = _FALAK_REGION_BLOCK; }
+        if (want < n + 8) { want = n + 8; }
+        var p = 0;
+        if (size <= _FALAK_BUF_MAX) { p = fl_alloc(want); }
+        if (p == 0) {
+            r.refused = 1;
+            return 0;
+        }
+        store64(p, r.block);
+        r.block = p;
+        r.at = p + 8;
+        r.end = p + want;
+    }
+    var out = r.at;
+    r.at = out + n;
+    return out;
+}
+
+# A piece of `size` bytes that starts with what `old` held; `old` stays until the region is dropped.
+fn _falak_region_realloc(r: *FalakRegion, old, old_size, size): i64 {
+    var p = _falak_region_alloc(r, size);
+    var n = old_size;
+    if (size < n) { n = size; }
+    if (p != 0 && old != 0 && n > 0) { memcpy(p, old, n); }
+    return p;
+}
+
+# Nothing: a piece is given back with its region.
+fn _falak_region_free(r: *FalakRegion, p): i64 {
+    return 0;
+}
+
+# Frees every block of `r` and leaves it empty.
+fn _falak_region_drop(r: *FalakRegion): i64 {
+    var p = r.block;
+    while (p != 0) {
+        var before = load64(p);
+        fl_free(p);
+        p = before;
+    }
+    return _falak_region_init(r);
+}
+
+# --- error.cyr ---
+
+# error.cyr — falak's errors (D8, ADR 007 row 2): a code for the program, and the text Rust 1.1.0's `FalakError`
+# carries.
+# own: 1.1.0's error.rs has no number; a record that holds no value holds 0
+#
+# A fallible function returns a code, FALAK_ERR_NONE when it succeeded, and takes an `err: *FalakError`, which may be 0,
+# for the text: `var e = falak_require_finite(x, "position", &err);`. It writes to `err` only when it fails. Codes 1 to
+# 6 are 1.1.0's variants in order; the rest are the port's own. They are append-only and never renumbered.
+
+enum FalakErrorCode {
+    FALAK_ERR_NONE = 0;
+    # An input parameter is invalid or out of range.
+    FALAK_ERR_INVALID_PARAMETER = 1;
+    # A mathematical operation failed: a division by zero, or a result that is not finite.
+    FALAK_ERR_MATH = 2;
+    # An iterative algorithm did not converge within its iterations.
+    FALAK_ERR_CONVERGENCE = 3;
+    # An ephemeris lookup or computation failed.
+    FALAK_ERR_EPHEMERIS = 4;
+    # An input is a NaN or an infinity.
+    FALAK_ERR_NON_FINITE = 5;
+    # An I/O error. falak does no I/O: the code is kept for 1.1.0's variant (ADR 007 row 3).
+    FALAK_ERR_IO = 6;
+    # An allocation was refused, where Rust aborts the process.
+    FALAK_ERR_OUT_OF_MEMORY = 7;
+    # A JSON document was malformed or did not fit the type.
+    FALAK_ERR_DESERIALIZE = 8;
+    # A caller's buffer was too small for the result.
+    FALAK_ERR_BUFFER_TOO_SMALL = 9;
+}
+
+# An error: its code, the iterations of a FALAK_ERR_CONVERGENCE, the value of a FALAK_ERR_NON_FINITE, and its message's
+# bytes, which for a FALAK_ERR_NON_FINITE name what had the value. Call falak_error_init on a new record before anything
+# else (a struct local starts with whatever the stack held), and falak_error_drop when done with it.
+struct FalakError { code; iterations; value: f64; msg: FalakBuf; }
+
+# Makes `err` no error, its text to come from the Allocator `owner` (0: the freelist). It frees nothing.
+fn falak_error_init(err: *FalakError, owner): i64 {
+    _falak_error_mark(err, FALAK_ERR_NONE);
+    return falak_buf_init(_falak_error_msg(err), owner);
+}
+
+# Frees the message and makes `err` no error.
+fn falak_error_drop(err: *FalakError): i64 {
+    _falak_error_mark(err, FALAK_ERR_NONE);
+    return falak_buf_drop(_falak_error_msg(err));
+}
+
+# The message's buffer inside `err`.
+#must_use
+fn _falak_error_msg(err: *FalakError): *FalakBuf {
+    var p = err;
+    return p + offsetof(FalakError, msg);
+}
+
+# Gives `err` the code, and none of the rest of what it held but its message.
+fn _falak_error_mark(err: *FalakError, code): i64 {
+    err.code = code;
+    err.iterations = 0;
+    err.value = 0.0;
+    return code;
+}
+
+# Makes `err` the error `code` with the `n` bytes at `p` as its message, as `FalakError::MathError(text)` does in Rust.
+# Returns `code`, so a function can end `return falak_error_set(err, …);`. `err` may be 0. A message that cannot be
+# allocated is left empty: the code, which is what a program acts on, stands (ADR 007 row 18). A convergence error's
+# `iterations` and a non-finite one's `value` are the caller's to set after it.
+fn falak_error_set(err: *FalakError, code, p, n): i64 {
+    if (err == 0) { return code; }
+    var m: *FalakBuf = _falak_error_msg(err);
+    _falak_error_mark(err, code);
+    m.len = 0;
+    var refused = _falak_buf_append(m, p, n, 1);          # and then the message is still empty
+    return code;
+}
+
+# The name of a code: Rust's variant name for 1 to 6, then the port's own.
+#must_use
+#pure
+fn falak_error_name(code): cstring {
+    match code {
+        FALAK_ERR_NONE => { return "None"; }
+        FALAK_ERR_INVALID_PARAMETER => { return "InvalidParameter"; }
+        FALAK_ERR_MATH => { return "MathError"; }
+        FALAK_ERR_CONVERGENCE => { return "ConvergenceError"; }
+        FALAK_ERR_EPHEMERIS => { return "EphemerisError"; }
+        FALAK_ERR_NON_FINITE => { return "NonFinite"; }
+        FALAK_ERR_IO => { return "Io"; }
+        FALAK_ERR_OUT_OF_MEMORY => { return "OutOfMemory"; }
+        FALAK_ERR_DESERIALIZE => { return "Deserialize"; }
+        FALAK_ERR_BUFFER_TOO_SMALL => { return "BufferTooSmall"; }
+        _ => { return "Unknown"; }
+    }
+    return "Unknown";
+}
+
+# What a code's Display text says before its message.
+#must_use
+#pure
+fn _falak_error_kind(code): cstring {
+    match code {
+        FALAK_ERR_NONE => { return "no error"; }
+        FALAK_ERR_INVALID_PARAMETER => { return "invalid parameter"; }
+        FALAK_ERR_MATH => { return "math error"; }
+        FALAK_ERR_CONVERGENCE => { return "convergence error"; }
+        FALAK_ERR_EPHEMERIS => { return "ephemeris error"; }
+        FALAK_ERR_NON_FINITE => { return "non-finite input in "; }
+        FALAK_ERR_IO => { return "I/O error"; }
+        FALAK_ERR_OUT_OF_MEMORY => { return "out of memory"; }
+        FALAK_ERR_DESERIALIZE => { return "deserialize error"; }
+        FALAK_ERR_BUFFER_TOO_SMALL => { return "buffer too small"; }
+        _ => { return "unknown error"; }
+    }
+    return "unknown error";
+}
+
+# Appends the error's text to `out`, as Rust's `{}` writes it: "invalid parameter: " and the message, with the
+# iterations after a convergence error's, and the value after what had it. The port's own codes leave out the colon when
+# there is no message. Returns FALAK_ERR_OUT_OF_MEMORY, with `out` as it was, if the text does not fit.
+#must_use
+fn falak_error_display(err: *FalakError, out: *FalakBuf): i64 {
+    var m: *FalakBuf = _falak_error_msg(err);
+    var before = out.len;
+    var code = err.code;
+    var e = _falak_buf_cstr(out, _falak_error_kind(code));
+    if (code != FALAK_ERR_NON_FINITE && (m.len > 0 || (code > FALAK_ERR_NONE && code <= FALAK_ERR_IO))) {
+        e = e | _falak_buf_cstr(out, ": ");
+    }
+    e = e | _falak_buf_append(out, m.ptr, m.len, 1);
+    if (code == FALAK_ERR_CONVERGENCE) {
+        e = e | _falak_buf_cstr(out, " (after ") | _falak_buf_int(out, err.iterations);
+        e = e | _falak_buf_cstr(out, " iterations)");
+    }
+    if (code == FALAK_ERR_NON_FINITE) { e = e | _falak_buf_cstr(out, ": ") | _falak_buf_display(out, err.value); }
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# ── building a message ──────────────────────────────────────────────────────────────────────────────────────────────
+
+# Appends `text` with each placeholder replaced by the next of the words a, b, c and d. The placeholders are Rust's, but
+# for the two that name a type, which a word does not say: `{}` is an f64 as Rust's `{}` writes it, `{:.4}` and `{:.3e}`
+# one to that many places, `{i}` an integer and `{s}` a C string. Any other brace is itself.
+#must_use
+fn _falak_buf_format(out: *FalakBuf, text: cstring, a, b, c, d): i64 {
+    var words: i64[4];
+    words[0] = a;
+    words[1] = b;
+    words[2] = c;
+    words[3] = d;
+    var k = 0;
+    var e = FALAK_ERR_NONE;
+    var p = text;
+    while (load8(p) != 0) {
+        var n = 0;
+        while (load8(p + n) != 0 && load8(p + n) != 123) { n = n + 1; }
+        e = e | _falak_buf_append(out, p, n, 1);
+        p = p + n;
+        if (load8(p) != 0) {
+            var used = 0;
+            if (k < 4) { used = _falak_buf_placeholder(out, p + 1, words[k]); }
+            if (used < 0) { return FALAK_ERR_OUT_OF_MEMORY; }
+            if (used == 0) {
+                e = e | _falak_buf_append(out, p, 1, 1);
+            } else {
+                k = k + 1;
+            }
+            p = p + 1 + used;
+        }
+    }
+    return e;
+}
+
+# 1 when the C string at `p` starts with `word`.
+#must_use
+fn _falak_text_starts(p, word: cstring): i64 {
+    var k = 0;
+    while (load8(word + k) != 0) {
+        if (load8(p + k) != load8(word + k)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Appends `word` as the placeholder at `p`, just past its opening brace, says. Returns how many bytes the rest of the
+# placeholder has, 0 when it is none, or -1 when memory is refused.
+#must_use
+fn _falak_buf_placeholder(out: *FalakBuf, p, word): i64 {
+    var x: f64 = word;
+    var e = FALAK_ERR_NONE;
+    var used = 0;
+    if (_falak_text_starts(p, "}") == 1) {
+        used = 1;
+        e = _falak_buf_display(out, x);
+    } elif (_falak_text_starts(p, "i}") == 1) {
+        used = 2;
+        e = _falak_buf_int(out, word);
+    } elif (_falak_text_starts(p, "s}") == 1) {
+        used = 2;
+        e = _falak_buf_cstr(out, word);
+    } elif (_falak_text_starts(p, ":.4}") == 1) {
+        used = 4;
+        e = _falak_buf_fixed(out, x, 4);
+    } elif (_falak_text_starts(p, ":.3e}") == 1) {
+        used = 5;
+        e = _falak_buf_lower_exp(out, x, 3);
+    }
+    if (e != FALAK_ERR_NONE) { return -1; }
+    return used;
+}
+
+# Makes `err` the error `code` with the message that `text` gives, its placeholders replaced by a, b, c and d, as
+# _falak_buf_format does. `err` may be 0. Returns `code`.
+fn _falak_fail4(err: *FalakError, code, text: cstring, a, b, c, d): i64 {
+    falak_error_set(err, code, 0, 0);
+    if (err != 0) {
+        var m: *FalakBuf = _falak_error_msg(err);
+        if (_falak_buf_format(m, text, a, b, c, d) != FALAK_ERR_NONE) { m.len = 0; }
+    }
+    return code;
+}
+
+# _falak_fail4 for a message of at most two placeholders.
+fn _falak_fail(err: *FalakError, code, text: cstring, a, b): i64 {
+    return _falak_fail4(err, code, text, a, b, 0, 0);
+}
+
+# Makes `err` the FALAK_ERR_CONVERGENCE of a solver that gave up after `iterations`, and returns that code.
+fn _falak_no_convergence(err: *FalakError, iterations, text: cstring, a, b): i64 {
+    _falak_fail4(err, FALAK_ERR_CONVERGENCE, text, a, b, 0, 0);
+    if (err != 0) { err.iterations = iterations; }
+    return FALAK_ERR_CONVERGENCE;
+}
+
+# ── the checks of error.rs ──────────────────────────────────────────────────────────────────────────────────────────
+
+# FALAK_ERR_NONE when `value` is finite, or FALAK_ERR_NON_FINITE, which names `context` and the value. For inputs.
+fn falak_require_finite(value: f64, context: cstring, err: *FalakError): i64 {
+    if (_falak_is_finite(value) == 1) { return FALAK_ERR_NONE; }
+    falak_error_set(err, FALAK_ERR_NON_FINITE, context, strlen(context));
+    if (err != 0) { err.value = value; }
+    return FALAK_ERR_NON_FINITE;
+}
+
+# The same for the `n` f64s at `values`, for the first of them that is not finite. A negative `n` is
+# FALAK_ERR_INVALID_PARAMETER.
+fn falak_require_all_finite(values, n, context: cstring, err: *FalakError): i64 {
+    if (n < 0) {
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "{s}: a count must not be negative, got {i}", context, n);
+    }
+    var k = 0;
+    while (k < n) {
+        var e = falak_require_finite(load64(values + 8 * k), context, err);
+        if (e != FALAK_ERR_NONE) { return e; }
+        k = k + 1;
+    }
+    return FALAK_ERR_NONE;
+}
+
+# The same for the three components of `v`.
+fn falak_require_finite_vec3(v: *FalakVec3, context: cstring, err: *FalakError): i64 {
+    return falak_require_all_finite(v, 3, context, err);
+}
+
+# Puts `value` at `out` when it is finite. Otherwise FALAK_ERR_MATH, which names `context` and the value, with the f64
+# at `out` as it was. For results: an overflow, or 0/0.
+fn falak_ensure_finite(out, value: f64, context: cstring, err: *FalakError): i64 {
+    if (_falak_is_finite(value) == 0) {
+        return _falak_fail(err, FALAK_ERR_MATH, "{s}: result is {}", context, value);
+    }
+    store64(out, load64(&value));
+    return FALAK_ERR_NONE;
+}
+
+# --- json.cyr ---
+
+# json.cyr — the parts every type's JSON codec is made of (D7, ADR 010).
+# own: serde's rules; its default for an f64 is 0
+#
+# A `_to_json` function appends what serde_json writes for the same value of 1.1.0's type, byte for byte. A `_from_json`
+# function reads what serde_json reads. Both return FALAK_ERR_NONE or the code of what went wrong, and change their
+# output only when they succeed.
+
+# ── writing ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Each appends to `out` and returns FALAK_ERR_NONE or FALAK_ERR_OUT_OF_MEMORY, so a codec ORs the results. On a failure
+# it puts `out.len` back.
+
+# Appends `"name":`, with a comma before it unless it is the object's first field.
+#must_use
+fn _falak_json_put_key(out: *FalakBuf, name: cstring): i64 {
+    var e = FALAK_ERR_NONE;
+    if (out.len > 0 && load8(out.ptr + out.len - 1) != 123) { e = _falak_buf_cstr(out, ","); }
+    return e | _falak_json_put_name(out, name) | _falak_buf_cstr(out, ":");
+}
+
+# Appends `"name"`: a field's name or a unit variant, which need no escapes.
+#must_use
+fn _falak_json_put_name(out: *FalakBuf, name: cstring): i64 {
+    return _falak_buf_cstr(out, "\"") | _falak_buf_cstr(out, name) | _falak_buf_cstr(out, "\"");
+}
+
+# Appends x in its shortest form that reads back, `null` for a NaN or an infinity.
+#must_use
+fn _falak_json_put_f64(out: *FalakBuf, x: f64): i64 {
+    var text[_FALAK_F64_TEXT];
+    return _falak_buf_append(out, &text, bayan_f64_to_json_serde(load64(&x), &text), 1);
+}
+
+# Appends an Option<f64>: x when `some` is 1, or `null`.
+#must_use
+fn _falak_json_put_option(out: *FalakBuf, some, x: f64): i64 {
+    if (some == 0) { return _falak_buf_cstr(out, "null"); }
+    return _falak_json_put_f64(out, x);
+}
+
+# Appends `true`, or `false` for a 0.
+#must_use
+fn _falak_json_put_bool(out: *FalakBuf, b): i64 {
+    if (b == 0) { return _falak_buf_cstr(out, "false"); }
+    return _falak_buf_cstr(out, "true");
+}
+
+# Appends the `n` f64s at `p` as an array.
+#must_use
+fn _falak_json_put_f64_array(out: *FalakBuf, p, n): i64 {
+    var e = _falak_buf_cstr(out, "[");
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { e = e | _falak_buf_cstr(out, ","); }
+        e = e | _falak_json_put_f64(out, load64(p + 8 * k));
+        k = k + 1;
+    }
+    return e | _falak_buf_cstr(out, "]");
+}
+
+# Appends the `n` rows at `p`, of `width` f64s each, as an array of arrays.
+#must_use
+fn _falak_json_put_rows(out: *FalakBuf, p, n, width): i64 {
+    var e = _falak_buf_cstr(out, "[");
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { e = e | _falak_buf_cstr(out, ","); }
+        e = e | _falak_json_put_f64_array(out, p + 8 * width * k, width);
+        k = k + 1;
+    }
+    return e | _falak_buf_cstr(out, "]");
+}
+
+# Appends the `n` integers at `p` as an array.
+#must_use
+fn _falak_json_put_int_array(out: *FalakBuf, p, n): i64 {
+    var e = _falak_buf_cstr(out, "[");
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { e = e | _falak_buf_cstr(out, ","); }
+        e = e | _falak_buf_int(out, load64(p + 8 * k));
+        k = k + 1;
+    }
+    return e | _falak_buf_cstr(out, "]");
+}
+
+# Appends the `n` bytes at `p`, UTF-8 as a Rust String is, as a JSON string: the two-letter escapes, `\u00xx` for the
+# other control characters, everything else as it is.
+#must_use
+fn _falak_json_put_text(out: *FalakBuf, p, n): i64 {
+    var e = _falak_buf_cstr(out, "\"");
+    var from = 0;
+    var k = 0;
+    while (k < n) {
+        var c = load8(p + k);
+        if (c < 32 || c == 34 || c == 92) {
+            e = e | _falak_buf_append(out, p + from, k - from, 1) | _falak_json_put_escape(out, c);
+            from = k + 1;
+        }
+        k = k + 1;
+    }
+    return e | _falak_buf_append(out, p + from, n - from, 1) | _falak_buf_cstr(out, "\"");
+}
+
+# Appends the escape of the byte c, which is below 32, a quote or a backslash.
+#must_use
+fn _falak_json_put_escape(out: *FalakBuf, c): i64 {
+    var short = 0;
+    if (c == 34 || c == 92) { short = c; }
+    if (c == 8) { short = 98; }
+    if (c == 9) { short = 116; }
+    if (c == 10) { short = 110; }
+    if (c == 12) { short = 102; }
+    if (c == 13) { short = 114; }
+    var text[8];
+    store8(&text, 92);
+    if (short != 0) {
+        store8(&text + 1, short);
+        return _falak_buf_append(out, &text, 2, 1);
+    }
+    var hex = "0123456789abcdef";
+    store8(&text + 1, 117);
+    store8(&text + 2, 48);
+    store8(&text + 3, 48);
+    store8(&text + 4, 48 + (c >> 4));
+    store8(&text + 5, load8(hex + (c & 15)));
+    return _falak_buf_append(out, &text, 6, 1);
+}
+
+# ── reading ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+# bayan parses the document into a tree, and these read the tree by serde's rules. The first thing wrong is kept, and
+# every read after it does nothing, so a codec reads its fields in a row and looks at the outcome once:
+#
+#     var r: FalakJson;
+#     var v = _falak_json_struct(&r, _falak_json_open(&r, p, n, err), 2);
+#     var time: f64 = _falak_json_f64(&r, _falak_json_field(&r, v, 0, "time"));
+#     var turns = _falak_json_int(&r, _falak_json_field(&r, v, 1, "revolutions"), 0, _FALAK_U32_MAX);
+#     if (_falak_json_close(&r) == FALAK_ERR_NONE) { … fill the output … }
+#
+# Text read from the tree lives until _falak_json_close frees it, so a codec with a String copies it first.
+
+# A document being read. `code` is the first failure's, `err` the caller's record for its message, and `name` the field
+# last looked up.
+struct FalakJson { mem: FalakRegion; code; err; name; }
+
+# The region inside `r`, which holds the tree.
+#must_use
+fn _falak_json_mem(r: *FalakJson): *FalakRegion {
+    var p = r;
+    return p + offsetof(FalakJson, mem);
+}
+
+# Parses the `n` bytes at `p`, one JSON value with blanks around it, for `r`. Returns the tree's root, or 0 when the
+# bytes are not that or memory ran out. Pair it with _falak_json_close, whatever it returns.
+fn _falak_json_open(r: *FalakJson, p, n, err: *FalakError): i64 {
+    _falak_region_init(_falak_json_mem(r));
+    r.code = FALAK_ERR_NONE;
+    r.err = err;
+    r.name = "";
+    if (p == 0 || n < 0) { return _falak_json_refuse(r, "no document"); }
+    var ps[_JP_STATE_SIZE];
+    var keep = JSON_OPT_KEEP_DUPLICATES | JSON_OPT_KEEP_OUT_OF_RANGE;        # serde minds them only in fields it reads
+    var v = bayan_json_v_parse_opts_a(_falak_json_mem(r), &ps, p, n, keep, 0);
+    if (v != 0) { return v; }
+    _falak_json_refuse(r, bayan_json_state_error(&ps));
+    if (err == 0 || r.code != FALAK_ERR_DESERIALIZE) { return 0; }
+    var m: *FalakBuf = _falak_error_msg(err);
+    var e = _falak_buf_cstr(m, " at byte ") | _falak_buf_int(m, bayan_json_state_error_pos(&ps));
+    if (e != FALAK_ERR_NONE) { m.len = 0; }
+    return 0;
+}
+
+# Frees the tree. Returns the read's outcome: FALAK_ERR_NONE, FALAK_ERR_DESERIALIZE or FALAK_ERR_OUT_OF_MEMORY.
+fn _falak_json_close(r: *FalakJson): i64 {
+    _falak_region_drop(_falak_json_mem(r));
+    return r.code;
+}
+
+# Fails the read, unless it has failed already: "<field>: <why>" goes to the caller's record. Returns 0.
+fn _falak_json_refuse(r: *FalakJson, why: cstring): i64 {
+    if (r.code != FALAK_ERR_NONE) { return 0; }
+    r.code = FALAK_ERR_DESERIALIZE;
+    if (r.mem.refused == 1) { r.code = FALAK_ERR_OUT_OF_MEMORY; }
+    falak_error_set(r.err, r.code, r.name, strlen(r.name));
+    if (r.err == 0) { return 0; }
+    var m: *FalakBuf = _falak_error_msg(r.err);
+    var e = FALAK_ERR_NONE;
+    if (m.len > 0) { e = _falak_buf_cstr(m, ": "); }
+    e = e | _falak_buf_cstr(m, why);
+    if (e != FALAK_ERR_NONE) { m.len = 0; }
+    return 0;
+}
+
+# The node `v` as a struct of `n` fields, which serde reads from an object by name or an array by position: v, or 0 when
+# it is neither.
+fn _falak_json_struct(r: *FalakJson, v, n): i64 {
+    if (bayan_json_v_is_obj(v)) { return v; }
+    if (bayan_json_v_is_arr(v) && bayan_json_v_arr_len(v) <= n) { return v; }
+    return _falak_json_not(r, v, "expected an object with the type's fields");
+}
+
+# Field `i`, named `name`, of the struct node `v`: its node, or 0 when it is absent or the read has failed. An object
+# that names it twice is refused; names the type does not have are passed over.
+fn _falak_json_field(r: *FalakJson, v, i, name: cstring): i64 {
+    if (r.code != FALAK_ERR_NONE) { return 0; }
+    r.name = name;
+    if (bayan_json_v_is_arr(v)) { return bayan_json_v_arr_get(v, i); }
+    if (bayan_json_v_obj_count_by_cstr(v, name) > 1) { return _falak_json_refuse(r, "given twice"); }
+    return bayan_json_v_obj_get_by_cstr(v, name);
+}
+
+# The same for an `Option` field: its node, or 0 for None, which is `null` or a name the object has not. An array that
+# stops short of the field is refused, as serde refuses it.
+fn _falak_json_optional(r: *FalakJson, v, i, name: cstring): i64 {
+    var node = _falak_json_field(r, v, i, name);
+    if (bayan_json_v_is_null(node)) { return 0; }
+    if (node == 0 && bayan_json_v_is_arr(v)) { return _falak_json_not(r, node, ""); }
+    return node;
+}
+
+# The `Option<f64>` field `i`, named `name`, of the struct node `v`: (1, the number), or (0, 0.0) for None.
+fn _falak_json_f64_option(r: *FalakJson, v, i, name: cstring): (i64, f64) {
+    var node = _falak_json_optional(r, v, i, name);
+    if (node == 0) { return (0, 0.0); }
+    return (1, _falak_json_f64(r, node));
+}
+
+# Refuses the node `v` as not `what`, or as missing. Returns 0.
+fn _falak_json_not(r: *FalakJson, v, what: cstring): i64 {
+    if (v == 0) { return _falak_json_refuse(r, "missing"); }
+    return _falak_json_refuse(r, what);
+}
+
+# The node `v` as an f64: any JSON number that rounds to a finite one.
+fn _falak_json_f64(r: *FalakJson, v): f64 {
+    var x: f64 = bayan_json_v_float(v);          # 0 for anything but a number
+    if (bayan_json_v_is_float(v) || bayan_json_v_is_int(v) || bayan_json_v_is_uint(v)) {
+        if (f64_is_finite(x) == 0) { _falak_json_refuse(r, "the number is out of range"); }
+    } else {
+        _falak_json_not(r, v, "expected a number");
+    }
+    return x;
+}
+
+# The node `v` as an array, of `n` elements unless n is -1: v, or 0 when it is not one.
+fn _falak_json_array(r: *FalakJson, v, n): i64 {
+    if (bayan_json_v_is_arr(v) && (n < 0 || bayan_json_v_arr_len(v) == n)) { return v; }
+    return _falak_json_not(r, v, "expected an array of its length");
+}
+
+# Fails the read for want of memory.
+fn _falak_json_no_room(r: *FalakJson): i64 {
+    r.mem.refused = 1;
+    return _falak_json_refuse(r, "no room for it");
+}
+
+# Appends the f64s of the array node `v`, each element an array of `width` of them or, for a width of 1, one alone, to
+# `b`, whose elements have that many.
+fn _falak_json_f64_array(r: *FalakJson, v, width, b: *FalakBuf): i64 {
+    _falak_json_array(r, v, 0 - 1);
+    var n = bayan_json_v_arr_len(v);
+    if (r.code == FALAK_ERR_NONE && _falak_buf_reserve(b, b.len + n, 8 * width) != FALAK_ERR_NONE) {
+        _falak_json_no_room(r);
+    }
+    var k = 0;
+    while (k < n && r.code == FALAK_ERR_NONE) {
+        var one = bayan_json_v_arr_get(v, k);
+        var at = b.ptr + 8 * width * b.len;
+        var i = 0;
+        if (width > 1) { _falak_json_array(r, one, width); }
+        while (i < width && r.code == FALAK_ERR_NONE) {
+            var number = one;
+            if (width > 1) { number = bayan_json_v_arr_get(one, i); }
+            var x: f64 = _falak_json_f64(r, number);
+            store64(at + 8 * i, load64(&x));
+            i = i + 1;
+        }
+        b.len = b.len + 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Appends the integers of the array node `v`, each from `low` to `high`, to `b`, whose elements are words.
+fn _falak_json_int_array(r: *FalakJson, v, low, high, b: *FalakBuf): i64 {
+    _falak_json_array(r, v, 0 - 1);
+    var n = bayan_json_v_arr_len(v);
+    if (r.code == FALAK_ERR_NONE && _falak_buf_reserve(b, b.len + n, 8) != FALAK_ERR_NONE) { _falak_json_no_room(r); }
+    var k = 0;
+    while (k < n && r.code == FALAK_ERR_NONE) {
+        store64(b.ptr + 8 * b.len, _falak_json_int(r, bayan_json_v_arr_get(v, k), low, high));
+        b.len = b.len + 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Appends the text of the node `v` to `b`.
+fn _falak_json_text_into(r: *FalakJson, v, b: *FalakBuf): i64 {
+    var s = _falak_json_text(r, v);
+    if (s == 0) { return 0; }
+    if (_falak_buf_append(b, str_data(s), str_len(s), 1) != FALAK_ERR_NONE) { return _falak_json_no_room(r); }
+    return 0;
+}
+
+# The largest u32, and the largest count an i64 holds. 1.x's usize goes on to 2^64 − 1, and no array is that long.
+const _FALAK_U32_MAX = 4294967295;
+const _FALAK_USIZE_MAX = 9223372036854775807;
+
+# The node `v` as a bool, 0 or 1.
+fn _falak_json_bool(r: *FalakJson, v): i64 {
+    if (bayan_json_v_is_bool(v)) { return bayan_json_v_bool(v); }
+    return _falak_json_not(r, v, "expected true or false");
+}
+
+# The node `v` as an integer from `low` to `high`. A number with a point or an exponent is none, whatever its value.
+fn _falak_json_int(r: *FalakJson, v, low, high): i64 {
+    if (bayan_json_v_is_int(v)) {
+        var n = bayan_json_v_int(v);
+        if (n >= low && n <= high) { return n; }
+        return _falak_json_refuse(r, "the integer is out of range");
+    }
+    if (bayan_json_v_is_uint(v)) { return _falak_json_refuse(r, "the integer is out of range"); }
+    return _falak_json_not(r, v, "expected an integer");
+}
+
+# The node `v` as text: the `Str` in the tree, or 0.
+fn _falak_json_text(r: *FalakJson, v): i64 {
+    if (bayan_json_v_is_str(v)) { return bayan_json_v_str(v); }
+    return _falak_json_not(r, v, "expected a string");
+}
+
+# The node `v` as a unit variant, `"Name"` or `{"Name":null}`: the k in 0 to `count` - 1 whose name, `name(k)`, it is.
+fn _falak_json_variant(r: *FalakJson, v, name, count): i64 {
+    var s = 0;
+    if (bayan_json_v_is_str(v)) { s = bayan_json_v_str(v); }
+    if (bayan_json_v_obj_len(v) == 1 && bayan_json_v_is_null(bayan_json_v_obj_val(v, 0))) {
+        s = bayan_json_v_obj_key(v, 0);
+    }
+    if (s == 0) { return _falak_json_not(r, v, "expected a variant's name"); }
+    var k = 0;
+    while (k < count) {
+        var w = fncall1(name, k);
+        if (strlen(w) == str_len(s) && memeq(w, str_data(s), str_len(s)) == 1) { return k; }
+        k = k + 1;
+    }
+    return _falak_json_refuse(r, "no variant has that name");
+}
+
+# ── unit enums ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Appends the variant `k` of a unit enum of `count`, named by the function `name`. FALAK_ERR_INVALID_PARAMETER, with
+# nothing written, for a k the enum has not.
+fn _falak_json_write_variant(k, name, count, out: *FalakBuf): i64 {
+    if (k < 0 || k >= count) { return FALAK_ERR_INVALID_PARAMETER; }
+    var before = out.len;
+    var e = _falak_json_put_name(out, fncall1(name, k));
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Reads the `n` bytes at `p` as a variant of a unit enum of `count` into the word at `out`, as a `_from_json` does.
+fn _falak_json_read_variant(out, p, n, err: *FalakError, name, count): i64 {
+    var r: FalakJson;
+    var k = _falak_json_variant(&r, _falak_json_open(&r, p, n, err), name, count);
+    var e = _falak_json_close(&r);
+    if (e == FALAK_ERR_NONE) { store64(out, k); }
+    return e;
+}
+
+# ── records of numbers ──────────────────────────────────────────────────────────────────────────────────────────────
+# Fifteen of 1.1.0's types hold nothing but f64s and vectors. Such a record is a row of f64s in memory, and its codec
+# is its shape: for each field in order a letter, the field's name and a NUL. The letter is `1` for an f64, `3` for a
+# vector, and `d` for an f64 that reads as 0 when it is missing, serde's default. StateVector's shape is
+# "3position\03velocity\0".
+
+# The most f64s such a record has: LagrangePoints' five vectors.
+const _FALAK_JSON_CELLS = 15;
+
+# Appends the record at `rec` as an object. On a failure it puts `out.len` back, so it is a whole `_to_json` too.
+fn _falak_json_put_record(out: *FalakBuf, rec, shape): i64 {
+    var before = out.len;
+    var e = _falak_buf_cstr(out, "{");
+    while (load8(shape) != 0) {
+        e = e | _falak_json_put_key(out, shape + 1);
+        if (load8(shape) == 51) {
+            e = e | _falak_json_put_f64_array(out, rec, 3);
+            rec = rec + 24;
+        } else {
+            e = e | _falak_json_put_f64(out, load64(rec));
+            rec = rec + 8;
+        }
+        shape = shape + strlen(shape) + 1;
+    }
+    e = e | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Puts the vector that the node `v` is at `out`.
+fn _falak_json_vec3(r: *FalakJson, v, out): i64 {
+    _falak_json_array(r, v, 3);
+    var k = 0;
+    while (k < 3) {
+        var x: f64 = 0.0;
+        if (r.code == FALAK_ERR_NONE) { x = _falak_json_f64(r, bayan_json_v_arr_get(v, k)); }
+        store64(out + 8 * k, load64(&x));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Puts the record that the node `v` is at `out`, which has room for it whatever the outcome. Returns how many f64s it
+# has.
+fn _falak_json_record(r: *FalakJson, v, out, shape): i64 {
+    var fields = 0;
+    var s = shape;
+    while (load8(s) != 0) {
+        fields = fields + 1;
+        s = s + strlen(s) + 1;
+    }
+    v = _falak_json_struct(r, v, fields);
+    var cells = 0;
+    var k = 0;
+    while (k < fields) {
+        var kind = load8(shape);
+        var node = _falak_json_field(r, v, k, shape + 1);
+        if (kind == 51) {
+            _falak_json_vec3(r, node, out + 8 * cells);
+            cells = cells + 3;
+        } else {
+            var x: f64 = 0.0;
+            if (kind == 49 || node != 0) { x = _falak_json_f64(r, node); }
+            store64(out + 8 * cells, load64(&x));
+            cells = cells + 1;
+        }
+        shape = shape + strlen(shape) + 1;
+        k = k + 1;
+    }
+    return cells;
+}
+
+# Reads the `n` bytes at `p` as the JSON of such a record into the one at `rec`, as a `_from_json` does.
+fn _falak_json_read_record(rec, shape, p, n, err: *FalakError): i64 {
+    var read: f64[_FALAK_JSON_CELLS];
+    var r: FalakJson;
+    var cells = _falak_json_record(&r, _falak_json_open(&r, p, n, err), &read, shape);
+    var e = _falak_json_close(&r);
+    if (e == FALAK_ERR_NONE) { memcpy(rec, &read, 8 * cells); }
+    return e;
 }

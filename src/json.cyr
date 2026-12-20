@@ -1,0 +1,450 @@
+# json.cyr — the parts every type's JSON codec is made of (D7, ADR 010).
+# own: serde's rules; its default for an f64 is 0
+#
+# A `_to_json` function appends what serde_json writes for the same value of 1.1.0's type, byte for byte. A `_from_json`
+# function reads what serde_json reads. Both return FALAK_ERR_NONE or the code of what went wrong, and change their
+# output only when they succeed.
+
+# ── writing ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Each appends to `out` and returns FALAK_ERR_NONE or FALAK_ERR_OUT_OF_MEMORY, so a codec ORs the results. On a failure
+# it puts `out.len` back.
+
+# Appends `"name":`, with a comma before it unless it is the object's first field.
+#must_use
+fn _falak_json_put_key(out: *FalakBuf, name: cstring): i64 {
+    var e = FALAK_ERR_NONE;
+    if (out.len > 0 && load8(out.ptr + out.len - 1) != 123) { e = _falak_buf_cstr(out, ","); }
+    return e | _falak_json_put_name(out, name) | _falak_buf_cstr(out, ":");
+}
+
+# Appends `"name"`: a field's name or a unit variant, which need no escapes.
+#must_use
+fn _falak_json_put_name(out: *FalakBuf, name: cstring): i64 {
+    return _falak_buf_cstr(out, "\"") | _falak_buf_cstr(out, name) | _falak_buf_cstr(out, "\"");
+}
+
+# Appends x in its shortest form that reads back, `null` for a NaN or an infinity.
+#must_use
+fn _falak_json_put_f64(out: *FalakBuf, x: f64): i64 {
+    var text[_FALAK_F64_TEXT];
+    return _falak_buf_append(out, &text, bayan_f64_to_json_serde(load64(&x), &text), 1);
+}
+
+# Appends an Option<f64>: x when `some` is 1, or `null`.
+#must_use
+fn _falak_json_put_option(out: *FalakBuf, some, x: f64): i64 {
+    if (some == 0) { return _falak_buf_cstr(out, "null"); }
+    return _falak_json_put_f64(out, x);
+}
+
+# Appends `true`, or `false` for a 0.
+#must_use
+fn _falak_json_put_bool(out: *FalakBuf, b): i64 {
+    if (b == 0) { return _falak_buf_cstr(out, "false"); }
+    return _falak_buf_cstr(out, "true");
+}
+
+# Appends the `n` f64s at `p` as an array.
+#must_use
+fn _falak_json_put_f64_array(out: *FalakBuf, p, n): i64 {
+    var e = _falak_buf_cstr(out, "[");
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { e = e | _falak_buf_cstr(out, ","); }
+        e = e | _falak_json_put_f64(out, load64(p + 8 * k));
+        k = k + 1;
+    }
+    return e | _falak_buf_cstr(out, "]");
+}
+
+# Appends the `n` rows at `p`, of `width` f64s each, as an array of arrays.
+#must_use
+fn _falak_json_put_rows(out: *FalakBuf, p, n, width): i64 {
+    var e = _falak_buf_cstr(out, "[");
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { e = e | _falak_buf_cstr(out, ","); }
+        e = e | _falak_json_put_f64_array(out, p + 8 * width * k, width);
+        k = k + 1;
+    }
+    return e | _falak_buf_cstr(out, "]");
+}
+
+# Appends the `n` integers at `p` as an array.
+#must_use
+fn _falak_json_put_int_array(out: *FalakBuf, p, n): i64 {
+    var e = _falak_buf_cstr(out, "[");
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { e = e | _falak_buf_cstr(out, ","); }
+        e = e | _falak_buf_int(out, load64(p + 8 * k));
+        k = k + 1;
+    }
+    return e | _falak_buf_cstr(out, "]");
+}
+
+# Appends the `n` bytes at `p`, UTF-8 as a Rust String is, as a JSON string: the two-letter escapes, `\u00xx` for the
+# other control characters, everything else as it is.
+#must_use
+fn _falak_json_put_text(out: *FalakBuf, p, n): i64 {
+    var e = _falak_buf_cstr(out, "\"");
+    var from = 0;
+    var k = 0;
+    while (k < n) {
+        var c = load8(p + k);
+        if (c < 32 || c == 34 || c == 92) {
+            e = e | _falak_buf_append(out, p + from, k - from, 1) | _falak_json_put_escape(out, c);
+            from = k + 1;
+        }
+        k = k + 1;
+    }
+    return e | _falak_buf_append(out, p + from, n - from, 1) | _falak_buf_cstr(out, "\"");
+}
+
+# Appends the escape of the byte c, which is below 32, a quote or a backslash.
+#must_use
+fn _falak_json_put_escape(out: *FalakBuf, c): i64 {
+    var short = 0;
+    if (c == 34 || c == 92) { short = c; }
+    if (c == 8) { short = 98; }
+    if (c == 9) { short = 116; }
+    if (c == 10) { short = 110; }
+    if (c == 12) { short = 102; }
+    if (c == 13) { short = 114; }
+    var text[8];
+    store8(&text, 92);
+    if (short != 0) {
+        store8(&text + 1, short);
+        return _falak_buf_append(out, &text, 2, 1);
+    }
+    var hex = "0123456789abcdef";
+    store8(&text + 1, 117);
+    store8(&text + 2, 48);
+    store8(&text + 3, 48);
+    store8(&text + 4, 48 + (c >> 4));
+    store8(&text + 5, load8(hex + (c & 15)));
+    return _falak_buf_append(out, &text, 6, 1);
+}
+
+# ── reading ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+# bayan parses the document into a tree, and these read the tree by serde's rules. The first thing wrong is kept, and
+# every read after it does nothing, so a codec reads its fields in a row and looks at the outcome once:
+#
+#     var r: FalakJson;
+#     var v = _falak_json_struct(&r, _falak_json_open(&r, p, n, err), 2);
+#     var time: f64 = _falak_json_f64(&r, _falak_json_field(&r, v, 0, "time"));
+#     var turns = _falak_json_int(&r, _falak_json_field(&r, v, 1, "revolutions"), 0, _FALAK_U32_MAX);
+#     if (_falak_json_close(&r) == FALAK_ERR_NONE) { … fill the output … }
+#
+# Text read from the tree lives until _falak_json_close frees it, so a codec with a String copies it first.
+
+# A document being read. `code` is the first failure's, `err` the caller's record for its message, and `name` the field
+# last looked up.
+struct FalakJson { mem: FalakRegion; code; err; name; }
+
+# The region inside `r`, which holds the tree.
+#must_use
+fn _falak_json_mem(r: *FalakJson): *FalakRegion {
+    var p = r;
+    return p + offsetof(FalakJson, mem);
+}
+
+# Parses the `n` bytes at `p`, one JSON value with blanks around it, for `r`. Returns the tree's root, or 0 when the
+# bytes are not that or memory ran out. Pair it with _falak_json_close, whatever it returns.
+fn _falak_json_open(r: *FalakJson, p, n, err: *FalakError): i64 {
+    _falak_region_init(_falak_json_mem(r));
+    r.code = FALAK_ERR_NONE;
+    r.err = err;
+    r.name = "";
+    if (p == 0 || n < 0) { return _falak_json_refuse(r, "no document"); }
+    var ps[_JP_STATE_SIZE];
+    var keep = JSON_OPT_KEEP_DUPLICATES | JSON_OPT_KEEP_OUT_OF_RANGE;        # serde minds them only in fields it reads
+    var v = bayan_json_v_parse_opts_a(_falak_json_mem(r), &ps, p, n, keep, 0);
+    if (v != 0) { return v; }
+    _falak_json_refuse(r, bayan_json_state_error(&ps));
+    if (err == 0 || r.code != FALAK_ERR_DESERIALIZE) { return 0; }
+    var m: *FalakBuf = _falak_error_msg(err);
+    var e = _falak_buf_cstr(m, " at byte ") | _falak_buf_int(m, bayan_json_state_error_pos(&ps));
+    if (e != FALAK_ERR_NONE) { m.len = 0; }
+    return 0;
+}
+
+# Frees the tree. Returns the read's outcome: FALAK_ERR_NONE, FALAK_ERR_DESERIALIZE or FALAK_ERR_OUT_OF_MEMORY.
+fn _falak_json_close(r: *FalakJson): i64 {
+    _falak_region_drop(_falak_json_mem(r));
+    return r.code;
+}
+
+# Fails the read, unless it has failed already: "<field>: <why>" goes to the caller's record. Returns 0.
+fn _falak_json_refuse(r: *FalakJson, why: cstring): i64 {
+    if (r.code != FALAK_ERR_NONE) { return 0; }
+    r.code = FALAK_ERR_DESERIALIZE;
+    if (r.mem.refused == 1) { r.code = FALAK_ERR_OUT_OF_MEMORY; }
+    falak_error_set(r.err, r.code, r.name, strlen(r.name));
+    if (r.err == 0) { return 0; }
+    var m: *FalakBuf = _falak_error_msg(r.err);
+    var e = FALAK_ERR_NONE;
+    if (m.len > 0) { e = _falak_buf_cstr(m, ": "); }
+    e = e | _falak_buf_cstr(m, why);
+    if (e != FALAK_ERR_NONE) { m.len = 0; }
+    return 0;
+}
+
+# The node `v` as a struct of `n` fields, which serde reads from an object by name or an array by position: v, or 0 when
+# it is neither.
+fn _falak_json_struct(r: *FalakJson, v, n): i64 {
+    if (bayan_json_v_is_obj(v)) { return v; }
+    if (bayan_json_v_is_arr(v) && bayan_json_v_arr_len(v) <= n) { return v; }
+    return _falak_json_not(r, v, "expected an object with the type's fields");
+}
+
+# Field `i`, named `name`, of the struct node `v`: its node, or 0 when it is absent or the read has failed. An object
+# that names it twice is refused; names the type does not have are passed over.
+fn _falak_json_field(r: *FalakJson, v, i, name: cstring): i64 {
+    if (r.code != FALAK_ERR_NONE) { return 0; }
+    r.name = name;
+    if (bayan_json_v_is_arr(v)) { return bayan_json_v_arr_get(v, i); }
+    if (bayan_json_v_obj_count_by_cstr(v, name) > 1) { return _falak_json_refuse(r, "given twice"); }
+    return bayan_json_v_obj_get_by_cstr(v, name);
+}
+
+# The same for an `Option` field: its node, or 0 for None, which is `null` or a name the object has not. An array that
+# stops short of the field is refused, as serde refuses it.
+fn _falak_json_optional(r: *FalakJson, v, i, name: cstring): i64 {
+    var node = _falak_json_field(r, v, i, name);
+    if (bayan_json_v_is_null(node)) { return 0; }
+    if (node == 0 && bayan_json_v_is_arr(v)) { return _falak_json_not(r, node, ""); }
+    return node;
+}
+
+# The `Option<f64>` field `i`, named `name`, of the struct node `v`: (1, the number), or (0, 0.0) for None.
+fn _falak_json_f64_option(r: *FalakJson, v, i, name: cstring): (i64, f64) {
+    var node = _falak_json_optional(r, v, i, name);
+    if (node == 0) { return (0, 0.0); }
+    return (1, _falak_json_f64(r, node));
+}
+
+# Refuses the node `v` as not `what`, or as missing. Returns 0.
+fn _falak_json_not(r: *FalakJson, v, what: cstring): i64 {
+    if (v == 0) { return _falak_json_refuse(r, "missing"); }
+    return _falak_json_refuse(r, what);
+}
+
+# The node `v` as an f64: any JSON number that rounds to a finite one.
+fn _falak_json_f64(r: *FalakJson, v): f64 {
+    var x: f64 = bayan_json_v_float(v);          # 0 for anything but a number
+    if (bayan_json_v_is_float(v) || bayan_json_v_is_int(v) || bayan_json_v_is_uint(v)) {
+        if (f64_is_finite(x) == 0) { _falak_json_refuse(r, "the number is out of range"); }
+    } else {
+        _falak_json_not(r, v, "expected a number");
+    }
+    return x;
+}
+
+# The node `v` as an array, of `n` elements unless n is -1: v, or 0 when it is not one.
+fn _falak_json_array(r: *FalakJson, v, n): i64 {
+    if (bayan_json_v_is_arr(v) && (n < 0 || bayan_json_v_arr_len(v) == n)) { return v; }
+    return _falak_json_not(r, v, "expected an array of its length");
+}
+
+# Fails the read for want of memory.
+fn _falak_json_no_room(r: *FalakJson): i64 {
+    r.mem.refused = 1;
+    return _falak_json_refuse(r, "no room for it");
+}
+
+# Appends the f64s of the array node `v`, each element an array of `width` of them or, for a width of 1, one alone, to
+# `b`, whose elements have that many.
+fn _falak_json_f64_array(r: *FalakJson, v, width, b: *FalakBuf): i64 {
+    _falak_json_array(r, v, 0 - 1);
+    var n = bayan_json_v_arr_len(v);
+    if (r.code == FALAK_ERR_NONE && _falak_buf_reserve(b, b.len + n, 8 * width) != FALAK_ERR_NONE) {
+        _falak_json_no_room(r);
+    }
+    var k = 0;
+    while (k < n && r.code == FALAK_ERR_NONE) {
+        var one = bayan_json_v_arr_get(v, k);
+        var at = b.ptr + 8 * width * b.len;
+        var i = 0;
+        if (width > 1) { _falak_json_array(r, one, width); }
+        while (i < width && r.code == FALAK_ERR_NONE) {
+            var number = one;
+            if (width > 1) { number = bayan_json_v_arr_get(one, i); }
+            var x: f64 = _falak_json_f64(r, number);
+            store64(at + 8 * i, load64(&x));
+            i = i + 1;
+        }
+        b.len = b.len + 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Appends the integers of the array node `v`, each from `low` to `high`, to `b`, whose elements are words.
+fn _falak_json_int_array(r: *FalakJson, v, low, high, b: *FalakBuf): i64 {
+    _falak_json_array(r, v, 0 - 1);
+    var n = bayan_json_v_arr_len(v);
+    if (r.code == FALAK_ERR_NONE && _falak_buf_reserve(b, b.len + n, 8) != FALAK_ERR_NONE) { _falak_json_no_room(r); }
+    var k = 0;
+    while (k < n && r.code == FALAK_ERR_NONE) {
+        store64(b.ptr + 8 * b.len, _falak_json_int(r, bayan_json_v_arr_get(v, k), low, high));
+        b.len = b.len + 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Appends the text of the node `v` to `b`.
+fn _falak_json_text_into(r: *FalakJson, v, b: *FalakBuf): i64 {
+    var s = _falak_json_text(r, v);
+    if (s == 0) { return 0; }
+    if (_falak_buf_append(b, str_data(s), str_len(s), 1) != FALAK_ERR_NONE) { return _falak_json_no_room(r); }
+    return 0;
+}
+
+# The largest u32, and the largest count an i64 holds. 1.x's usize goes on to 2^64 − 1, and no array is that long.
+const _FALAK_U32_MAX = 4294967295;
+const _FALAK_USIZE_MAX = 9223372036854775807;
+
+# The node `v` as a bool, 0 or 1.
+fn _falak_json_bool(r: *FalakJson, v): i64 {
+    if (bayan_json_v_is_bool(v)) { return bayan_json_v_bool(v); }
+    return _falak_json_not(r, v, "expected true or false");
+}
+
+# The node `v` as an integer from `low` to `high`. A number with a point or an exponent is none, whatever its value.
+fn _falak_json_int(r: *FalakJson, v, low, high): i64 {
+    if (bayan_json_v_is_int(v)) {
+        var n = bayan_json_v_int(v);
+        if (n >= low && n <= high) { return n; }
+        return _falak_json_refuse(r, "the integer is out of range");
+    }
+    if (bayan_json_v_is_uint(v)) { return _falak_json_refuse(r, "the integer is out of range"); }
+    return _falak_json_not(r, v, "expected an integer");
+}
+
+# The node `v` as text: the `Str` in the tree, or 0.
+fn _falak_json_text(r: *FalakJson, v): i64 {
+    if (bayan_json_v_is_str(v)) { return bayan_json_v_str(v); }
+    return _falak_json_not(r, v, "expected a string");
+}
+
+# The node `v` as a unit variant, `"Name"` or `{"Name":null}`: the k in 0 to `count` - 1 whose name, `name(k)`, it is.
+fn _falak_json_variant(r: *FalakJson, v, name, count): i64 {
+    var s = 0;
+    if (bayan_json_v_is_str(v)) { s = bayan_json_v_str(v); }
+    if (bayan_json_v_obj_len(v) == 1 && bayan_json_v_is_null(bayan_json_v_obj_val(v, 0))) {
+        s = bayan_json_v_obj_key(v, 0);
+    }
+    if (s == 0) { return _falak_json_not(r, v, "expected a variant's name"); }
+    var k = 0;
+    while (k < count) {
+        var w = fncall1(name, k);
+        if (strlen(w) == str_len(s) && memeq(w, str_data(s), str_len(s)) == 1) { return k; }
+        k = k + 1;
+    }
+    return _falak_json_refuse(r, "no variant has that name");
+}
+
+# ── unit enums ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# Appends the variant `k` of a unit enum of `count`, named by the function `name`. FALAK_ERR_INVALID_PARAMETER, with
+# nothing written, for a k the enum has not.
+fn _falak_json_write_variant(k, name, count, out: *FalakBuf): i64 {
+    if (k < 0 || k >= count) { return FALAK_ERR_INVALID_PARAMETER; }
+    var before = out.len;
+    var e = _falak_json_put_name(out, fncall1(name, k));
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Reads the `n` bytes at `p` as a variant of a unit enum of `count` into the word at `out`, as a `_from_json` does.
+fn _falak_json_read_variant(out, p, n, err: *FalakError, name, count): i64 {
+    var r: FalakJson;
+    var k = _falak_json_variant(&r, _falak_json_open(&r, p, n, err), name, count);
+    var e = _falak_json_close(&r);
+    if (e == FALAK_ERR_NONE) { store64(out, k); }
+    return e;
+}
+
+# ── records of numbers ──────────────────────────────────────────────────────────────────────────────────────────────
+# Fifteen of 1.1.0's types hold nothing but f64s and vectors. Such a record is a row of f64s in memory, and its codec
+# is its shape: for each field in order a letter, the field's name and a NUL. The letter is `1` for an f64, `3` for a
+# vector, and `d` for an f64 that reads as 0 when it is missing, serde's default. StateVector's shape is
+# "3position\03velocity\0".
+
+# The most f64s such a record has: LagrangePoints' five vectors.
+const _FALAK_JSON_CELLS = 15;
+
+# Appends the record at `rec` as an object. On a failure it puts `out.len` back, so it is a whole `_to_json` too.
+fn _falak_json_put_record(out: *FalakBuf, rec, shape): i64 {
+    var before = out.len;
+    var e = _falak_buf_cstr(out, "{");
+    while (load8(shape) != 0) {
+        e = e | _falak_json_put_key(out, shape + 1);
+        if (load8(shape) == 51) {
+            e = e | _falak_json_put_f64_array(out, rec, 3);
+            rec = rec + 24;
+        } else {
+            e = e | _falak_json_put_f64(out, load64(rec));
+            rec = rec + 8;
+        }
+        shape = shape + strlen(shape) + 1;
+    }
+    e = e | _falak_buf_cstr(out, "}");
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# Puts the vector that the node `v` is at `out`.
+fn _falak_json_vec3(r: *FalakJson, v, out): i64 {
+    _falak_json_array(r, v, 3);
+    var k = 0;
+    while (k < 3) {
+        var x: f64 = 0.0;
+        if (r.code == FALAK_ERR_NONE) { x = _falak_json_f64(r, bayan_json_v_arr_get(v, k)); }
+        store64(out + 8 * k, load64(&x));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Puts the record that the node `v` is at `out`, which has room for it whatever the outcome. Returns how many f64s it
+# has.
+fn _falak_json_record(r: *FalakJson, v, out, shape): i64 {
+    var fields = 0;
+    var s = shape;
+    while (load8(s) != 0) {
+        fields = fields + 1;
+        s = s + strlen(s) + 1;
+    }
+    v = _falak_json_struct(r, v, fields);
+    var cells = 0;
+    var k = 0;
+    while (k < fields) {
+        var kind = load8(shape);
+        var node = _falak_json_field(r, v, k, shape + 1);
+        if (kind == 51) {
+            _falak_json_vec3(r, node, out + 8 * cells);
+            cells = cells + 3;
+        } else {
+            var x: f64 = 0.0;
+            if (kind == 49 || node != 0) { x = _falak_json_f64(r, node); }
+            store64(out + 8 * cells, load64(&x));
+            cells = cells + 1;
+        }
+        shape = shape + strlen(shape) + 1;
+        k = k + 1;
+    }
+    return cells;
+}
+
+# Reads the `n` bytes at `p` as the JSON of such a record into the one at `rec`, as a `_from_json` does.
+fn _falak_json_read_record(rec, shape, p, n, err: *FalakError): i64 {
+    var read: f64[_FALAK_JSON_CELLS];
+    var r: FalakJson;
+    var cells = _falak_json_record(&r, _falak_json_open(&r, p, n, err), &read, shape);
+    var e = _falak_json_close(&r);
+    if (e == FALAK_ERR_NONE) { memcpy(rec, &read, 8 * cells); }
+    return e;
+}

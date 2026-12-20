@@ -47,3 +47,18 @@ tracked in git):
 Documents of all 32 types read back through bayan and write the same bytes on the three targets, 1,934 documents and 40,020
 numbers in all ([`port-parity.md`](../development/port-parity.md)). 1.0.x's `CombinedManeuver` without its four later fields parses
 too.
+
+## As built (M1 part 2, 2026-12-19)
+
+- **`src/json.cyr`** holds the parts: writers on a `FalakBuf`, and readers on bayan's tree. A codec reads its fields in a row; the
+  reader keeps the first thing wrong and answers once at the end, with a message that names the field or the byte.
+- **Fifteen of the 28 structs are nothing but f64s and vectors.** Their codec is one string, the record's shape, which one writer and
+  one reader follow. The others are written out from the same parts.
+- **The reader's rules are serde's**, transcribed from the sources of serde_json 1.0.157 and serde_derive 1.0.230 by tara and adapted
+  to falak's types (`scripts/oracle/emit/jsonread.py`): an object by name or an array by position; a repeated field refused and an
+  unknown one passed over; an `Option` absent from an object but not from an array; a unit variant as `"Mars"` or `{"Mars":null}`; a
+  count without a point; no number that overflows. The golden module `json` has 3,377 rows, 1,600 of them refusals, and each type adds
+  its documents when it lands.
+- **What the port refuses and serde reads** is rows 19 and 20 of [ADR 007](007-port-api-divergences.md), 13 golden rows.
+- **A read frees everything it took.** The tree lives in blocks of the freelist that go back together (`FalakRegion`), so it takes nothing
+  from the stdlib's heap, which never frees.

@@ -51,7 +51,7 @@ bash scripts/gates.sh                                  # all of the above that g
 | `truth_check.py`, `truth_mutants.py`, `mutants.txt` | the truth gate, its own test, and the record of the last full run of that test: a digest of the files it was of |
 | `milestones.py` | which milestone carries each module, test and bench, and `LANDED`: the one list a module's part edits |
 | `quad_ref.py`, `quad/` | J2 motion with drag in C's `__float128`. Measured, never gated |
-| `gen.py`, `digests.txt` | the golden corpus and the generated Cyrius files; the corpus is never committed, its digests are |
+| `gen.py`, `emit/`, `digests.txt` | the golden corpus and the generated Cyrius files; the corpus is never committed, its digests are |
 | `cr_verify.py` | probe P2: every transcendental through its wrapper in `src/mathx.cyr`, against MPFR: falak's own four over their whole domains, ganita's and `powi` over falak's arguments |
 
 
@@ -65,5 +65,7 @@ bash scripts/gates.sh                                  # all of the above that g
 | `constants` | 52 | A | each constant of `src/constants.cyr`, read back from the compiled file |
 | `math` | 11,131 | A, B, C | each transcendental 1.1.0 calls, on its specials, the ends of its kernels' branches and falak's ranges; and Rust's float methods |
 | `text` | 2,946 | A | `{}`, `{:.4}` and `{:.3e}` of an f64. P7 prints more values on every target |
+| `error` | 648 | A | `FalakError`'s text by the spec's own attributes, the four checks of `error.rs`, and a message's placeholders |
+| `json` | 3,377 | A | what serde_json writes, and what it reads and refuses, for every kind of field and nine whole types |
 
 `tests/parity.tcyr` replays every module that `tests/golden/modules.txt` lists, on the three targets.

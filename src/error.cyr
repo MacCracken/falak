@@ -1,0 +1,272 @@
+# error.cyr — falak's errors (D8, ADR 007 row 2): a code for the program, and the text Rust 1.1.0's `FalakError`
+# carries.
+# own: 1.1.0's error.rs has no number; a record that holds no value holds 0
+#
+# A fallible function returns a code, FALAK_ERR_NONE when it succeeded, and takes an `err: *FalakError`, which may be 0,
+# for the text: `var e = falak_require_finite(x, "position", &err);`. It writes to `err` only when it fails. Codes 1 to
+# 6 are 1.1.0's variants in order; the rest are the port's own. They are append-only and never renumbered.
+
+enum FalakErrorCode {
+    FALAK_ERR_NONE = 0;
+    # An input parameter is invalid or out of range.
+    FALAK_ERR_INVALID_PARAMETER = 1;
+    # A mathematical operation failed: a division by zero, or a result that is not finite.
+    FALAK_ERR_MATH = 2;
+    # An iterative algorithm did not converge within its iterations.
+    FALAK_ERR_CONVERGENCE = 3;
+    # An ephemeris lookup or computation failed.
+    FALAK_ERR_EPHEMERIS = 4;
+    # An input is a NaN or an infinity.
+    FALAK_ERR_NON_FINITE = 5;
+    # An I/O error. falak does no I/O: the code is kept for 1.1.0's variant (ADR 007 row 3).
+    FALAK_ERR_IO = 6;
+    # An allocation was refused, where Rust aborts the process.
+    FALAK_ERR_OUT_OF_MEMORY = 7;
+    # A JSON document was malformed or did not fit the type.
+    FALAK_ERR_DESERIALIZE = 8;
+    # A caller's buffer was too small for the result.
+    FALAK_ERR_BUFFER_TOO_SMALL = 9;
+}
+
+# An error: its code, the iterations of a FALAK_ERR_CONVERGENCE, the value of a FALAK_ERR_NON_FINITE, and its message's
+# bytes, which for a FALAK_ERR_NON_FINITE name what had the value. Call falak_error_init on a new record before anything
+# else (a struct local starts with whatever the stack held), and falak_error_drop when done with it.
+struct FalakError { code; iterations; value: f64; msg: FalakBuf; }
+
+# Makes `err` no error, its text to come from the Allocator `owner` (0: the freelist). It frees nothing.
+fn falak_error_init(err: *FalakError, owner): i64 {
+    _falak_error_mark(err, FALAK_ERR_NONE);
+    return falak_buf_init(_falak_error_msg(err), owner);
+}
+
+# Frees the message and makes `err` no error.
+fn falak_error_drop(err: *FalakError): i64 {
+    _falak_error_mark(err, FALAK_ERR_NONE);
+    return falak_buf_drop(_falak_error_msg(err));
+}
+
+# The message's buffer inside `err`.
+#must_use
+fn _falak_error_msg(err: *FalakError): *FalakBuf {
+    var p = err;
+    return p + offsetof(FalakError, msg);
+}
+
+# Gives `err` the code, and none of the rest of what it held but its message.
+fn _falak_error_mark(err: *FalakError, code): i64 {
+    err.code = code;
+    err.iterations = 0;
+    err.value = 0.0;
+    return code;
+}
+
+# Makes `err` the error `code` with the `n` bytes at `p` as its message, as `FalakError::MathError(text)` does in Rust.
+# Returns `code`, so a function can end `return falak_error_set(err, …);`. `err` may be 0. A message that cannot be
+# allocated is left empty: the code, which is what a program acts on, stands (ADR 007 row 18). A convergence error's
+# `iterations` and a non-finite one's `value` are the caller's to set after it.
+fn falak_error_set(err: *FalakError, code, p, n): i64 {
+    if (err == 0) { return code; }
+    var m: *FalakBuf = _falak_error_msg(err);
+    _falak_error_mark(err, code);
+    m.len = 0;
+    var refused = _falak_buf_append(m, p, n, 1);          # and then the message is still empty
+    return code;
+}
+
+# The name of a code: Rust's variant name for 1 to 6, then the port's own.
+#must_use
+#pure
+fn falak_error_name(code): cstring {
+    match code {
+        FALAK_ERR_NONE => { return "None"; }
+        FALAK_ERR_INVALID_PARAMETER => { return "InvalidParameter"; }
+        FALAK_ERR_MATH => { return "MathError"; }
+        FALAK_ERR_CONVERGENCE => { return "ConvergenceError"; }
+        FALAK_ERR_EPHEMERIS => { return "EphemerisError"; }
+        FALAK_ERR_NON_FINITE => { return "NonFinite"; }
+        FALAK_ERR_IO => { return "Io"; }
+        FALAK_ERR_OUT_OF_MEMORY => { return "OutOfMemory"; }
+        FALAK_ERR_DESERIALIZE => { return "Deserialize"; }
+        FALAK_ERR_BUFFER_TOO_SMALL => { return "BufferTooSmall"; }
+        _ => { return "Unknown"; }
+    }
+    return "Unknown";
+}
+
+# What a code's Display text says before its message.
+#must_use
+#pure
+fn _falak_error_kind(code): cstring {
+    match code {
+        FALAK_ERR_NONE => { return "no error"; }
+        FALAK_ERR_INVALID_PARAMETER => { return "invalid parameter"; }
+        FALAK_ERR_MATH => { return "math error"; }
+        FALAK_ERR_CONVERGENCE => { return "convergence error"; }
+        FALAK_ERR_EPHEMERIS => { return "ephemeris error"; }
+        FALAK_ERR_NON_FINITE => { return "non-finite input in "; }
+        FALAK_ERR_IO => { return "I/O error"; }
+        FALAK_ERR_OUT_OF_MEMORY => { return "out of memory"; }
+        FALAK_ERR_DESERIALIZE => { return "deserialize error"; }
+        FALAK_ERR_BUFFER_TOO_SMALL => { return "buffer too small"; }
+        _ => { return "unknown error"; }
+    }
+    return "unknown error";
+}
+
+# Appends the error's text to `out`, as Rust's `{}` writes it: "invalid parameter: " and the message, with the
+# iterations after a convergence error's, and the value after what had it. The port's own codes leave out the colon when
+# there is no message. Returns FALAK_ERR_OUT_OF_MEMORY, with `out` as it was, if the text does not fit.
+#must_use
+fn falak_error_display(err: *FalakError, out: *FalakBuf): i64 {
+    var m: *FalakBuf = _falak_error_msg(err);
+    var before = out.len;
+    var code = err.code;
+    var e = _falak_buf_cstr(out, _falak_error_kind(code));
+    if (code != FALAK_ERR_NON_FINITE && (m.len > 0 || (code > FALAK_ERR_NONE && code <= FALAK_ERR_IO))) {
+        e = e | _falak_buf_cstr(out, ": ");
+    }
+    e = e | _falak_buf_append(out, m.ptr, m.len, 1);
+    if (code == FALAK_ERR_CONVERGENCE) {
+        e = e | _falak_buf_cstr(out, " (after ") | _falak_buf_int(out, err.iterations);
+        e = e | _falak_buf_cstr(out, " iterations)");
+    }
+    if (code == FALAK_ERR_NON_FINITE) { e = e | _falak_buf_cstr(out, ": ") | _falak_buf_display(out, err.value); }
+    if (e != FALAK_ERR_NONE) { out.len = before; }
+    return e;
+}
+
+# ── building a message ──────────────────────────────────────────────────────────────────────────────────────────────
+
+# Appends `text` with each placeholder replaced by the next of the words a, b, c and d. The placeholders are Rust's, but
+# for the two that name a type, which a word does not say: `{}` is an f64 as Rust's `{}` writes it, `{:.4}` and `{:.3e}`
+# one to that many places, `{i}` an integer and `{s}` a C string. Any other brace is itself.
+#must_use
+fn _falak_buf_format(out: *FalakBuf, text: cstring, a, b, c, d): i64 {
+    var words: i64[4];
+    words[0] = a;
+    words[1] = b;
+    words[2] = c;
+    words[3] = d;
+    var k = 0;
+    var e = FALAK_ERR_NONE;
+    var p = text;
+    while (load8(p) != 0) {
+        var n = 0;
+        while (load8(p + n) != 0 && load8(p + n) != 123) { n = n + 1; }
+        e = e | _falak_buf_append(out, p, n, 1);
+        p = p + n;
+        if (load8(p) != 0) {
+            var used = 0;
+            if (k < 4) { used = _falak_buf_placeholder(out, p + 1, words[k]); }
+            if (used < 0) { return FALAK_ERR_OUT_OF_MEMORY; }
+            if (used == 0) {
+                e = e | _falak_buf_append(out, p, 1, 1);
+            } else {
+                k = k + 1;
+            }
+            p = p + 1 + used;
+        }
+    }
+    return e;
+}
+
+# 1 when the C string at `p` starts with `word`.
+#must_use
+fn _falak_text_starts(p, word: cstring): i64 {
+    var k = 0;
+    while (load8(word + k) != 0) {
+        if (load8(p + k) != load8(word + k)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Appends `word` as the placeholder at `p`, just past its opening brace, says. Returns how many bytes the rest of the
+# placeholder has, 0 when it is none, or -1 when memory is refused.
+#must_use
+fn _falak_buf_placeholder(out: *FalakBuf, p, word): i64 {
+    var x: f64 = word;
+    var e = FALAK_ERR_NONE;
+    var used = 0;
+    if (_falak_text_starts(p, "}") == 1) {
+        used = 1;
+        e = _falak_buf_display(out, x);
+    } elif (_falak_text_starts(p, "i}") == 1) {
+        used = 2;
+        e = _falak_buf_int(out, word);
+    } elif (_falak_text_starts(p, "s}") == 1) {
+        used = 2;
+        e = _falak_buf_cstr(out, word);
+    } elif (_falak_text_starts(p, ":.4}") == 1) {
+        used = 4;
+        e = _falak_buf_fixed(out, x, 4);
+    } elif (_falak_text_starts(p, ":.3e}") == 1) {
+        used = 5;
+        e = _falak_buf_lower_exp(out, x, 3);
+    }
+    if (e != FALAK_ERR_NONE) { return -1; }
+    return used;
+}
+
+# Makes `err` the error `code` with the message that `text` gives, its placeholders replaced by a, b, c and d, as
+# _falak_buf_format does. `err` may be 0. Returns `code`.
+fn _falak_fail4(err: *FalakError, code, text: cstring, a, b, c, d): i64 {
+    falak_error_set(err, code, 0, 0);
+    if (err != 0) {
+        var m: *FalakBuf = _falak_error_msg(err);
+        if (_falak_buf_format(m, text, a, b, c, d) != FALAK_ERR_NONE) { m.len = 0; }
+    }
+    return code;
+}
+
+# _falak_fail4 for a message of at most two placeholders.
+fn _falak_fail(err: *FalakError, code, text: cstring, a, b): i64 {
+    return _falak_fail4(err, code, text, a, b, 0, 0);
+}
+
+# Makes `err` the FALAK_ERR_CONVERGENCE of a solver that gave up after `iterations`, and returns that code.
+fn _falak_no_convergence(err: *FalakError, iterations, text: cstring, a, b): i64 {
+    _falak_fail4(err, FALAK_ERR_CONVERGENCE, text, a, b, 0, 0);
+    if (err != 0) { err.iterations = iterations; }
+    return FALAK_ERR_CONVERGENCE;
+}
+
+# ── the checks of error.rs ──────────────────────────────────────────────────────────────────────────────────────────
+
+# FALAK_ERR_NONE when `value` is finite, or FALAK_ERR_NON_FINITE, which names `context` and the value. For inputs.
+fn falak_require_finite(value: f64, context: cstring, err: *FalakError): i64 {
+    if (_falak_is_finite(value) == 1) { return FALAK_ERR_NONE; }
+    falak_error_set(err, FALAK_ERR_NON_FINITE, context, strlen(context));
+    if (err != 0) { err.value = value; }
+    return FALAK_ERR_NON_FINITE;
+}
+
+# The same for the `n` f64s at `values`, for the first of them that is not finite. A negative `n` is
+# FALAK_ERR_INVALID_PARAMETER.
+fn falak_require_all_finite(values, n, context: cstring, err: *FalakError): i64 {
+    if (n < 0) {
+        return _falak_fail(err, FALAK_ERR_INVALID_PARAMETER, "{s}: a count must not be negative, got {i}", context, n);
+    }
+    var k = 0;
+    while (k < n) {
+        var e = falak_require_finite(load64(values + 8 * k), context, err);
+        if (e != FALAK_ERR_NONE) { return e; }
+        k = k + 1;
+    }
+    return FALAK_ERR_NONE;
+}
+
+# The same for the three components of `v`.
+fn falak_require_finite_vec3(v: *FalakVec3, context: cstring, err: *FalakError): i64 {
+    return falak_require_all_finite(v, 3, context, err);
+}
+
+# Puts `value` at `out` when it is finite. Otherwise FALAK_ERR_MATH, which names `context` and the value, with the f64
+# at `out` as it was. For results: an overflow, or 0/0.
+fn falak_ensure_finite(out, value: f64, context: cstring, err: *FalakError): i64 {
+    if (_falak_is_finite(value) == 0) {
+        return _falak_fail(err, FALAK_ERR_MATH, "{s}: result is {}", context, value);
+    }
+    store64(out, load64(&value));
+    return FALAK_ERR_NONE;
+}

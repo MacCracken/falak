@@ -14,7 +14,7 @@ One bundle, `dist/falak.cyr`. The order is the dependency order in `cyrius.cyml`
 | `crmath_data`, `crmath_ext`, `mathx` | M1 | falak's own `sinh`, `cosh`, `asinh` and `atanh` with their generated tables; the correctly rounded transcendentals and Rust's float rules ([ADR 009](../adr/009-correct-rounding-and-rust-float-semantics.md)) |
 | `vec3` | M1 | the vector and synodic-state records |
 | `numtext` | M1 | Rust's `{}`, `{:.N}` and `{:.Ne}` text of an f64 |
-| `owned` | M1 | owned arrays |
+| `owned` | M1 | `FalakBuf`, an owned growable array, and `FalakRegion`, scratch memory given back at once |
 | `error`, `json`, `logging` | M1 | `FALAK_ERR_*` and `FalakError`; the JSON parts ([ADR 010](../adr/010-json-byte-compatible-with-1x.md)); spans under `-D FALAK_LOGGING` |
 | `orbit`, `kepler` | M2 | elements, Kepler's equation, anomalies, state vectors |
 | `nutation_data`, `frame`, `ephemeris` | M3 | the generated 106-term series; frames, precession and nutation; time, planets, Moon, eclipses, rise and set |
