@@ -1,5 +1,26 @@
 # Changelog
 
+## [2.1.1] - 2026-12-21
+
+One repair, of a fault that every Cyrius release up to 2.1.0 has. The Rust crate does not.
+
+### Security
+
+- **owned** — a heap overflow. A `FalakBuf` that had held a text, and was then given to a function that fills it with accelerations, was written past the end of its block. Its capacity counted elements and not bytes, so a block with room for 32 bytes
+  of text was taken to have room for 32 vectors of 24 bytes each. `falak_integrator_to_json` and then `falak_nbody_compute_accelerations`, with one buffer and two bodies, writes 48 bytes into 32; a longer text and more bodies write more. A
+  buffer that then had to grow was also read past its end. The capacity is in bytes now.
+  - **What reaches it**: any `falak_*_to_json`, or `falak_error_display`, and then, with the same buffer, `falak_nbody_compute_accelerations`, its `_into`, or either `_barnes_hut` form. Setting the buffer's `len` to 0 between the two does not help; `falak_buf_drop` does.
+    A buffer that is used for one kind of thing alone was never at fault, and neither were the records that own memory.
+  - **Until you have 2.1.1**, give each kind of thing its own new buffer.
+
+### Changed
+
+- **owned** — `cap`, the third word of a `FalakBuf`, is the bytes of its block. A program may read `ptr` and `len`, which are as they were.
+
+### Added
+
+- `tests/buffers.tcyr`: one buffer through all 43 public functions that fill one, the bridges' too, each after every other.
+
 ## [2.1.0] - 2026-12-20
 
 Two bridges, each a bundle of its own that a program takes only if it wants it. The core, `dist/falak.cyr`, is 2.0.1's but for its version line.

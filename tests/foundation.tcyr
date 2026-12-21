@@ -41,7 +41,7 @@ fn buffers() {
     assert_eq(_falak_buf_clone(&c, &b, 24), FALAK_ERR_NONE, "a clone");
     store64(c.ptr, 77);
     assert_eq(load64(b.ptr), 0, "a write to the clone leaves the original");
-    assert_eq(c.cap, 1000, "a clone's capacity is its length");
+    assert_eq(c.cap, 24000, "a clone's capacity is the bytes of its length");
     falak_buf_drop(&b);
     assert_eq(load64(c.ptr + 24 * 999), 999, "the clone outlives the original");
     falak_buf_drop(&c);
@@ -59,6 +59,36 @@ fn buffers() {
     assert_eq(b.ptr + b.cap, 0, "... and nothing was allocated");
     assert_eq(fl_poison_violations(), 0, "nothing was written outside a block or after its free");
     return 0;
+}
+
+# A buffer that held a text is used for records: the capacity is in bytes, and growing reads no more than there was.
+fn another_kind() {
+    test_group("a buffer for another kind of element");
+    var r: FalakRegion;
+    var b: FalakBuf;
+    _falak_region_init(&r);
+    falak_buf_init(&b, &r);
+    var text = "thirty bytes of text, or so...";
+    assert_eq(_falak_buf_cstr(&b, text), FALAK_ERR_NONE, "a text");
+    assert_eq(b.cap, 32, "its block has 32 bytes");
+    var block = b.ptr;
+    var beyond = _falak_region_alloc(&r, 960);
+    assert_eq(beyond, block + 32, "... and another piece lies after it");
+    memset(beyond, 119, 960);
+    assert_eq(_falak_buf_reserve(&b, 1, 32), FALAK_ERR_NONE, "one record of 32 bytes");
+    assert_eq(b.ptr, block, "... goes in that block");
+    var huge = (1 << 61) + 1;
+    assert_eq(_falak_buf_reserve(&b, huge, 8), FALAK_ERR_OUT_OF_MEMORY, "a count whose bytes wrap round to 8 does not");
+    assert_eq(_falak_buf_reserve(&b, 2, 24), FALAK_ERR_NONE, "two of 24");
+    assert(b.cap >= 48 && b.ptr != block, "... get a longer one");
+    assert_eq(_falak_buf_reserve(&b, 40, 24), FALAK_ERR_NONE, "forty");
+    assert(b.cap >= 960 && memeq(b.ptr, text, 30) == 1, "... with the text still there");
+    var strays = 0;
+    for (var k = 30; k < 960; k += 1) { strays += load8(b.ptr + k) == 119; }
+    assert_eq(strays, 0, "... and nothing of what lay after it");
+    falak_buf_drop(&b);
+    _falak_region_drop(&r);
+    return assert_eq(fl_poison_violations(), 0, "nothing was written outside a block");
 }
 
 # A refused allocation is an error code, and leaves what was there.
@@ -403,6 +433,7 @@ fn main(): i64 {
     alloc_init();
     fl_poison_enable();          # the live-block count and the overrun checks work only in this mode
     buffers();
+    another_kind();
     refusals();
     errors();
     codes();

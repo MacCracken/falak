@@ -18,7 +18,7 @@ stdlib = ["alloc", "fmt", "string", "syscalls"]
 
 [deps.falak]
 git = "https://github.com/MacCracken/falak.git"
-tag = "2.1.0"
+tag = "2.1.1"
 modules = ["dist/falak.cyr"]
 ```
 

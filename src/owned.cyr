@@ -5,9 +5,9 @@
 # that is the freelist (lib/freelist.cyr), whose blocks are freed one by one. A refused allocation is
 # FALAK_ERR_OUT_OF_MEMORY with the buffer as it was, where Rust aborts the process.
 
-# `ptr` is 0 while nothing is allocated; `len` and `cap` count elements; `owner` is an Allocator, or 0 for the
-# freelist. Call falak_buf_init on a new record before anything else: a struct local starts with whatever the stack
-# held.
+# `ptr` is 0 while nothing is allocated; `len` counts elements, and `cap` the bytes of the block, since a buffer may be
+# used for one kind of element after another; `owner` is an Allocator, or 0 for the freelist. Call falak_buf_init on a
+# new record before anything else: a struct local starts with whatever the stack held.
 struct FalakBuf { ptr; len; cap; owner; }
 
 # The most bytes one buffer may hold: past any path or message, and small enough that no size computed here overflows.
@@ -40,18 +40,20 @@ fn _falak_buf_owner(b: *FalakBuf): i64 {
 # constant number of copies an element. The contents and the length stay. FALAK_ERR_OUT_OF_MEMORY leaves `b` as it was.
 #must_use
 fn _falak_buf_reserve(b: *FalakBuf, need, esize): i64 {
-    if (need <= b.cap) { return FALAK_ERR_NONE; }
-    var most = _FALAK_BUF_MAX / esize;
-    if (need > most) { return FALAK_ERR_OUT_OF_MEMORY; }
+    # A count past the capacity needs no product, which could wrap round.
+    if (need <= b.cap && need * esize <= b.cap) { return FALAK_ERR_NONE; }
+    if (need > _FALAK_BUF_MAX / esize) { return FALAK_ERR_OUT_OF_MEMORY; }
     var cap = 2 * b.cap;
-    if (cap < 4) { cap = 4; }
-    if (cap * esize < 32) { cap = 32 / esize; }
-    if (cap > most) { cap = most; }
-    if (cap < need) { cap = need; }
+    if (cap < 4 * esize) { cap = 4 * esize; }
+    if (cap < 32) { cap = 32; }
+    if (cap > _FALAK_BUF_MAX) { cap = _FALAK_BUF_MAX; }
+    if (cap < need * esize) { cap = need * esize; }
     var a = _falak_buf_owner(b);
-    var p = alloc_via(a, cap * esize);
+    var p = alloc_via(a, cap);
     if (p == 0) { return FALAK_ERR_OUT_OF_MEMORY; }
-    if (b.len > 0) { memcpy(p, b.ptr, b.len * esize); }
+    var held = b.len * esize;                  # the length may count shorter elements: no more than the block has
+    if (held > b.cap) { held = b.cap; }
+    if (held > 0) { memcpy(p, b.ptr, held); }
     if (b.ptr != 0) { free_via(a, b.ptr); }
     b.ptr = p;
     b.cap = cap;
@@ -77,7 +79,7 @@ fn _falak_buf_cstr(b: *FalakBuf, s: cstring): i64 {
     return _falak_buf_append(b, s, strlen(s), 1);
 }
 
-# Makes `dst`, a new record, a copy of `src` with memory of its own from the same owner, its capacity src's length.
+# Makes `dst`, a new record, a copy of `src` with memory of its own from the same owner, no more than its length needs.
 # FALAK_ERR_OUT_OF_MEMORY leaves `dst` empty.
 #must_use
 fn _falak_buf_clone(dst: *FalakBuf, src: *FalakBuf, esize): i64 {
@@ -88,7 +90,7 @@ fn _falak_buf_clone(dst: *FalakBuf, src: *FalakBuf, esize): i64 {
     memcpy(p, src.ptr, src.len * esize);
     dst.ptr = p;
     dst.len = src.len;
-    dst.cap = src.len;
+    dst.cap = src.len * esize;
     return FALAK_ERR_NONE;
 }
 

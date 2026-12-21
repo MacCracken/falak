@@ -5,7 +5,7 @@
 | Version | Supported |
 |---------|-----------|
 | 2.1.x   | Yes       |
-| 2.0.x   | No: 2.1.0 has the same core |
+| 2.0.x   | No: 2.1.1 has all of it, and the repair of a heap overflow that 2.0.0 to 2.1.0 have |
 | 1.x (Rust) | No: 1.1.0 is its final release |
 
 ## Reporting a Vulnerability

@@ -1,0 +1,163 @@
+# buffers.tcyr — one buffer used for one thing after another, on the bundles as a program takes them: whatever a buffer
+# held before, a function that fills it writes inside its memory, and gives what it gives in a new one. (In 2.1.0 a
+# buffer that had held a text was taken to have room for as many vectors as the text had bytes.)
+
+include "dist/falak.cyr"
+include "lib/tara.cyr"
+include "lib/impetus-3d.cyr"
+include "dist/falak-stellar.cyr"
+include "dist/falak-physics.cyr"
+
+const ARRAYS = 8;            # the first calls of fill(), which replace what the buffer held by vectors
+const FILLERS = 48;          # all of them; the others append a text
+
+# What the calls write: a record of zeros, which each of the plain ones may hold; a system of two bodies, whose vectors
+# are longer than a name's text, and one of forty, whose are longer than most documents; and an error.
+var blank: i64[64];
+var few: FalakSystem[1];
+var many: FalakSystem[1];
+var refusal: FalakError[1];
+
+# What each call gives in a new buffer.
+var alone: FalakBuf[48];
+
+# The buffer of `alone` that call `f` filled.
+fn alone_of(f): *FalakBuf {
+    return &alone + f * sizeof(FalakBuf);
+}
+
+# Makes `out` a system of `n` bodies, at most 40, along a line that bends.
+fn bodies_in(out: *FalakSystem, n): i64 {
+    var list: FalakBody[40];
+    var at: FalakVec3;
+    var v: FalakVec3;
+    memset(&v, 0, sizeof(FalakVec3));
+    for (var k = 0; k < n; k += 1) {
+        var x: f64 = f64_from(k);
+        at.x = 1000000.0 * x;
+        at.y = 30000.0 * x * x;
+        at.z = -7000.0 * x;
+        falak_body_new(&list + k * sizeof(FalakBody), &at, &v, 5000000000000000000000.0);
+    }
+    return falak_system_new(out, &list, n, 0.0, 0);
+}
+
+# Fills `out` by call `f`: every public function that fills a buffer has one, and those whose length is the system's
+# have one for each system. Returns its code.
+fn fill(f, out: *FalakBuf): i64 {
+    var barnes = FALAK_OPENING_CRITERION_BARNES;
+    match f {
+        0 => { return falak_nbody_compute_accelerations(out, &few); }
+        1 => { return falak_nbody_compute_accelerations(out, &many); }
+        2 => { return falak_nbody_compute_accelerations_into(out, &few); }
+        3 => { return falak_nbody_compute_accelerations_into(out, &many); }
+        4 => { return falak_nbody_compute_accelerations_barnes_hut(out, &few, 0.5); }
+        5 => { return falak_nbody_compute_accelerations_barnes_hut(out, &many, 0.5); }
+        6 => { return falak_nbody_compute_accelerations_barnes_hut_with(out, &few, 0.5, barnes); }
+        7 => { return falak_nbody_compute_accelerations_barnes_hut_with(out, &many, 0.5, barnes); }
+        8 => { return falak_integrator_to_json(FALAK_INTEGRATOR_RK4, out); }
+        9 => { return falak_opening_criterion_to_json(FALAK_OPENING_CRITERION_GEOMETRIC, out); }
+        10 => { return falak_planet_to_json(FALAK_PLANET_SATURN, out); }
+        11 => { return falak_eclipse_state_to_json(FALAK_ECLIPSE_STATE_UMBRA, out); }
+        12 => { return falak_error_display(&refusal, out); }
+        13 => { return falak_system_to_json(&few, out); }
+        14 => { return falak_system_to_json(&many, out); }
+        15 => { return falak_body_to_json(&blank, out); }
+        16 => { return falak_adaptive_options_to_json(&blank, out); }
+        17 => { return falak_lagrange_points_to_json(&blank, out); }
+        18 => { return falak_planetary_position_to_json(&blank, out); }
+        19 => { return falak_lunar_position_to_json(&blank, out); }
+        20 => { return falak_rise_transit_set_to_json(&blank, out); }
+        21 => { return falak_eclipse_info_to_json(&blank, out); }
+        22 => { return falak_geodetic_to_json(&blank, out); }
+        23 => { return falak_state_vector_to_json(&blank, out); }
+        24 => { return falak_orbital_elements_to_json(&blank, out); }
+        25 => { return falak_mean_elements_to_json(&blank, out); }
+        26 => { return falak_atmosphere_params_to_json(&blank, out); }
+        27 => { return falak_lambert_solution_to_json(&blank, out); }
+        28 => { return falak_lambert_multi_rev_to_json(&blank, out); }
+        29 => { return falak_impulsive_burn_to_json(&blank, out); }
+        30 => { return falak_scheduled_burn_to_json(&blank, out); }
+        31 => { return falak_maneuver_plan_to_json(&blank, out); }
+        32 => { return falak_low_thrust_transfer_to_json(&blank, out); }
+        33 => { return falak_hohmann_transfer_to_json(&blank, out); }
+        34 => { return falak_bi_elliptic_transfer_to_json(&blank, out); }
+        35 => { return falak_plane_change_to_json(&blank, out); }
+        36 => { return falak_combined_maneuver_to_json(&blank, out); }
+        37 => { return falak_orbit_path_to_json(&blank, out); }
+        38 => { return falak_celestial_body_to_json(&blank, out); }
+        39 => { return falak_planetary_positions_to_json(&blank, out); }
+        40 => { return falak_transfer_trajectory_to_json(&blank, out); }
+        41 => { return falak_ground_track_to_json(&blank, out); }
+        42 => { return falak_habitable_zone_to_json(&blank, out); }
+        43 => { return falak_transit_to_json(&blank, out); }
+        44 => { return falak_engulfment_to_json(&blank, out); }
+        45 => { return falak_physics_anchor_to_json(&blank, out); }
+        46 => { return falak_orbital_axes_to_json(&blank, out); }
+        47 => { return falak_physics_body_to_json(&blank, out); }
+        _ => { return FALAK_ERR_INVALID_PARAMETER; }
+    }
+    return FALAK_ERR_INVALID_PARAMETER;
+}
+
+# 1 when call `g`, given the buffer that call `f` filled, puts there what it puts in a new one: vectors in the place of
+# what there was, or a text after as many bytes as the length counts, which it leaves.
+fn as_alone(f, g): i64 {
+    var b: FalakBuf;
+    falak_buf_init(&b, 0);
+    var first: *FalakBuf = alone_of(f);
+    var second: *FalakBuf = alone_of(g);
+    var good = fill(f, &b) == FALAK_ERR_NONE && fill(g, &b) == FALAK_ERR_NONE;
+    if (good == 1 && g < ARRAYS) {
+        good = b.len == second.len && memeq(b.ptr, second.ptr, b.len * sizeof(FalakVec3)) == 1;
+    } elif (good == 1) {
+        good = b.len == first.len + second.len && memeq(b.ptr, first.ptr, first.len) == 1
+        && memeq(b.ptr + first.len, second.ptr, second.len) == 1;
+    }
+    falak_buf_drop(&b);
+    return good;
+}
+
+# Every call after every call, each two on a buffer of their own.
+fn one_after_another() {
+    test_group("a buffer for one thing after another");
+    var filled = 0;
+    for (var f = 0; f < FILLERS; f += 1) {
+        falak_buf_init(alone_of(f), 0);
+        var b: *FalakBuf = alone_of(f);
+        filled += fill(f, b) == FALAK_ERR_NONE && b.len > 0;
+    }
+    assert_eq(filled, FILLERS, "each fills a new buffer");
+    # A write past a block is seen when its buffer is dropped. It can spoil what lies there, so the first one ends this.
+    var right = 0;
+    for (var k = 0; k < FILLERS * FILLERS && fl_poison_violations() == 0; k += 1) {
+        right += as_alone(k / FILLERS, k % FILLERS);
+    }
+    assert_eq(fl_poison_violations(), 0, "none writes past the block of one that another filled");
+    assert_eq(right, FILLERS * FILLERS, "... and each gives there what it gives in a new one");
+    for (var f = 0; f < FILLERS; f += 1) { falak_buf_drop(alone_of(f)); }
+    return 0;
+}
+
+# Runs the suite.
+fn main(): i64 {
+    alloc_init();
+    fl_poison_enable();          # so that a write outside a block is seen, and fl_live_count counts
+    var live = fl_live_count();
+    memset(&blank, 0, sizeof(i64) * 64);
+    falak_error_init(&refusal, 0);
+    var el: FalakOrbitalElements;
+    var code = falak_orbital_elements_new(&el, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, &refusal);
+    assert_eq(code, FALAK_ERR_INVALID_PARAMETER, "an error");
+    assert(bodies_in(&few, 2) == FALAK_ERR_NONE && bodies_in(&many, 40) == FALAK_ERR_NONE, "and two systems");
+    one_after_another();
+    falak_error_drop(&refusal);
+    falak_system_drop(&few);
+    falak_system_drop(&many);
+    assert_eq(fl_live_count(), live, "every block was given back");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

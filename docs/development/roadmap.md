@@ -37,6 +37,7 @@ The order is the maintainer's (2026-12-18): the audit and its repairs first, the
 
 - **2.0.1** — the post-release audit and its repairs: done, 2026-12-20
 - **2.1.0** — done, 2026-12-20: two bridges, each a bundle of its own ([ADR 012](../adr/012-how-bridges-are-built.md)): `stellar`, to tara ([ADR 013](../adr/013-stellar-bridge.md)), and `physics`, to impetus ([ADR 014](../adr/014-physics-bridge.md)). `rust-old/` goes with it
+- **2.1.1** — done, 2026-12-21: a heap overflow, in a buffer used for a text and then for accelerations
 - **Later, when their libraries are ported to Cyrius**:
   - [ ] badal (Rust 1.1.1): drag by a real atmosphere's density, and how long a low orbit lasts
 - **Consumer corrections** — jyotish's `orbital` feature when jyotish ports, soorat, and kiran and joshua once they have a Cyrius repository

@@ -5,7 +5,7 @@
 
 ## Version
 
-**2.1.0** in `VERSION`, since 2026-12-20: two bridges beside the core of 2.0.1 (2026-12-20), the audit's repairs of 2.0.0 (2026-12-19), which is the port of the Rust crate 1.1.0 (tag `1.1.0`, commit a6c623a, crates.io 2026-12-14), which is
+**2.1.1** in `VERSION`, since 2026-12-21: a heap overflow repaired in 2.1.0 (2026-12-20), which is two bridges beside the core of 2.0.1 (2026-12-20), the audit's repairs of 2.0.0 (2026-12-19), which is the port of the Rust crate 1.1.0 (tag `1.1.0`, commit a6c623a, crates.io 2026-12-14), which is
 the last Rust release and the port's functional spec.
 
 ## Port progress
@@ -43,10 +43,20 @@ The plan of record is [`falak-port-plan.md`](falak-port-plan.md); its decisions 
 | 2.1.0 part 1: `rust-old/` deleted, and the bridges' designs (ADRs 012 to 014) | done 2026-12-20 (351550b); the ADRs are accepted |
 | 2.1.0 part 2: the stellar bridge, to tara | done 2026-12-20 (351550b) |
 | 2.1.0 part 3: the physics bridge, to impetus | done 2026-12-20 (1c45e64) |
-| 2.1.0 part 4: `VERSION` 2.1.0, by the maintainer's word | done 2026-12-20, to be committed and tagged |
+| 2.1.0 part 4: `VERSION` 2.1.0, by the maintainer's word | done 2026-12-20 (38f5bc4), and released. The zugot recipe and the agnosticos page name it |
+| 2.1.1: the capacity of a `FalakBuf`, and `VERSION` by the maintainer's word | done 2026-12-21, to be committed and tagged |
 
 The split of M0 into parts follows the sibling ports; the plan fixes only its steps. **P3 and P4 report to the maintainer
 before any module is written** (plan §5).
+
+### 2.1.1, 2026-12-21
+
+- **A heap overflow**, in every Cyrius release up to 2.1.0. A `FalakBuf` counted its capacity in elements, so one that had held a text was taken to have room for as many vectors as the text's block had bytes. The four functions that fill a buffer
+  with accelerations wrote past it. It was found in jyotish, whose buffers are the same, and shown here on 2.1.0's own bundle: 48 bytes written into 32. The capacity is in bytes now, and what a buffer of one kind allocates is as it was.
+- **Why it was missed**: no suite filled a buffer with accelerations after a text, and the audit of 2.0.0 has no word of it. `tests/buffers.tcyr` gives one buffer to all 43 public functions that fill one, each after every other, with the freelist's
+  poison on: 2,304 pairs. It fails on 2.1.0.
+- **Planted faults**: 11 in the repair. Ten are caught; the last only makes the first block shorter, and nothing is wrong with it.
+- **The gate**: all 101 steps pass in 1470 s on a busy host, none skipped; 100 % of the 311 public functions run. No benchmark is recorded for it, since other work had most of the cores.
 
 ### 2.1.0 part 4, 2026-12-20
 
@@ -54,6 +64,7 @@ before any module is written** (plan §5).
 - **The release was rehearsed** in a scratch repository: each step of `release.yml`, the zugot recipe's build, check and install from the tarball, and a program that takes both bridges with tara and impetus through `cyrius deps`. It builds without a warning
   and prints the same on the three targets.
 - **The gate**: all 101 steps pass in 639 s, none skipped; 100 % of the 311 public functions run.
+- **After the tag**: the release's files match their checksums, its three bundles are this tree's and its tarball is the tag. The zugot recipe's steps pass on that tarball with no network, and a program takes both bridges from the tag.
 
 ### 2.1.0 part 3, 2026-12-20
 
@@ -533,7 +544,7 @@ The P(-1) pass. What was looked at and all 19 findings are in the [audit's recor
 
 ## Tests
 
-6,903 assertions in twenty-seven suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `cr3bp` 58, `crmath` 192, `engulfment` 106, `engulfment_peaks` 154, `ephemeris` 249, `foundation` 129, `frame` 70, `integration` 27,
+6,921 assertions in twenty-eight suites, the same on the three targets: `barnes_hut` 518, `bridge` 35, `buffers` 6, `cr3bp` 58, `crmath` 192, `engulfment` 106, `engulfment_peaks` 154, `ephemeris` 249, `foundation` 141, `frame` 70, `integration` 27,
 `kepler` 61, `lambert` 201, `logging` 48, `maneuver` 143, `mathx` 16, `mean_elements` 576, `nbody` 290, `numtext` 60,
 `orbit` 62, `parity` 21, `perturbation` 48, `physics` 705, `propagate` 1,851, `soorat` 225, `state` 92, `stellar` 817, `transfer` 149. They replay 69,570 golden rows. Two fuzz harnesses. The Rust test ledger is complete: 403 of 403 (389 unit, 5 integration,
 9 doc), 42 of 42 benches and 5 of 5 examples.
@@ -549,4 +560,4 @@ can start, each when its library is ported (plan §12).
 
 ## Next
 
-**After the tag**: the zugot recipe and the agnosticos page name 2.1.0 and the bridges. Then 2.2 of the [roadmap](roadmap.md), time and precision, or a consumer that is ready.
+2.2 of the [roadmap](roadmap.md), time and precision, or a consumer that is ready.
